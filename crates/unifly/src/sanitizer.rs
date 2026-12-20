@@ -1027,7 +1027,7 @@ mod tests {
 
     #[test]
     fn a_devices_port_labels_are_redacted_like_names() {
-        use crate::cli::commands::util::fixtures::device;
+        use crate::fixtures::device;
 
         let mut switch = (*device("d1", Some("sw-core"), "aa:bb:cc:00:00:01", None)).clone();
         switch.ports = serde_json::from_value(serde_json::json!([

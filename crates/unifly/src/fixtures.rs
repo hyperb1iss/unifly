@@ -1,9 +1,9 @@
-//! Snapshot records for resolver tests, built from their JSON shape.
+//! Test records, built from their JSON shape.
 
 use std::sync::Arc;
 
 use serde_json::json;
-use unifly_api::{Client, Device};
+use unifly_api::Device;
 
 pub fn from_json<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Arc<T> {
     Arc::new(serde_json::from_value(value).expect("fixture should deserialize"))
@@ -38,7 +38,8 @@ pub fn device(id: &str, name: Option<&str>, mac: &str, ip: Option<&str>) -> Arc<
     }))
 }
 
-pub fn client(name: &str, hostname: &str, mac: &str, ip: Option<&str>) -> Arc<Client> {
+#[cfg(feature = "cli")]
+pub fn client(name: &str, hostname: &str, mac: &str, ip: Option<&str>) -> Arc<unifly_api::Client> {
     from_json(json!({
         "id": "9d5cf91f-0513-4c50-b79c-b3350a023b95",
         "mac": mac,
