@@ -113,19 +113,47 @@ pub struct Notice {
 }
 
 impl Notice {
-    pub fn message(self) -> String {
-        record(&self.cache, "seen");
+    pub fn message(&self) -> String {
         self.report.describe()
+    }
+
+    pub fn shown(self) {
+        if let Some(_guard) = lock(&self.cache)
+            && std::fs::read_to_string(&self.cache).ok() == Some(format!("v{}", self.report.latest))
+        {
+            let _ = record(&self.cache, "seen");
+        }
     }
 }
 
-fn record(cache: &Path, version: &str) {
-    if let Some(dir) = cache.parent()
-        && let Ok(mut file) = tempfile::NamedTempFile::new_in(dir)
-        && file.write_all(version.as_bytes()).is_ok()
-    {
-        let _ = file.persist(cache);
+struct CheckLock(std::fs::File);
+
+impl Drop for CheckLock {
+    fn drop(&mut self) {
+        // A concurrent fork can hold a copy of the descriptor until exec.
+        let _ = self.0.unlock();
     }
+}
+
+// Atomic replacement changes the cache inode, so lock a stable sibling.
+// Contention means a different process already owns the check.
+fn lock(cache: &Path) -> Option<CheckLock> {
+    let file = std::fs::File::options()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(cache.with_extension("lock"))
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(CheckLock(file))
+}
+
+fn record(cache: &Path, state: &str) -> Option<()> {
+    let mut file = tempfile::NamedTempFile::new_in(cache.parent()?).ok()?;
+    file.write_all(state.as_bytes()).ok()?;
+    file.persist(cache).ok()?;
+    Some(())
 }
 
 /// Keep GitHub DNS off the controller runtime. Tokio waits for blocking
@@ -154,7 +182,9 @@ pub fn background(dashboard: bool) -> tokio::sync::oneshot::Receiver<Notice> {
 }
 
 async fn automatic(dir: &Path, endpoint: &str, dashboard: bool) -> Option<Notice> {
+    std::fs::create_dir_all(dir).ok()?;
     let cache = dir.join("update-check");
+    let _guard = lock(&cache)?;
     if let Ok(meta) = cache.symlink_metadata()
         && meta.is_file()
         && meta.len() < 128
@@ -164,27 +194,27 @@ async fn automatic(dir: &Path, endpoint: &str, dashboard: bool) -> Option<Notice
     {
         match state.as_str() {
             // A short CLI invocation may exit before the request finishes.
-            "checking" if !dashboard && age.as_secs() < 300 => return None,
-            "failed" if age.as_secs() < 3600 => return None,
-            "seen" if age.as_secs() < 86400 => return None,
-            tag if tag.starts_with('v') && age.as_secs() < 86400 => {
-                if let Some(report) = stable(tag) {
-                    return report.update_available.then_some(Notice { report, cache });
+            "checking" if !dashboard && age < Duration::from_mins(5) => return None,
+            "failed" if age < Duration::from_hours(1) => return None,
+            "seen" if age < Duration::from_hours(24) => return None,
+            tag => {
+                if let Some(report) = stable(tag)
+                    && report.update_available
+                {
+                    return Some(Notice { report, cache });
                 }
             }
-            _ => {}
         }
     }
-    std::fs::create_dir_all(dir).ok()?;
-    record(&cache, "checking");
+    record(&cache, "checking")?;
     match fetch(endpoint).await {
         Ok(report) if report.update_available => {
             // Save a pending notice for the next command if this one fails.
-            record(&cache, &format!("v{}", report.latest));
+            record(&cache, &format!("v{}", report.latest))?;
             return Some(Notice { report, cache });
         }
-        Ok(_) => record(&cache, "seen"),
-        Err(_) => record(&cache, "failed"),
+        Ok(_) => record(&cache, "seen")?,
+        Err(_) => record(&cache, "failed")?,
     }
     None
 }
@@ -215,10 +245,11 @@ mod tests {
     async fn newer_release_produces_one_notice_without_controller_headers() {
         let dir = tempfile::tempdir().expect("cache");
         let server = github(ResponseTemplate::new(200).set_body_json(release("v100.10.0"))).await;
-        let message = automatic(dir.path(), &server.uri(), false)
+        let notice = automatic(dir.path(), &server.uri(), false)
             .await
-            .expect("notice")
-            .message();
+            .expect("notice");
+        let message = notice.message();
+        notice.shown();
         assert!(message.contains("100.10.0") && message.contains(RELEASES));
         assert!(automatic(dir.path(), &server.uri(), false).await.is_none());
         let requests = server.received_requests().await.expect("history");
@@ -264,15 +295,62 @@ mod tests {
     async fn an_unshown_notice_survives_without_another_request() {
         let dir = tempfile::tempdir().expect("cache");
         let server = github(ResponseTemplate::new(200).set_body_json(release("v100.0.0"))).await;
-        for _ in 0..2 {
-            assert!(automatic(dir.path(), &server.uri(), false).await.is_some());
-        }
+        let pending = automatic(dir.path(), &server.uri(), false)
+            .await
+            .expect("notice");
+        std::fs::File::options()
+            .write(true)
+            .open(&pending.cache)
+            .expect("cache")
+            .set_modified(std::time::SystemTime::now() - Duration::from_hours(25))
+            .expect("age");
+        drop(pending);
+        let replay = automatic(dir.path(), &server.uri(), true)
+            .await
+            .expect("pending");
+        assert!(replay.message().contains("100.0.0"));
+        replay.shown();
+        assert!(automatic(dir.path(), &server.uri(), false).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn cache_contention_or_failed_marker_skips_the_request() {
+        let dir = tempfile::tempdir().expect("cache");
+        let cache = dir.path().join("update-check");
+        let server = MockServer::start().await;
+        let guard = lock(&cache).expect("first writer");
+        assert!(automatic(dir.path(), &server.uri(), true).await.is_none());
+        let inherited = guard.0.try_clone().expect("duplicate descriptor");
+        drop(guard);
+        assert!(lock(&cache).is_some());
+        drop(inherited);
+        // A directory at the target makes atomic persistence fail even as root.
+        std::fs::create_dir(&cache).expect("block marker");
+        assert!(automatic(dir.path(), &server.uri(), false).await.is_none());
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("history")
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn old_acknowledgement_cannot_replace_a_different_pending_update() {
+        let dir = tempfile::tempdir().expect("cache");
+        let cache = dir.path().join("update-check");
+        record(&cache, "v100.0.0").expect("pending");
+        let notice = automatic(dir.path(), "", false).await.expect("notice");
+        record(&cache, "v101.0.0").expect("new pending");
+        notice.shown();
+        assert_eq!(std::fs::read_to_string(cache).expect("read"), "v101.0.0");
     }
 
     #[tokio::test]
     async fn interrupted_cli_checks_do_not_flood_github_or_suppress_dashboard() {
         let dir = tempfile::tempdir().expect("cache");
-        record(&dir.path().join("update-check"), "checking");
+        record(&dir.path().join("update-check"), "checking").expect("marker");
         let server = github(ResponseTemplate::new(200).set_body_json(release("v100.0.0"))).await;
         assert!(automatic(dir.path(), &server.uri(), false).await.is_none());
         assert!(automatic(dir.path(), &server.uri(), true).await.is_some());

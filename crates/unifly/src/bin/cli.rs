@@ -213,6 +213,7 @@ async fn run_command(
                 && let Ok(notice) = task.try_recv()
             {
                 eprintln!("{}", notice.message());
+                notice.shown();
             }
             result
         }

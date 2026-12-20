@@ -105,6 +105,7 @@ pub struct App {
     notices: notify::Notices,
     /// Consumed by the first successful connection, including after setup.
     pub(super) update_check_pending: bool,
+    update_notice: Option<tokio::sync::oneshot::Receiver<crate::cli::updates::Notice>>,
     /// Devices whose locate LED this session switched on.
     locating: HashSet<unifly_api::EntityId>,
     /// What the connected controller can reach.
@@ -194,6 +195,7 @@ impl App {
             prompt_revealed: false,
             notices: notify::Notices::default(),
             update_check_pending: false,
+            update_notice: None,
             locating: HashSet::new(),
             access: Access::default(),
             blocked_clients: Arc::default(),
@@ -328,13 +330,22 @@ impl App {
             while let Ok(action) = self.action_rx.try_recv() {
                 self.process_action(&action)?;
 
-                if let Action::Render = action
-                    && self.should_draw()
-                {
+                if let Action::Render = action {
+                    let notice = self.take_update_notice();
+                    if let Some(pending) = &notice {
+                        self.show_notification(crate::tui::action::Notification::info(
+                            pending.message(),
+                        ));
+                    } else if !self.should_draw() {
+                        continue;
+                    }
                     if std::mem::take(&mut self.repaint) {
                         tui.terminal.clear()?;
                     }
                     tui.draw(|frame| self.render(frame))?;
+                    if let Some(pending) = notice {
+                        pending.shown();
+                    }
                     self.needs_redraw = false;
                 }
             }
@@ -350,6 +361,15 @@ impl App {
         }
         info!("TUI event loop ended");
         Ok(())
+    }
+
+    fn take_update_notice(&mut self) -> Option<crate::cli::updates::Notice> {
+        use tokio::sync::oneshot::error::TryRecvError;
+        let result = self.update_notice.as_mut()?.try_recv();
+        if !matches!(result, Err(TryRecvError::Empty)) {
+            self.update_notice = None;
+        }
+        result.ok()
     }
 
     pub(super) fn should_draw(&self) -> bool {
