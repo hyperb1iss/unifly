@@ -211,6 +211,10 @@ pub enum DevicesCommand {
         /// `{"ports": [{"index": <PORT_IDX>, "reset": true}]}` via `-F`.
         #[arg(long, conflicts_with = "from_file")]
         reset: bool,
+
+        /// Preview changed ports, connected clients and known uplinks without writing
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 

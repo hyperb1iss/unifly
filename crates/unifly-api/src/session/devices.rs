@@ -7,6 +7,7 @@ use serde_json::json;
 use tracing::debug;
 
 use crate::error::Error;
+use crate::model::MacAddress;
 use crate::session::client::SessionClient;
 use crate::session::models::SessionDevice;
 
@@ -24,10 +25,14 @@ impl SessionClient {
     ///
     /// Filters the device list by MAC. Returns `None` if no device matches.
     pub async fn get_device(&self, mac: &str) -> Result<Option<SessionDevice>, Error> {
-        let url = self.site_url("stat/device");
-        let body = json!({ "macs": [mac.to_lowercase()] });
-        let devices: Vec<SessionDevice> = self.post(url, &body).await?;
-        Ok(devices.into_iter().next())
+        self.get_device_raw(mac)
+            .await?
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| Error::Deserialization {
+                message: error.to_string(),
+                body: String::new(),
+            })
     }
 
     /// Get a single device as the untyped session record.
@@ -36,10 +41,28 @@ impl SessionClient {
     /// `port_overrides` and read arbitrary `port_table` columns. Everything
     /// else should prefer the typed [`get_device`](Self::get_device).
     pub async fn get_device_raw(&self, mac: &str) -> Result<Option<serde_json::Value>, Error> {
+        let mac = MacAddress::try_new(mac).map_err(|_| Error::SessionApi {
+            message: "Invalid device MAC address".into(),
+        })?;
         let url = self.site_url("stat/device");
-        let body = json!({ "macs": [mac.to_lowercase()] });
+        let body = json!({ "macs": [mac.as_str()] });
         let devices: Vec<serde_json::Value> = self.post(url, &body).await?;
-        Ok(devices.into_iter().next())
+
+        // Some controllers ignore the filter. The returned _id selects the
+        // target of a device PUT, so only a unique MAC match is safe.
+        let mut matching = devices.into_iter().filter(|device| {
+            device
+                .get("mac")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|raw| MacAddress::try_new(raw).as_ref() == Ok(&mac))
+        });
+        let device = matching.next();
+        if matching.next().is_some() {
+            return Err(Error::SessionApi {
+                message: format!("Multiple devices match MAC address {mac}"),
+            });
+        }
+        Ok(device)
     }
 
     /// Adopt a pending device.

@@ -102,6 +102,7 @@ impl WifiScreen {
 
     fn handle_clients_key(&mut self, key: KeyEvent) -> Option<Action> {
         match key.code {
+            KeyCode::Char('D') => Some(Action::DiagnoseClient(self.selected_client()?.mac.clone())),
             KeyCode::Char('s') => Some(Action::WifiSortColumn(next_sort_field(
                 self.sub_tab,
                 self.client_sort,
@@ -221,7 +222,9 @@ impl WifiScreen {
                     self.client_detail_open = false;
                     return Some(Action::Invalidate);
                 }
-                let ip = self.selected_client().map(|client| client.ip)?;
+                let ip = self
+                    .selected_client()
+                    .map(|client| client.primary_address())?;
                 self.client_detail_open = true;
                 // Opening the panel asks at once; the settle delay is for
                 // scrolling with it open.

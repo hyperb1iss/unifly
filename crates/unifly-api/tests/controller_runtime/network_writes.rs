@@ -3,8 +3,8 @@
 use super::*;
 
 const NETWORK: &str = "8a1e5f3c-2b4d-4e6f-9a0b-1c2d3e4f5a11";
-/// The WAN the controller lists first, its primary.
 const PRIMARY_WAN: &str = "5b1e5f3c-2b4d-4e6f-9a0b-1c2d3e4f5a55";
+const OTHER_WAN: &str = "6b1e5f3c-2b4d-4e6f-9a0b-1c2d3e4f5a66";
 
 /// A gateway-managed network that uses the optional parts of the schema.
 fn gateway_network() -> serde_json::Value {
@@ -94,7 +94,7 @@ async fn run_on_network(network: serde_json::Value, command: unifly_api::Command
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "offset": 0, "limit": 25, "count": 2, "totalCount": 2, "data": [
                 {"id": PRIMARY_WAN, "name": "WAN"},
-                {"id": "6b1e5f3c-2b4d-4e6f-9a0b-1c2d3e4f5a66", "name": "WAN2"},
+                {"id": OTHER_WAN, "name": "WAN2"},
             ]
         })))
         .mount(&server)
@@ -209,20 +209,32 @@ async fn turning_ipv6_off_removes_its_configuration_and_nothing_else() {
     assert_eq!(body, expected);
 }
 
-/// A yes on a network without IPv6 asks for what the controller's own
-/// form starts from: a prefix delegated from the primary WAN, handed out
-/// by SLAAC, with the gateway advertised as the router.
 #[tokio::test]
-async fn turning_ipv6_on_delegates_a_prefix_from_the_primary_wan() {
+async fn turning_ipv6_on_requires_a_choice_when_two_wans_are_available() {
     let mut network = gateway_network();
     network.as_object_mut().unwrap().remove("ipv6Configuration");
-    let body = update_network(network.clone(), json!({"ipv6_enabled": true}))
+    let refusal = update_network(network.clone(), json!({"ipv6_enabled": true}))
         .await
-        .put_body();
+        .refusal();
+    assert!(refusal.contains("--ipv6-wan"), "{refusal}");
+    for update in [
+        json!({"ipv6_enabled": true, "ipv6_wan_id": NETWORK}),
+        json!({"ipv6_enabled": false, "ipv6_wan_id": PRIMARY_WAN}),
+        json!({"ipv6_wan_id": PRIMARY_WAN}),
+    ] {
+        let refusal = update_network(network.clone(), update).await.refusal();
+        assert!(refusal.contains("WAN"), "{refusal}");
+    }
+    let body = update_network(
+        network.clone(),
+        json!({"ipv6_enabled": true, "ipv6_wan_id": OTHER_WAN}),
+    )
+    .await
+    .put_body();
     let mut expected = as_written(&network);
     expected["ipv6Configuration"] = json!({
         "interfaceType": "PREFIX_DELEGATION",
-        "prefixDelegationWanInterfaceId": PRIMARY_WAN,
+        "prefixDelegationWanInterfaceId": OTHER_WAN,
         "clientAddressAssignment": {"slaacEnabled": true},
         "routerAdvertisement": {"priority": "HIGH"},
     });
@@ -230,6 +242,13 @@ async fn turning_ipv6_on_delegates_a_prefix_from_the_primary_wan() {
 
     // Restating that a configured network has IPv6 changes nothing.
     let network = gateway_network();
+    let refusal = update_network(
+        network.clone(),
+        json!({"ipv6_enabled": true, "ipv6_wan_id": PRIMARY_WAN}),
+    )
+    .await
+    .refusal();
+    assert!(refusal.contains("WAN"), "{refusal}");
     let body = update_network(network.clone(), json!({"ipv6_enabled": true}))
         .await
         .put_body();
@@ -317,4 +336,70 @@ async fn a_forced_delete_says_so_in_the_query_and_a_plain_one_does_not() {
         assert_eq!(delete.method.as_str(), "DELETE");
         assert_eq!(delete.url.query(), query);
     }
+}
+
+#[tokio::test]
+async fn incomplete_network_details_cannot_choose_a_delegating_wan() {
+    let mut target = gateway_network();
+    target.as_object_mut().unwrap().remove("ipv6Configuration");
+    let server = MockServer::start().await;
+    mock_api_key_with_legacy(&server).await;
+    let mut delegated = gateway_network();
+    let other_network = "af870b10-4822-40ed-83b8-4c3eacd9ec3f";
+    delegated["id"] = json!(other_network);
+    let denied_network = "38e56ac3-5a3b-4a8d-a615-7853aa33e261";
+    let mut denied = delegated.clone();
+    denied["id"] = json!(denied_network);
+    for (path_suffix, body) in [
+        (format!("networks/{NETWORK}"), target.clone()),
+        (format!("networks/{other_network}"), delegated.clone()),
+        (
+            "networks".into(),
+            json!({"offset":0,"limit":200,"count":3,"totalCount":3,"data":[target,delegated,denied]}),
+        ),
+        (
+            "wans".into(),
+            json!({"offset":0,"limit":25,"count":2,"totalCount":2,"data":[{"id":PRIMARY_WAN},{"id":OTHER_WAN}]}),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(integration_route(&path_suffix)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path(integration_route(&format!(
+            "networks/{denied_network}"
+        ))))
+        .respond_with(ResponseTemplate::new(403))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    let controller = Controller::new(base_config(
+        Url::parse(&server.uri()).unwrap(),
+        AuthCredentials::ApiKey(secret("test")),
+        LEGACY_SITE_NAME,
+        false,
+    ));
+    controller.connect_lightweight().await.unwrap();
+    let error = controller
+        .execute(unifly_api::Command::UpdateNetwork {
+            id: unifly_api::EntityId::from(NETWORK),
+            update: serde_json::from_value(json!({"ipv6_enabled":true})).unwrap(),
+        })
+        .await
+        .unwrap_err();
+    controller.disconnect().await;
+    assert!(error.to_string().contains("--ipv6-wan"), "{error}");
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .all(|r| r.method.as_str() != "PUT")
+    );
 }

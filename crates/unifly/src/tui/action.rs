@@ -436,6 +436,8 @@ pub enum Action {
     ShowDevice(EntityId),
     /// Switch to the Clients screen with this client's detail open.
     ShowClient(EntityId),
+    /// Inspect a site-scoped MAC without changing the current screen.
+    DiagnoseClient(unifly_api::MacAddress),
     /// Press a key as if it were typed, for a tapped key hint.
     PressKey(KeyEvent),
     GoBack,

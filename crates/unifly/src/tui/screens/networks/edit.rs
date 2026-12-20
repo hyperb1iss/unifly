@@ -567,6 +567,7 @@ impl NetworkForm {
             internet_access_enabled: flag(Field::Internet),
             mdns_forwarding_enabled: flag(Field::Mdns),
             ipv6_enabled: flag(Field::Ipv6),
+            ipv6_wan_id: None,
             dhcp: if dhcp_changed {
                 Some(DhcpUpdate {
                     range_start: text(Field::RangeStart),

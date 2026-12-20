@@ -104,7 +104,7 @@ impl EventsScreen {
                 .name
                 .clone()
                 .unwrap_or_else(|| device.mac.to_string());
-            lines.push(address_line(label("Device"), name, address));
+            lines.push(address_line(label("IP now"), name, address));
         }
         for (client, address) in self.clients_by_address(event) {
             let name = client
@@ -112,7 +112,7 @@ impl EventsScreen {
                 .clone()
                 .or_else(|| client.hostname.clone())
                 .unwrap_or_else(|| client.mac.to_string());
-            lines.push(address_line(label("Client"), name, address));
+            lines.push(address_line(label("IP now"), name, address));
         }
 
         let message = wrap::wrap_clamped(&event.message, value_columns, MESSAGE_LINES);

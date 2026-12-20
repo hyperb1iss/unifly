@@ -2,6 +2,7 @@
 
 mod commands;
 mod devices_clients;
+mod diagnosis;
 mod dispatch;
 mod firewall;
 mod lifecycle;
@@ -75,6 +76,7 @@ pub struct App {
     search_input: LineInput,
     /// Notification history overlay visibility.
     notices_visible: bool,
+    diagnosis: Option<diagnosis::Panel>,
     /// Terminal size for responsive layout.
     terminal_size: (u16, u16),
     /// What the last frame's app chrome (tab bar, status bar, overlays)
@@ -176,6 +178,7 @@ impl App {
             search_active: false,
             search_input: LineInput::default(),
             notices_visible: false,
+            diagnosis: None,
             terminal_size: (0, 0),
             hits: HitMap::default(),
             action_tx,

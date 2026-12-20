@@ -183,6 +183,7 @@ The table filters by type and sorts by name, signal, traffic, or duration, and t
 | List            | `h` / `l` | Filter (All / Wireless / Wired / VPN / Guest / Blocked)        |
 | List            | `s` / `r` | Sort by the next column / reverse the sort                     |
 | List            | `Enter`   | Open the client                                                |
+| List and detail | `D`       | Diagnose the selected client                                   |
 | List and detail | `b`       | Block the client, or unblock a blocked one (asks first)        |
 | List and detail | `x`       | Disconnect a wireless client (asks first)                      |
 | List and detail | `I`       | Set the fixed IP; clear the field to remove it                 |
@@ -192,9 +193,19 @@ The table filters by type and sorts by name, signal, traffic, or duration, and t
 | Detail          | `h` / `l` | Change the filter, which closes the detail                     |
 | Detail          | `Esc`     | Close the detail                                               |
 
-- **Blocked** lists the connected clients that are blocked and, with a controller session, the offline ones the controller remembers. An offline row takes `b` to unblock it and `F` to forget it, and nothing else.
+- **Blocked** lists the connected clients that are blocked and, with a controller session, the offline ones the controller remembers. An offline row takes `D` to diagnose it, `b` to unblock it and `F` to forget it.
 - **Fixed IP**: `I` works on wired and wireless clients. The network is picked from the address, and an address outside every network's subnet changes nothing and says so.
 - **Access**: `I`, `A`, and `F` need a controller session. Without one they say so before asking anything.
+
+#### Diagnose a Client
+
+Press `D` in Clients, in WiFi's Clients tab or on a paused event with a client MAC. The panel shows the current connection, then seven days of site events and roam records in UTC. Scroll with `j` and `k` or the mouse wheel. Press `Esc` to return to the same selection and filter.
+
+The timeline follows the MAC on this site, even for an offline client. The panel lists any history it could not read. If a station refresh fails, **Link last observed** shows the time of the previous reading. A change of access point or switch clears the old readings.
+
+If a device reported an uplink failure within 30 seconds before a disconnect, the panel also shows other disconnects on that device in the same interval. The timing alone cannot prove a cause.
+
+Try `unifly --demo-fleet --demo-seed 42 clients diagnose mbp-edit-13 --since 7d` for the same view in the CLI. The last roam ends at ap-edit, a later event names ap-gallery and the current connection uses ap-beacon.
 
 ### Networks
 
@@ -242,6 +253,8 @@ Reordering is pick up, move, apply. `K` or `J` picks the selected policy up and 
 
 Rules the controller owns carry a mark and are not yours to change. A system-defined policy, a policy derived from another rule, and an ACL or NAT rule the controller manages refuse `E`, `D`, and a move on the spot, each with its reason, and the status bar and help leave those keys out for such a row. Where a key works, the status bar says what it will do for the selected row: `E enable` or `E disable`, `L log on` or `L log off`. Logging is the exception: `L` works on a system-defined policy too. A move steps over the system-defined policies of a zone pair as one block. Zones are read-only.
 
+If a rule read fails, the status bar shows the age of the retained data. A failed verification after a write leaves the result uncertain. Refresh before trying again.
+
 Every `E` and `L` is checked against the list read back from the controller. A switch the controller accepted but did not apply is an error (`The controller accepted the change, but X is still enabled`), not a success.
 
 ### Topology
@@ -266,27 +279,28 @@ The map opens fitted: the largest zoom that shows the whole tree, following the 
 
 The feed orders events by time and drops repeat deliveries. One toolbar row heads it: the categories on the left, and on the right the feed state and the count of active alarms, each a button that shows its key (`Space ● live`, `v alarms 4`). The feed state says how events arrive: `● live` over the WebSocket, `◐ polling` when the profile has session access without a cookie login, `‖ paused`, or `○ no access`. Once older history is loaded, the right of the top border says how far back the feed reaches (`back to 11-06 17:51`, with `+ blocks` when firewall blocks are in). While the feed is paused, the right of the bottom border gives the cursor position (`event 312 of 314`). Below about 100 columns the feed state and the alarm count move to the title, and `Space pause` and `v alarms` show in the status bar.
 
-An open event names its device and client. Where the message only spells out an address (`A network intrusion attempt from 171.25.193.9 to 10.4.20.198`), the detail adds a line for each address a known device or connected client holds, and `d` or `c` opens it.
+An open event names its device and client. When a message gives only addresses (`A network intrusion attempt from 171.25.193.9 to 10.4.20.198`), the `IP now` line shows who holds each known address today. Addresses can change hands, so `d` and `c` require a MAC in the event.
 
-| View        | Key         | Action                                          |
-| ----------- | ----------- | ----------------------------------------------- |
-| Feed        | `Space`     | Pause / resume the live feed                    |
-| Feed        | `j` / `k`   | Move the cursor; moving back pauses a live feed |
-| Feed        | `Enter`     | Open the selected event                         |
-| Feed        | `h` / `l`   | Filter by category                              |
-| Feed        | `/`         | Filter by message text                          |
-| Feed        | `o`         | Load the events before the oldest one shown     |
-| Feed        | `Esc`       | Cancel a history load that is running           |
-| Feed        | `f`         | Bring firewall blocks in, or take them out      |
-| Feed        | `p`         | Show or hide the events-by-hour heatmap         |
-| Feed        | `v`         | Show the alarms                                 |
-| Feed detail | `d` / `c`   | Open the event's device / client                |
-| Feed detail | `Esc`       | Close the detail                                |
-| Alarms      | `x`         | Archive the selected alarm (asks first)         |
-| Alarms      | `X`         | Archive every alarm (asks first)                |
-| Alarms      | `Enter`     | Open the alarm's device                         |
-| Alarms      | `r`         | Read the alarms again                           |
-| Alarms      | `v` / `Esc` | Back to the event feed                          |
+| View                  | Key         | Action                                          |
+| --------------------- | ----------- | ----------------------------------------------- |
+| Feed                  | `Space`     | Pause / resume the live feed                    |
+| Feed                  | `j` / `k`   | Move the cursor; moving back pauses a live feed |
+| Feed                  | `Enter`     | Open the selected event                         |
+| Feed                  | `h` / `l`   | Filter by category                              |
+| Feed                  | `/`         | Filter by message text                          |
+| Feed                  | `o`         | Load the events before the oldest one shown     |
+| Feed                  | `Esc`       | Cancel a history load that is running           |
+| Feed                  | `f`         | Bring firewall blocks in, or take them out      |
+| Feed                  | `p`         | Show or hide the events-by-hour heatmap         |
+| Feed                  | `v`         | Show the alarms                                 |
+| Paused feed or detail | `D`         | Diagnose the client named by MAC                |
+| Feed detail           | `d` / `c`   | Open the event's device / client                |
+| Feed detail           | `Esc`       | Close the detail                                |
+| Alarms                | `x`         | Archive the selected alarm (asks first)         |
+| Alarms                | `X`         | Archive every alarm (asks first)                |
+| Alarms                | `Enter`     | Open the alarm's device                         |
+| Alarms                | `r`         | Read the alarms again                           |
+| Alarms                | `v` / `Esc` | Back to the event feed                          |
 
 - **Detail**: the whole message, type, severity, and dated time. Opening it pauses a live feed so the event stays put, and a paused feed counts what arrived below it.
 - **Categories**: All, Device, Client, Network, System, Admin, Firewall, VPN, and Other.
@@ -323,6 +337,7 @@ Five sub-tabs: Overview, Clients, SSIDs, Neighbors, and Roaming. Each keeps its 
 | Overview  | `R` / `L` / `U` | Restart (asks first) / locate / upgrade a waiting firmware (asks first) |
 | Clients   | `Enter`         | Show or hide the client's WiFi experience                               |
 | Clients   | `o`             | Open the client on the Clients screen                                   |
+| Clients   | `D`             | Diagnose the selected client                                            |
 | Clients   | `r`             | Open the client's roam history                                          |
 | Clients   | `s`             | Cycle the sort (health, signal, name)                                   |
 | Clients   | `b` / `x` / `F` | Block or unblock / disconnect / forget the client (each asks first)     |
@@ -403,7 +418,7 @@ The TUI works with every authentication mode. What a screen can read and change 
 - **API Key** covers both APIs on UniFi OS: the key also signs the session HTTP endpoints. Events arrive by polling, since the WebSocket needs a cookie login.
 - **Username/Password** has no Integration API, so the Networks screen, the Firewall policies, zones, and ACL rules, and the WiFi SSIDs sub-tab ask for an API key.
 - **Hybrid** reaches everything, with live events.
-- **Cloud** routes Integration API traffic through the [Site Manager connector](/guide/cloud), one console at a time, with no controller session. Session-backed screens say so and stay empty, and client rows miss their session enrichment fields.
+- **Cloud** routes Integration API traffic through the [Site Manager connector](@/guide/cloud.md), one console at a time, with no controller session. Session-backed screens say so and stay empty, and client rows miss their session enrichment fields.
 
 On a cloud profile's Devices screen, `R` restart, `L` locate, `A` adopt, `F` remove, and the port power cycle work, since they go through the Integration API the connector proxies. `U` upgrade, `P` provision, the speed test, and port profiles with their PoE and rename keys need a controller session: the Ports tab says so in place of the profile columns, and each of those keys says so and sends nothing. On the Clients screen the same goes for `I` fixed IP, `A` guest authorization, and `F` forget, and the Blocked filter lists only the blocked clients that are connected.
 
@@ -450,7 +465,7 @@ Most of what the TUI can change plays out in the simulation, with the events and
 
 Removing the gateway or a switch is refused with a clear error. Settings (`,`) stays closed while the demo fleet is on screen, so a recording never shows or connects a real profile.
 
-`--demo-fleet` and `--demo-seed` are global flags, so a curated set of read-only CLI commands answers from the same fleet for terminal screenshots; see [Demo Fleet](/reference/cli#demo-fleet) in the CLI reference.
+`--demo-fleet` and `--demo-seed` are global flags, so a curated set of read-only CLI commands answers from the same fleet for terminal screenshots; see [Demo Fleet](@/reference/cli.md#demo-fleet) in the CLI reference.
 
 For recordings, `--no-effects` (or `NO_EFFECTS=1`) skips the launch animation.
 
@@ -504,6 +519,6 @@ On `SIGTERM`, `SIGHUP`, `SIGINT`, `SIGQUIT`, or a closed input stream the TUI qu
 
 ## Next Steps
 
-- [CLI Commands](/reference/cli): the full command reference
-- [Authentication](/guide/authentication): understand what each auth mode enables in the TUI
-- [Troubleshooting](/troubleshooting): TUI logs, display issues, and common fixes
+- [CLI Commands](@/reference/cli.md): the full command reference
+- [Authentication](@/guide/authentication.md): understand what each auth mode enables in the TUI
+- [Troubleshooting](@/troubleshooting.md): TUI logs, display issues, and common fixes

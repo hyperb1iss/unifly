@@ -202,7 +202,11 @@ impl App {
     /// land over a prompt or the search bar and take a typed `y` as its
     /// answer.
     fn open_confirm(&mut self, confirm: &ConfirmRequest) {
-        if self.pending_confirm.is_some() || self.prompt.is_some() || self.search_active {
+        if self.pending_confirm.is_some()
+            || self.prompt.is_some()
+            || self.search_active
+            || self.diagnosis.is_some()
+        {
             self.show_notification(Notification::warning(format!(
                 "Not asked while something else was open: {} Press the key again.",
                 confirm.prompt

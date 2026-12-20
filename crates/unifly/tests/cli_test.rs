@@ -4,6 +4,18 @@
 //! and error handling — all without requiring a live UniFi controller.
 #![allow(clippy::unwrap_used)]
 
+#[path = "cli/guest_access.rs"]
+mod guest_access;
+
+#[path = "cli/doctor.rs"]
+mod doctor;
+
+#[path = "cli/port_preview.rs"]
+mod port_preview;
+
+#[path = "cli/network_writes.rs"]
+mod network_writes;
+
 #[path = "cli/refresh_warnings.rs"]
 mod refresh_warnings;
 
@@ -1760,6 +1772,48 @@ fn test_demo_fleet_clients_get_accepts_hostname_ip_and_mac() {
         let found = demo_json(&["clients", "get", needle]);
         assert_eq!(found["id"], client["id"], "clients get {needle}");
     }
+}
+
+#[test]
+fn test_demo_fleet_client_diagnosis() {
+    let diagnose = |who: &str| {
+        demo_json(&[
+            "--demo-seed",
+            "42",
+            "clients",
+            "diagnose",
+            who,
+            "--since",
+            "7d",
+        ])
+    };
+    let json = diagnose("mbp-edit-13");
+    assert_eq!(json["mac"], "76:39:62:22:97:c5");
+    assert_eq!(json["current"]["uplink"], "ap-beacon");
+    assert_eq!(json["current"]["via"], "sw-core");
+    assert_eq!(json["current"]["wireless"]["signal_dbm"], -45);
+    let items = json["timeline"].as_array().expect("timeline");
+    let last_roam = items
+        .iter()
+        .rev()
+        .find(|e| e["source"] == "roams")
+        .expect("roam");
+    let event = items.last().expect("event");
+    assert_eq!(last_roam["to_ap"], "ap-edit");
+    assert_eq!(event["source"], "events");
+    assert!(
+        event["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("ap-gallery"))
+    );
+    assert!(
+        json["gaps"][0]
+            .as_str()
+            .is_some_and(|text| text.contains("ap-beacon"))
+    );
+    let offline = diagnose("aa:bb:cc:dd:ee:ff");
+    assert!(offline["current"].is_null());
+    assert_eq!(offline["mac"], "aa:bb:cc:dd:ee:ff");
 }
 
 #[test]

@@ -10,6 +10,7 @@ mod redaction;
 pub mod resolve;
 pub mod totp_command;
 pub use controller::ConnectionUsage;
+pub(crate) use controller::setup_address;
 pub use redaction::{MASKED, masked_totp_command, redact_url_userinfo};
 
 use std::collections::HashMap;

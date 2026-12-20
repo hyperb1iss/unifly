@@ -283,6 +283,7 @@ fn base_client(
         uplink_device_id: None,
         uplink_device_mac: None,
         switch_port: None,
+        link_last_observed_at: None,
         network_id: Some(network.id.clone()),
         network_name: Some(network.name.clone()),
         vlan: network.vlan_id,

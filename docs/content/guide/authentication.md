@@ -4,7 +4,7 @@ description = "API key, credentials, hybrid, and cloud auth modes explained"
 weight = 4
 +++
 
-Unifly supports four authentication modes. The right choice depends on whether you need live WebSocket streams, and whether you reach the controller directly or through Ubiquiti's cloud.
+Start with how you reach your controller and whether you need live events. You can use the dashboard in all four modes.
 
 ## Which Mode Do I Need?
 
@@ -12,7 +12,7 @@ Unifly supports four authentication modes. The right choice depends on whether y
 flowchart TD
 START["What do you need?"] --> Q0{"Direct connection<br/>to the controller?"}
 Q0 -->|"No, via Ubiquiti cloud"| CLOUD["Cloud Mode"]
-Q0 -->|"Yes"| Q1{"Live event streaming<br/>(events watch or TUI)?"}
+Q0 -->|"Yes"| Q1{"Live events via WebSocket?"}
 Q1 -->|"No"| APIKEY["API Key Mode"]
 Q1 -->|"Yes"| HYBRID["Hybrid Mode"]
 Q1 -->|"No API key<br/>available"| SESSION["Username/Password Mode"]
@@ -25,7 +25,7 @@ Q1 -->|"No API key<br/>available"| SESSION["Username/Password Mode"]
 {% end %}
 
 {% tip(title="Recommended") %}
-**API Key mode** is the right default on UniFi OS controllers. A single Integration API key reaches both the Integration API and the Session API HTTP endpoints, covering almost every CLI command without a username or password. Only switch to Hybrid if you need live WebSocket features (`events watch`, `tui`).
+**API Key mode** is the right default on UniFi OS controllers. A single Integration API key reaches both the Integration API and the Session API HTTP endpoints, covering almost every CLI command without a username or password. The dashboard refreshes by polling. For live WebSocket events, use Hybrid or Username/Password.
 {% end %}
 
 ## API Key
@@ -33,18 +33,11 @@ Q1 -->|"No API key<br/>available"| SESSION["Username/Password Mode"]
 Generate a key on your controller under **Settings > Integrations**. On UniFi OS, the same key also authenticates the Session API HTTP endpoints (`/proxy/network/api/*` and `/proxy/network/v2/api/*`), so API key mode covers CRUD, device commands, stats, DHCP reservations, admin operations, and `events list`.
 
 ```bash
-unifly config init                     # Select "API Key" during setup
-unifly --api-key <KEY> devices list    # Or pass directly
+unifly config init     # Select "API Key" and paste the key at the prompt
+unifly devices list
 ```
 
-| Pros                                     | Limitations                                     |
-| ---------------------------------------- | ----------------------------------------------- |
-| Simplest setup — no password juggling    | No live WebSocket events (requires cookie)      |
-| Authenticates both Integration + Session | `events watch` and TUI live refresh unavailable |
-| No CSRF bookkeeping                      | Classic standalone controllers may differ       |
-| Stable, no token expiry                  |                                                 |
-
-Best for: CI/CD pipelines, scripted provisioning, daily CLI automation, most everyday workflows.
+On classic standalone controllers, an API key may work for the Integration API only. If you need Session HTTP there, try Username/Password or Hybrid.
 
 ## Username / Password
 
@@ -64,7 +57,7 @@ Best for: Monitoring-focused setups where you primarily care about live event st
 
 ## Hybrid Mode
 
-API key for HTTP (both Integration and Session) plus username/password for the live WebSocket cookie session. The setup wizard offers this when you provide both.
+Use Hybrid to manage networks and watch live events from the same profile. Have your local API key, username, and password ready.
 
 ```bash
 unifly config init                     # Select "Hybrid" during setup
@@ -73,13 +66,11 @@ unifly config init                     # Select "Hybrid" during setup
 | Capability                                        | How it's reached                               |
 | ------------------------------------------------- | ---------------------------------------------- |
 | Integration CRUD (networks, WiFi, firewall, etc.) | Integration API via `X-API-KEY`                |
-| Session HTTP (stats, device commands, admin)      | Session API via `X-API-KEY`                    |
+| Session HTTP (stats, device commands, admin)      | Session API via login cookie                   |
 | Live event streaming (`events watch`, TUI)        | Session WebSocket via cookie session           |
 | Client/device field enrichment                    | Session HTTP (merged into Integration records) |
 
-How it works: unifly uses the API key for every HTTP request and the cookie session only to establish the live WebSocket. Everything else an API key can reach is reached with the API key.
-
-To verify Hybrid is working, run `unifly events watch` — if events stream, the WebSocket cookie session is active.
+The Integration API can still return a device list if the session login fails. Check `unifly events list` for recent history, then run `unifly events watch` for new events. Press `Ctrl+C` to stop.
 
 ## Cloud Mode
 
@@ -95,7 +86,7 @@ Two distinct surfaces run on this key:
 - **Fleet queries** (`unifly cloud hosts|sites|devices|isp|sdwan`) talk to the Site Manager fleet API directly and need no `host_id` at all.
 - **Connector-routed commands**: with `auth_mode = "cloud"`, regular Integration-backed commands (`networks list`, `wifi create`, `firewall policies list`, ...) tunnel through the cloud connector to the console named by `host_id`. When the API key sees exactly one console (or exactly one you own), unifly resolves `host_id` automatically; otherwise set it in the profile or pass `--host-id`.
 
-Session-backed commands (`events watch`, `stats`, device commands, admin) are not reachable through the connector and still require direct controller access. The full walkthrough lives on the [Cloud & Site Manager page](/guide/cloud).
+Session-only commands (`events watch`, `stats`, `devices upgrade`, `admin`) are not reachable through the connector and still require direct controller access. The full walkthrough lives on the [Cloud & Site Manager page](@/guide/cloud.md).
 
 ## Credential Storage
 
@@ -111,9 +102,9 @@ The `config.toml` file stores non-sensitive settings like controller URLs and si
 
 Secrets resolve in a fixed order: an environment variable named by `api_key_env` (or `UNIFI_PASSWORD` for passwords), then an explicit `api_key = "..."` / `password = "..."` value in `config.toml`, then the keyring. **Explicit config beats the keyring**, so editing a plaintext value in `config.toml` is never silently overridden by a stale keyring entry from an earlier `config init`.
 
-The TUI settings and setup screens follow the same rules. A credential held by the keyring shows as "stored in keyring" and needs no retyping, and saving leaves the entry alone. A newly typed credential goes to the keyring, falling back to plaintext in `config.toml` (with a notice) only when no keyring is usable. A keyring that is there but refuses the secret stops the save instead, with a message naming the field: `config.toml` is left unchanged, and any keyring entry the same save had already written is put back as it was. A credential already kept in plaintext in `config.toml` stays there.
+The TUI tests the password you type in the setup or Settings form even if `UNIFI_PASSWORD` is set. A credential held by the keyring shows as "stored in keyring" and needs no retyping, and saving leaves the entry alone. A newly typed credential goes to the keyring, falling back to plaintext in `config.toml` (with a notice) only when no keyring is usable. A keyring that is there but refuses the secret stops the save instead, with a message naming the field: `config.toml` is left unchanged, and any keyring entry the same save had already written is put back as it was. A credential already kept in plaintext in `config.toml` stays there.
 
-To update a stored password:
+To update keyring entries, run one of the commands below. Hybrid profiles prompt for both an API key and a password.
 
 ```bash
 unifly config set-password              # Updates the active profile
@@ -142,7 +133,7 @@ C["Config File"] -->|lowest| RESULT
 
 {% end %}
 
-CLI flags override environment variables, which override config file values.
+CLI flags override environment variables, which generally override profile values. For session logins, the saved username takes precedence over `UNIFI_USERNAME`, while `UNIFI_PASSWORD` overrides the saved password.
 
 ## MFA / TOTP
 
@@ -176,6 +167,6 @@ A one-off code (`--totp`, `UNIFI_TOTP`, or `totp_env`) serves a single login. Wh
 
 ## Next Steps
 
-- [Configuration](/guide/configuration): full profile reference, environment variables, and precedence rules
-- [CLI Commands](/reference/cli): what you can do with each auth mode
-- [Troubleshooting](/troubleshooting): common auth errors and fixes
+- [Configuration](@/guide/configuration.md): full profile reference, environment variables, and precedence rules
+- [CLI Commands](@/reference/cli.md): what you can do with each auth mode
+- [Troubleshooting](@/troubleshooting.md): common auth errors and fixes

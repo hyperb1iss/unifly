@@ -56,8 +56,20 @@ impl IntegrationClient {
         site_id: &Uuid,
         broadcast_id: &Uuid,
     ) -> Result<(), Error> {
+        self.delete_wifi_broadcast_with_force(site_id, broadcast_id, false)
+            .await
+    }
+
+    /// Send the force query parameter only when explicitly requested.
+    pub async fn delete_wifi_broadcast_with_force(
+        &self,
+        site_id: &Uuid,
+        broadcast_id: &Uuid,
+        force: bool,
+    ) -> Result<(), Error> {
+        let query = if force { "?force=true" } else { "" };
         self.delete(&format!(
-            "v1/sites/{site_id}/wifi/broadcasts/{broadcast_id}"
+            "v1/sites/{site_id}/wifi/broadcasts/{broadcast_id}{query}"
         ))
         .await
     }

@@ -94,9 +94,11 @@ pub use wifi::*;
     name = "unifly",
     version,
     about = "Manage UniFi networks from the command line",
-    long_about = "A powerful CLI for administering UniFi network controllers.\n\n\
-        Uses the official Integration API (v11.0.97) as primary interface,\n\
-        with session API fallback for features not yet in the official spec.",
+    long_about = "Manage UniFi networks from the command line.\n\n\
+        Try it offline     unifly --demo-fleet devices list\n\
+        Local controller   unifly config init\n\
+        Site Manager       unifly config cloud-setup\n\
+        Check connection   unifly doctor",
     propagate_version = true,
     subcommand_required = true,
     arg_required_else_help = true
@@ -145,6 +147,9 @@ pub enum Command {
     #[command(alias = "dev", alias = "d")]
     Devices(DevicesArgs),
 
+    /// Check the active profile, site and API access without changing settings
+    Doctor,
+
     /// Manage DNS policies (local DNS records)
     Dns(DnsArgs),
 
@@ -158,7 +163,7 @@ pub enum Command {
     #[command(alias = "fw")]
     Firewall(FirewallArgs),
 
-    /// Manage hotspot vouchers
+    /// Manage hotspot vouchers and guest authorizations
     Hotspot(HotspotArgs),
 
     /// Manage NAT policies (masquerade, source NAT, destination NAT)

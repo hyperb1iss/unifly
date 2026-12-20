@@ -5,6 +5,16 @@ command inventory below these notes comes from the installed CLI's parser.
 Load `unifly skill concepts` for authentication and configuration, or
 `unifly skill workflows` for recipes.
 
+## Profile checks and read failures
+
+Run `unifly doctor -o json` before investigating access. A partial result
+exits successfully. Check the required capability explicitly. For Site
+Manager, `cloud whoami` reports key expiry and granted access.
+
+DNS, ACL, firewall, NAT, traffic-list, and voucher reads report failed or
+incomplete requests as errors. Only interpret an empty list after checking
+the exit status. Never infer that a rule can be removed from a failed read.
+
 ## Output, limits, and identifiers
 
 Choose `-o json` for automation. List output is normally an array; get output
@@ -105,8 +115,9 @@ upgrade accepts an optional custom firmware URL.
 
 Port indices are 1-based. PoE's negotiating mode is `auto`, not `on`.
 Port VLAN flags accept network names or Session IDs; duplicate names fail
-resolution. Trunk mode without tagged VLANs allows all VLANs. Supplying a
-list chooses custom tagging. Use speed `auto` for autonegotiation.
+resolution. Inline `--mode trunk` without tagged VLANs allows all VLANs.
+A file preserves omitted tags on an existing trunk. For a new trunk,
+specify a list or set `tagged_all` to true. Use speed `auto` for autonegotiation.
 
 Port export always emits JSONC for `port-set --from-file`, regardless of
 the global output format. Export is sparse by default; `--all` includes
@@ -114,7 +125,8 @@ ports without an override. A file applies only its listed ports and
 preserves other overrides. Each entry needs an `index`.
 Use `reset: true` to remove an override and restore controller defaults.
 A single-port `--reset` does the same and conflicts with other setting flags.
-File application and reset prompt unless `--yes` is supplied.
+Preview any change with `devices port-set ... --dry-run -o json`.
+File application, resets and inline trunks allowing all VLANs prompt unless `--yes` is supplied.
 
 Port payload fields include `name`, `mode`, `native_network_id` (alias
 `native_vlan`), `tagged_network_ids` (alias `tagged_vlans`), `tagged_all`,
@@ -154,15 +166,28 @@ Switching inventory uses Integration API 11: `devices lags`,
 `devices mc-lag-domains`, and `devices switch-stacks` each provide `list`
 and `get <UUID>`. Lists accept the usual filters and limits.
 
+## Guest access
+
+Use `hotspot guests list` and `hotspot guests get UUID` on Network 11.1.61.
+Guest authorization IDs differ from voucher IDs. Verify a bulk filter with
+`hotspot guests list --filter` before any authorized `end-matching` operation.
+Password issuance writes to the OS keyring. Never retrieve a password via
+raw API output or include one in a report.
+
 ## Networks, WiFi, firewall, NAT, ACL, and DNS
+
+Run `firewall audit` with optional `--source-zone` and `--destination-zone`
+to inspect policies in zone pair order. Findings describe configuration.
+Do not claim reachability, shadowing, or safe deletion from this output.
 
 Network, WiFi configuration, firewall policy/zone, ACL, DNS, and traffic-list
 commands require Integration. WiFi neighbors/channels are Session exceptions.
 Network VLAN values are 1 through 4009. Network DNS flags are repeatable.
-Use network refs before deleting to inspect dependencies. Network and WiFi
-delete expose `--force`; inspect its help before bypassing reference checks.
-A network delete sends `--force` to the controller, which refuses to delete
-a network still in use without it.
+Run `networks refs` before deleting to inspect dependencies. Both
+`networks delete` and `wifi delete` send `force=true` only for an explicit
+`--force`. The CLI still asks for confirmation unless you supply `--yes`.
+For `networks update`, choose inline flags or a JSON file. A file needs at
+least one change. Unknown fields, including nested DHCP fields, fail validation.
 Gateway- and switch-managed network creation require an IPv4 host/prefix
 via `--ipv4-host` (or `subnet` in a file), even with DHCP disabled.
 Switch-managed creation also requires the owning Integration switch UUID
@@ -172,14 +197,13 @@ unmanaged VLANs reject DHCP and IPv4 settings.
 Settings a network's kind has no field for are refused before anything is
 sent: isolation on an unmanaged network, and internet access, mDNS
 forwarding, and IPv6 on anything but a gateway-managed one.
-`ipv6_enabled: false` (or `networks update --ipv6 false`) removes the
-network's whole IPv6 configuration. `true` on a network without one
-creates the setup the controller's own form starts from: a prefix delegated
-from the WAN the site's other IPv6 networks use (else the first WAN listed),
-handed out by SLAAC, with router advertisements at high priority. On a
-network that has IPv6 it changes nothing. A static prefix, DHCPv6, or
-another WAN is set up in the console: an update payload has no
-`ipv6Configuration` field, so a file cannot carry one.
+Turning IPv6 off with `--ipv6 false` removes the entire IPv6 configuration.
+Turning it on with `--ipv6 true` sets up prefix delegation, SLAAC and high
+priority router advertisements on a network without IPv6 settings.
+The CLI uses the WAN already shared by delegated networks or the only WAN
+on the site. If ambiguous, run `wans list` and specify
+`--ipv6 true --ipv6-wan <UUID>` (JSON fields `ipv6_enabled` and `ipv6_wan_id`).
+Use the console to change an existing IPv6 configuration.
 `networks get` shows the IPv6 mode, the prefix the network serves (for
 prefix delegation, the one the gateway carved from its WAN's delegation),
 aliases such as a ULA, SLAAC and DHCPv6, RA priority, and IPv6 DNS servers.
@@ -231,8 +255,9 @@ and port. Read back the resulting rule to verify interface and match scope.
 
 DNS record types on the CLI are lowercase (`a`, `aaaa`, `cname`, `mx`, `txt`,
 `srv`, `forward`), even though API tokens differ. TTL accepts 0 through 86400.
-Traffic-list create accepts ports, IPv4, or IPv6 lists. Supply required
-create fields inline or through a file.
+For SRV creation, use `--from-file` to supply the required service,
+protocol, port, and weight. DNS and traffic-list updates also require a file.
+Traffic-list create accepts ports, IPv4, or IPv6 lists.
 
 Hotspot create generates one or more vouchers with shared duration, guest,
 data, and rate limits. Hotspot has no file payload flag. Purge deletes
@@ -342,14 +367,14 @@ Neither operation deletes event history. Older controllers use legacy alarms.
 `--demo-fleet` (or `UNIFI_DEMO_FLEET=true`) answers from a synthetic,
 offline network with no controller, credentials, or config file. Only these
 read-only commands work: `system health|info`, `alarms list`, `wans list`,
-`devices list|get|stats|ports|ports-export`,
-`clients list|get|find|roams|wifi`, `networks list|get`,
-`wifi list|get|neighbors|channels`, `firewall policies list|get`,
+`devices list|get|stats|ports|ports-export`, `devices port-set --dry-run`,
+`clients list|get|find|diagnose|roams|wifi`, `networks list|get`,
+`wifi list|get|neighbors|channels`, `firewall audit`, `firewall policies list|get`,
 `firewall zones list|get`, `nat policies list|get`, `acl list|get`,
 `events list`, `stats site|gateway|dpi`, `topology`, and `sites list`.
 Each honors every output format except `devices ports-export`, which always
 writes JSONC, as it does against a real controller. Any other command,
-`devices port-set` included, exits 5 with "not available in demo mode"
+including `devices port-set` without `--dry-run`, exits 5 with "not available in demo mode"
 before reading config or touching the network. The fleet has
 problems worth diagnosing: an offline AP, an AP with firmware waiting, a
 dark camera port on the core switch, and an unplugged second WAN. Alarms,

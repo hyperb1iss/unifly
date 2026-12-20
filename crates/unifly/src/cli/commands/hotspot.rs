@@ -1,5 +1,6 @@
 //! Hotspot voucher command handlers.
 
+mod guests;
 use std::sync::Arc;
 
 use tabled::Tabled;
@@ -80,8 +81,9 @@ pub async fn handle(
     let p = output::Painter::new(global);
 
     match args.command {
+        HotspotCommand::Guests { command } => guests::handle(controller, command, global).await,
         HotspotCommand::List { limit, offset } => {
-            let all = util::order::vouchers(&controller.vouchers_snapshot());
+            let all = util::order::vouchers(&controller.fetch_vouchers().await?);
             let offset = usize::try_from(offset).unwrap_or(usize::MAX);
             let limit = usize::try_from(limit).unwrap_or(usize::MAX);
             let snap: Vec<_> = all.into_iter().skip(offset).take(limit).collect();
@@ -96,7 +98,7 @@ pub async fn handle(
         }
 
         HotspotCommand::Get { id } => {
-            let snap = controller.vouchers_snapshot();
+            let snap = controller.fetch_vouchers().await?;
             let v = util::lookup::resolve(snap.as_slice(), &id)?;
             let out = output::render_single(&global.output, v, detail, |v| v.id.to_string());
             output::print_output(&out, global.quiet);

@@ -81,7 +81,7 @@ pub async fn handle(
 
     match args.command {
         DnsCommand::List(list) => {
-            let all = controller.dns_policies_snapshot();
+            let all = controller.fetch_dns_policies().await?;
             let snap = util::apply_list_args(util::order::dns_policies(&all), &list, global.quiet);
             let out = output::render_list(
                 &global.output,
@@ -94,7 +94,7 @@ pub async fn handle(
         }
 
         DnsCommand::Get { id } => {
-            let snap = controller.dns_policies_snapshot();
+            let snap = controller.fetch_dns_policies().await?;
             let d = util::lookup::resolve(snap.as_slice(), &id)?;
             let out = output::render_single(&global.output, d, detail, |d| d.id.to_string());
             output::print_output(&out, global.quiet);

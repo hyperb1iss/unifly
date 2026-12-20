@@ -70,6 +70,7 @@ pub struct ClientResponse {
     pub ip_address: Option<String>,
     pub connected_at: Option<String>,
     pub mac_address: Option<String>,
+    pub uplink_device_id: Option<Uuid>,
     pub access: Value,
 }
 

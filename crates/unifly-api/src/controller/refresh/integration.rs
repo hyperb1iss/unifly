@@ -39,44 +39,44 @@ pub(super) async fn fetch(
     let page_limit = 200;
 
     let (devices_res, clients_res, networks_res, wifi_res) = tokio::join!(
-        integration.paginate_all(page_limit, |off, lim| {
+        integration.paginate_complete(page_limit, |off, lim| {
             integration.list_devices(&site_id, off, lim)
         }),
-        integration.paginate_all(page_limit, |off, lim| {
+        integration.paginate_complete(page_limit, |off, lim| {
             integration.list_clients(&site_id, off, lim)
         }),
-        integration.paginate_all(page_limit, |off, lim| {
+        integration.paginate_complete(page_limit, |off, lim| {
             integration.list_networks(&site_id, off, lim)
         }),
-        integration.paginate_all(page_limit, |off, lim| {
+        integration.paginate_complete(page_limit, |off, lim| {
             integration.list_wifi_broadcasts(&site_id, off, lim)
         }),
     );
 
     let (policies_res, zones_res, acls_res, dns_res, vouchers_res) = tokio::join!(
-        integration.paginate_all(page_limit, |off, lim| {
+        integration.paginate_complete(page_limit, |off, lim| {
             integration.list_firewall_policies(&site_id, off, lim)
         }),
-        integration.paginate_all(page_limit, |off, lim| {
+        integration.paginate_complete(page_limit, |off, lim| {
             integration.list_firewall_zones(&site_id, off, lim)
         }),
-        integration.paginate_all(page_limit, |off, lim| {
+        integration.paginate_complete(page_limit, |off, lim| {
             integration.list_acl_rules(&site_id, off, lim)
         }),
-        integration.paginate_all(page_limit, |off, lim| {
+        integration.paginate_complete(page_limit, |off, lim| {
             integration.list_dns_policies(&site_id, off, lim)
         }),
-        integration.paginate_all(page_limit, |off, lim| {
+        integration.paginate_complete(page_limit, |off, lim| {
             integration.list_vouchers(&site_id, off, lim)
         }),
     );
 
     let (sites_res, tml_res, pending_res) = tokio::join!(
-        integration.paginate_all(50, |off, lim| integration.list_sites(off, lim)),
-        integration.paginate_all(page_limit, |off, lim| {
+        integration.paginate_complete(50, |off, lim| integration.list_sites(off, lim)),
+        integration.paginate_complete(page_limit, |off, lim| {
             integration.list_traffic_matching_lists(&site_id, off, lim)
         }),
-        integration.paginate_all(page_limit, |off, lim| {
+        integration.paginate_complete(page_limit, |off, lim| {
             integration.list_pending_devices(&site_id, off, lim)
         }),
     );
@@ -100,10 +100,10 @@ pub(super) async fn fetch(
     let policies = optional_list("firewall/policies", policies_res);
     let zones = optional_list("firewall/zones", zones_res);
     let acls = optional_list("acl-rules", acls_res);
-    let dns = keep_on_failure("dns/policies", dns_res).map(|items| {
+    let dns = keep_on_failure("dns/policies", dns_res).and_then(|items| {
         items
             .into_iter()
-            .filter_map(crate::convert::dns_policy_from_integration)
+            .map(crate::convert::dns_policy_from_integration)
             .collect()
     });
     let vouchers = optional_list("hotspot/vouchers", vouchers_res);

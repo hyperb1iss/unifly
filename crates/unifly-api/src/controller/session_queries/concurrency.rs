@@ -76,7 +76,7 @@ async fn concurrent_port_edits_preserve_both_overrides() {
             let current = read_overrides.lock().expect("overrides").clone();
             ResponseTemplate::new(200)
                 .set_body_json(json!({
-                    "meta": {"rc": "ok"}, "data": [{"_id": "switch", "port_overrides": current,
+                    "meta": {"rc": "ok"}, "data": [{"_id": "switch", "mac": "00:11:22:33:44:55", "port_overrides": current,
                         "port_table": [{"port_idx": 1}, {"port_idx": 2}]}]
                 }))
                 .set_delay(Duration::from_millis(100))

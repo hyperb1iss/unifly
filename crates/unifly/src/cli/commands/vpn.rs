@@ -62,7 +62,12 @@ pub async fn handle(
         }
         VpnCommand::Health => {
             util::ensure_session_access(controller, "vpn health").await?;
-            match controller.get_vpn_health() {
+            match controller
+                .get_site_health()
+                .await?
+                .into_iter()
+                .find(|item| item.subsystem.eq_ignore_ascii_case("vpn"))
+            {
                 Some(health) => {
                     let out = output::render_single(
                         &global.output,

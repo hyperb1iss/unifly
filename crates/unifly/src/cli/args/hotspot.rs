@@ -8,6 +8,12 @@ pub struct HotspotArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum HotspotCommand {
+    /// Inspect and manage active guest authorizations (Network 11.1.61)
+    Guests {
+        #[command(subcommand)]
+        command: GuestCommand,
+    },
+
     /// List vouchers
     #[command(alias = "ls")]
     List {
@@ -69,4 +75,28 @@ pub enum HotspotCommand {
         #[arg(long, required = true)]
         filter: String,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GuestCommand {
+    /// List authorized guests, omitting portal details and passwords
+    #[command(alias = "ls")]
+    List {
+        /// UniFi guest filter expression
+        #[arg(long)]
+        filter: Option<String>,
+    },
+    /// Show one guest authorization by UUID
+    Get { id: String },
+    /// End access for one guest by authorization UUID
+    End { id: String },
+    /// End access for every guest matching a UniFi filter
+    EndMatching {
+        #[arg(long)]
+        filter: String,
+    },
+    /// Issue a personal WiFi password and store it in the OS keyring
+    IssuePassword { id: String },
+    /// Revoke a guest's personal WiFi password
+    RevokePassword { id: String },
 }

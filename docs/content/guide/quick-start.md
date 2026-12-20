@@ -4,66 +4,77 @@ description = "Set up your first controller profile and run your first commands"
 weight = 2
 +++
 
-## Prerequisites
+## Try unifly Offline
 
-- A UniFi Network controller (Dream Machine, Cloud Key, UCG, or self-hosted)
-- An API key (Settings > Integrations) and/or admin credentials
-- unifly [installed](/guide/installation)
+Once you've [installed unifly](@/guide/installation.md), try the demo network. You don't need a controller, a profile, or credentials.
+
+```bash
+unifly --demo-fleet devices list
+unifly --demo-fleet devices get ap-dock
+```
+
+Look for `ap-dock` in the first table. The second command shows details for that offline access point. To explore the same network in the dashboard, run `unifly tui --demo-fleet`. Press `q` to quit.
+
+Keep `--demo-fleet` on every command you want to run offline. The shorter `--demo` hides identifying information in the dashboard and **can still connect to your real network**.
 
 ## Interactive Setup
 
-Run the setup wizard to configure your first controller profile:
+Choose one setup path. A profile saves your connection settings under a name you choose, such as `home`.
+
+### Direct Connection
+
+On UniFi OS, create an API key under **Settings > Integrations** in UniFi Network.
+
+For guided setup, run `unifly tui` before creating a profile. The dashboard opens a wizard that tests your connection and lets you pick a site. Press `F1` for help at any step. After saving, skip to [First Commands](#first-commands).
+
+If you prefer to stay in the CLI, run the local wizard instead.
 
 ```bash
 unifly config init
 ```
 
-The wizard walks you through:
+1. Name the profile. Enter the controller IP or hostname, or paste the local UniFi Network page URL. Both wizards add `https://` to a bare address.
+2. Keep certificate verification on if the controller has a trusted certificate. Answering yes to the self-signed certificate prompt skips verification. For a private CA, see [TLS setup](@/troubleshooting.md#tls-certificates).
+3. Choose **API Key** on UniFi OS and paste the key at the prompt. Keep the default OS keyring storage if available. If you don't have a key, use **Username/Password**. Choose **Hybrid** if you need both API key access and live events.
+4. If you have one site, try `default`. For another site, enter its internal reference. Make this your default profile if you want to use it without specifying its name.
 
-1. **Controller URL**: your controller's address (e.g., `https://192.168.1.1`)
-2. **TLS**: whether the controller uses a self-signed certificate (the default on UniFi hardware; the wizard pre-selects the right answer for LAN addresses)
-3. **Authentication**: API key, username/password, or hybrid mode
-4. **Site selection**: choose which site to manage
+### Site Manager
 
-Credentials are stored in your OS keyring by default. A plaintext config fallback is available if the keyring isn't accessible.
-
-For a cloud profile that reaches your controllers through Ubiquiti's Site Manager instead of a direct connection, run the guided cloud wizard (see [Cloud & Site Manager](/guide/cloud)):
+Create a **Site Manager API key** in your [Ubiquiti account](https://unifi.ui.com). A local controller key won't work here.
 
 ```bash
 unifly config cloud-setup
 ```
 
+The wizard checks the key and lets you choose a console and site. Save the profile as your default or use its name with `-p`. See [Cloud & Site Manager](@/guide/cloud.md) for fleet queries and access limits.
+
 ## First Commands
 
-Once configured, explore your network:
+Run a connection check, then look for a device you recognize. All three commands are read-only.
 
 ```bash
-# List all adopted devices
+unifly doctor
 unifly devices list
-
-# See connected clients
 unifly clients list
-
-# View networks and VLANs
-unifly networks list
-
-# Stream live events
-unifly events watch
 ```
 
-Example output:
+A result of `partial` means the site answered through at least one API. Read the failed check to see what needs attention. A result of `failed` means unifly could not reach the selected site with this profile. See [Troubleshooting](@/troubleshooting.md).
 
-```text
- ID                                   | Name            | Model           | Status
---------------------------------------+-----------------+-----------------+--------
- a1b2c3d4-e5f6-7890-abcd-ef1234567890 | Office Gateway  | UDM-Pro         | ONLINE
- b2c3d4e5-f6a7-8901-bcde-f12345678901 | Living Room AP  | U6-LR           | ONLINE
- c3d4e5f6-a7b8-9012-cdef-123456789012 | Garage Switch   | USW-Lite-8-PoE  | ONLINE
-```
+For a profile you didn't make the default, use `unifly -p home devices list` with your profile name in place of `home`. If the devices look unfamiliar, run `unifly config show` and check the saved controller and site before making changes.
+
+Device and client lists show up to 25 rows by default. Use `--all` for every row or `--limit 100` for a larger page.
+
+| To see             | Run                    | Access                                               |
+| ------------------ | ---------------------- | ---------------------------------------------------- |
+| Networks and VLANs | `unifly networks list` | API Key, Hybrid, or Cloud                            |
+| Recent events      | `unifly events list`   | API Key on UniFi OS, Username/Password, or Hybrid    |
+| Live events        | `unifly events watch`  | Username/Password or Hybrid. Press `Ctrl+C` to stop. |
+
+If a command fails, check [Troubleshooting](@/troubleshooting.md) and [Authentication](@/guide/authentication.md).
 
 ## Output Formats
 
-Every command supports multiple output formats:
+Choose the output format you need for a device list.
 
 ```bash
 unifly devices list                  # Default table (human-readable)
@@ -82,12 +93,7 @@ unifly clients list -o plain | xargs -n1 unifly clients get
 
 {% end %}
 
-Create commands print the created entity on stdout in the requested format (the human confirmation goes to stderr), so capturing a new ID for the next step is a one-liner:
-
-```bash
-NET_ID=$(unifly networks create --name "IoT" --vlan 30 \
-  --management gateway --ipv4-host "10.0.30.1/24" -o json | jq -r '.id')
-```
+For examples that create or change a network, see the [CLI reference](@/reference/cli.md#networks).
 
 ## Launch the TUI
 
@@ -110,14 +116,7 @@ graph LR
 8 --> 9["9 WiFi<br/><i>RF health & roaming</i>"]
 {% end %}
 
-Eleven screens in total: the nine above on number keys `1`-`9` or a tap on their tab, a Settings screen on `,` (profiles, themes, display options), and an Onboarding wizard that appears automatically on first launch. Press `?` for help, `q` to quit.
-
-{% tip(title="Heads Up") %}
-
-- `events watch` requires Session or Hybrid auth (WebSocket needs a cookie session)
-- List commands default to 25 rows. Pass `--all` or `--limit 200` for full results
-- Use Hybrid only when you need live event streaming (`events watch`). API Key mode covers most commands on UniFi OS
-  {% end %}
+Press a number from `1` to `9` or tap a tab to switch screens. Press `,` for Settings, `F1` for help, or `q` to quit when you're outside a form.
 
 ## Multiple Controllers
 
@@ -132,8 +131,8 @@ unifly -p home devices list           # One-off override
 
 ## Next Steps
 
-- [Configuration](/guide/configuration): all config options, environment variables, and profiles
-- [Authentication](/guide/authentication): API key vs password vs hybrid
-- [CLI Commands](/reference/cli): full command reference
-- [TUI Dashboard](/reference/tui): screen-by-screen guide with all keybindings
-- [AI Agent Skill](/guide/agents): let your coding agent manage your network
+- [Configuration](@/guide/configuration.md): all config options, environment variables, and profiles
+- [Authentication](@/guide/authentication.md): API key vs password vs hybrid
+- [CLI Commands](@/reference/cli.md): full command reference
+- [TUI Dashboard](@/reference/tui.md): screen-by-screen guide with all keybindings
+- [AI Agent Skill](@/guide/agents.md): let your coding agent manage your network

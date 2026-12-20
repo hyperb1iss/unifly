@@ -112,10 +112,11 @@ pub(super) async fn handle(
 ) -> Result<(), CliError> {
     match cmd {
         FirewallPoliciesCommand::List(list) => {
-            let all = util::order::firewall_policies(
-                &controller.firewall_policies_snapshot(),
-                &controller.firewall_zones_snapshot(),
-            );
+            let (policies, zones) = tokio::try_join!(
+                controller.fetch_firewall_policies(),
+                controller.fetch_firewall_zones()
+            )?;
+            let all = util::order::firewall_policies(&policies, &zones);
             let snapshot = util::apply_list_args(all, &list, global.quiet);
             let out = output::render_list(
                 &global.output,
@@ -128,7 +129,7 @@ pub(super) async fn handle(
         }
 
         FirewallPoliciesCommand::Get { id } => {
-            let snapshot = controller.firewall_policies_snapshot();
+            let snapshot = controller.fetch_firewall_policies().await?;
             let policy = util::lookup::resolve(snapshot.as_slice(), &id)?;
             let out = output::render_single(&global.output, policy, policy_detail, |policy| {
                 policy.id.to_string()

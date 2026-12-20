@@ -11,6 +11,7 @@ user's authorized scope.
 ```bash
 unifly config profiles
 unifly config show -o table
+unifly -p home doctor -o json
 unifly -p home devices list --all -o json
 unifly -p home clients list --all -o json
 ```
@@ -64,9 +65,10 @@ unifly -p home devices ports-export SWITCH --with-clients > ports.jsonc
 ```
 
 Replace `SWITCH` with the inspected device identifier. Review and edit the
-export, then apply it and read back the affected ports:
+export. Inspect the preview, especially uplinks and attached clients. Apply the reviewed file only within the authorized scope.
 
 ```bash
+unifly -p home devices port-set SWITCH -F ports.jsonc --dry-run -o json
 unifly -p home devices port-set SWITCH -F ports.jsonc --yes
 unifly -p home devices ports SWITCH --with-clients -o json
 ```
@@ -74,8 +76,9 @@ unifly -p home devices ports SWITCH --with-clients -o json
 Port indices are 1-based. Unlisted ports keep their overrides; a per-port
 `"reset": true` removes that port's override. The default export includes
 ports with overrides; add `--all` to include other ports. PoE uses `auto`
-for on/negotiate, not `on`. A trunk with no explicit tagged VLAN list
-allows all VLANs. Check the management/uplink port before changing VLANs.
+for on/negotiate, not `on`. An inline `--mode trunk` without a list allows all VLANs.
+A file preserves an existing trunk list when omitted. For a new trunk,
+provide a list or explicitly set `tagged_all` to true. Check the management/uplink port before changing VLANs.
 JSONC supports export comments; plain `jq` cannot validate JSONC directly.
 
 ## Make a narrow settings update
@@ -134,13 +137,18 @@ policy back after an `--enabled` change to confirm it took.
 
 ```bash
 unifly -p home clients find laptop -o json
+unifly -p home clients diagnose CLIENT --since 7d -o json
 unifly -p home clients roams CLIENT --limit 100 -o json
 unifly -p home clients wifi CLIENT -o json
 unifly -p home wifi neighbors --all -o json
 ```
 
-Replace `CLIENT` with the identified client. With Session WebSocket
-authentication, stream events:
+Use the client MAC for `CLIENT` if it went offline. Check `unavailable_sources`
+and `gaps`. Keep the current connection separate from past observations.
+To try a known history gap offline, run
+`unifly --demo-fleet --demo-seed 42 clients diagnose mbp-edit-13 --since 7d`.
+
+Stream events with Session WebSocket authentication.
 
 ```bash
 unifly -p home events watch --types 'Client,Firewall' -o json

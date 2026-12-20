@@ -133,7 +133,14 @@ impl App {
                 warn!(%error, "rule switch failed");
                 return Notification::error(format!("{error}"));
             }
-            if let Err(error) = controller.full_refresh().await {
+            let result = match switch {
+                RuleSwitch::PolicyEnabled | RuleSwitch::PolicyLogging => {
+                    controller.refresh_firewall_policies().await
+                }
+                RuleSwitch::AclEnabled => controller.refresh_acl_rules().await,
+                RuleSwitch::NatEnabled => controller.refresh_nat_policies().await,
+            };
+            if let Err(error) = result {
                 warn!(%error, "refresh after a rule switch failed");
                 return Notification::warning(format!(
                     "The change to {name} was sent, but the result could not be read back: \

@@ -421,6 +421,7 @@ impl Simulation {
             uplink_device_id: Some(switch_id),
             uplink_device_mac: Some(switch_mac),
             switch_port: Some(port_index),
+            link_last_observed_at: None,
             network_id: Some(cameras.id.clone()),
             network_name: Some(cameras.name.clone()),
             vlan: cameras.vlan_id,

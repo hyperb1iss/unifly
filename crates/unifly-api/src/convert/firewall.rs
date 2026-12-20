@@ -212,6 +212,19 @@ fn convert_source_traffic_filter(f: &integration_types::SourceTrafficFilter) -> 
             regions: region_filter.regions.clone(),
             ports: port_filter.as_ref().map(convert_port_filter),
         },
+        S::Domain {
+            domain_filter,
+            port_filter,
+        } => {
+            let domains = match domain_filter {
+                integration_types::DomainFilter::Specific { domains } => domains.clone(),
+                integration_types::DomainFilter::Unknown => Vec::new(),
+            };
+            TrafficFilter::Domain {
+                domains,
+                ports: port_filter.as_ref().map(convert_port_filter),
+            }
+        }
         S::VpnServer { .. } => TrafficFilter::Other {
             raw_type: "VPN_SERVER".into(),
         },

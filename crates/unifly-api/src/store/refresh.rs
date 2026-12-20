@@ -4,6 +4,7 @@
 // into the DataStore. Integration data is primary; Session fills gaps.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use chrono::Utc;
 
@@ -42,6 +43,7 @@ fn sync_collection<T: Clone + Send + Sync + 'static>(
     keyed: impl Fn(&T) -> (String, EntityId),
 ) {
     let Some(items) = items else {
+        collection.note_refresh(false);
         return;
     };
     upsert_and_prune(
@@ -54,6 +56,7 @@ fn sync_collection<T: Clone + Send + Sync + 'static>(
             })
             .collect(),
     );
+    collection.note_refresh(true);
 }
 
 /// All collections fetched during a single refresh cycle.
@@ -116,7 +119,53 @@ pub(crate) fn event_storage_id(event: &Event, key: &str) -> EntityId {
         .unwrap_or_else(|| EntityId::Legacy(key.to_owned()))
 }
 
+/// Time since the last good read for optional collections whose latest
+/// read failed. A collection without a previous snapshot has no age.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RetainedAges {
+    pub firewall_policies: Option<Duration>,
+    pub firewall_zones: Option<Duration>,
+    pub acl_rules: Option<Duration>,
+    pub nat_policies: Option<Duration>,
+    pub dns_policies: Option<Duration>,
+    pub vouchers: Option<Duration>,
+    pub events: Option<Duration>,
+    pub firewall_groups: Option<Duration>,
+}
+
 impl DataStore {
+    /// Ages of data retained after an unsuccessful refresh.
+    pub fn retained_ages(&self) -> RetainedAges {
+        RetainedAges {
+            firewall_policies: self.firewall_policies.retained_age(),
+            firewall_zones: self.firewall_zones.retained_age(),
+            acl_rules: self.acl_rules.retained_age(),
+            nat_policies: self.nat_policies.retained_age(),
+            dns_policies: self.dns_policies.retained_age(),
+            vouchers: self.vouchers.retained_age(),
+            events: self.events.retained_age(),
+            firewall_groups: self.firewall_groups.retained_age(),
+        }
+    }
+
+    pub(crate) fn sync_policies(&self, policies: Option<Vec<FirewallPolicy>>) {
+        sync_collection(&self.firewall_policies, policies, |p| {
+            (format!("fwp:{}", p.id), p.id.clone())
+        });
+    }
+
+    pub(crate) fn sync_acls(&self, acls: Option<Vec<AclRule>>) {
+        sync_collection(&self.acl_rules, acls, |a| {
+            (format!("acl:{}", a.id), a.id.clone())
+        });
+    }
+
+    pub(crate) fn sync_nat(&self, nat: Option<Vec<NatPolicy>>) {
+        sync_collection(&self.nat_policies, nat, |n| {
+            (format!("nat:{}", n.id), n.id.clone())
+        });
+    }
+
     /// Apply a full refresh snapshot.
     ///
     /// Uses upsert-then-prune: incoming entities are upserted first, then
@@ -136,18 +185,12 @@ impl DataStore {
         sync_collection(&self.wifi_broadcasts, Some(snap.wifi), |wb| {
             (format!("wifi:{}", wb.id), wb.id.clone())
         });
-        sync_collection(&self.firewall_policies, snap.policies, |p| {
-            (format!("fwp:{}", p.id), p.id.clone())
-        });
+        self.sync_policies(snap.policies);
         sync_collection(&self.firewall_zones, snap.zones, |z| {
             (format!("fwz:{}", z.id), z.id.clone())
         });
-        sync_collection(&self.acl_rules, snap.acls, |a| {
-            (format!("acl:{}", a.id), a.id.clone())
-        });
-        sync_collection(&self.nat_policies, snap.nat, |n| {
-            (format!("nat:{}", n.id), n.id.clone())
-        });
+        self.sync_acls(snap.acls);
+        self.sync_nat(snap.nat);
         sync_collection(&self.dns_policies, snap.dns, |d| {
             (format!("dns:{}", d.id), d.id.clone())
         });
@@ -288,8 +331,15 @@ mod tests {
         assert_eq!(store.events_snapshot().len(), 1);
         assert_eq!(store.firewall_groups_snapshot().len(), 1);
 
+        assert!(store.retained_ages().nat_policies.is_none());
         store.apply_integration_snapshot(failed_optional_snapshot());
+        let retained = store.retained_ages();
+        assert!(retained.nat_policies.is_some());
+        assert!(retained.events.is_some());
+        assert!(retained.firewall_policies.is_none());
         assert_eq!(store.nat_policies_snapshot().len(), 1);
+        store.apply_integration_snapshot(failed_optional_snapshot());
+        assert!(store.retained_ages().events >= retained.events);
         assert_eq!(store.events_snapshot().len(), 1);
         assert_eq!(store.firewall_groups_snapshot().len(), 1);
 
@@ -299,6 +349,8 @@ mod tests {
             firewall_groups: Some(Vec::new()),
             ..failed_optional_snapshot()
         });
+        assert!(store.retained_ages().nat_policies.is_none());
+        assert!(store.retained_ages().events.is_none());
         assert_eq!(store.nat_policies_snapshot().len(), 0);
         assert_eq!(store.events_snapshot().len(), 0);
         assert_eq!(store.firewall_groups_snapshot().len(), 0);

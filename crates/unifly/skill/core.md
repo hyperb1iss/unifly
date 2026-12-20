@@ -40,9 +40,15 @@ Integration API. Cloud access cannot run Session-only operations. Streaming
 `events watch` needs session or hybrid authentication; an API key alone is
 insufficient. See `unifly skill concepts` for the detailed boundaries.
 
-For first-time setup, use `unifly config init` for local access or `unifly config
-cloud-setup` for Site Manager. Preserve configured TLS verification; use a custom
-CA where appropriate rather than automatically adding `--insecure`.
+For an offline trial, run `unifly --demo-fleet devices list`, then
+`unifly --demo-fleet devices get ap-dock`. The demo includes an offline AP.
+Keep `--demo-fleet` on every command. The `--demo` flag alone can still
+connect to a real controller.
+
+For a new local profile, have the user run `unifly tui` for a connection test
+and site picker, or `unifly config init` for CLI setup. For Site Manager,
+use `unifly config cloud-setup`. Ask the user to enter credentials in the
+wizard. Preserve TLS verification and use a custom CA where appropriate.
 
 ## Inspect, act, verify
 

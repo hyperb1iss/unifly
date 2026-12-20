@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crossterm::event::KeyCode;
 use ratatui::{
@@ -24,6 +24,13 @@ const DONATE_FROM: u16 = 100;
 
 /// Columns kept clear between the status bar's left and right groups.
 const STATUS_GAP: u16 = 2;
+
+fn age_label(age: Duration) -> String {
+    match age.as_secs() {
+        seconds if seconds < 60 => format!("{seconds}s"),
+        seconds => crate::tui::widgets::bytes_fmt::fmt_uptime(seconds),
+    }
+}
 
 impl App {
     /// Render the full application frame.
@@ -102,6 +109,10 @@ impl App {
 
     /// Draw the dialogs and overlays that sit on top of any screen.
     fn render_overlays(&mut self, frame: &mut Frame, area: Rect) {
+        if let Some(panel) = &mut self.diagnosis {
+            panel.render(frame, area);
+            return;
+        }
         if let Some(confirm) = &self.pending_confirm {
             let prompt = self.shown_text(&confirm.prompt);
             let detail = confirm.detail.as_deref().map(|text| self.shown_text(text));
@@ -246,8 +257,51 @@ impl App {
         frame.render_widget(Paragraph::new(line), area);
     }
 
+    /// An optional endpoint can fail while every other panel keeps updating.
+    /// Show the oldest retained collection on the affected screen.
+    fn retained_data(&self) -> Option<(&'static str, Duration)> {
+        let store = self.controller.as_ref()?.store();
+        match self.connection_status {
+            ConnectionStatus::Reconnecting { .. } => {
+                Some(("data", store.data_age()?.to_std().ok()?))
+            }
+            ConnectionStatus::Connected => match self.active_screen {
+                ScreenId::Firewall => {
+                    let ages = store.retained_ages();
+                    [
+                        ("policies", ages.firewall_policies),
+                        ("zones", ages.firewall_zones),
+                        ("ACLs", ages.acl_rules),
+                        ("NAT", ages.nat_policies),
+                    ]
+                    .into_iter()
+                    .filter_map(|(name, age)| Some((name, age?)))
+                    .max_by_key(|(_, age)| *age)
+                }
+                ScreenId::Events => Some(("history", store.retained_ages().events?)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub(super) fn retained_age_needs_redraw(&self) -> bool {
+        self.last_frame.elapsed() >= Duration::from_secs(1) && self.retained_data().is_some()
+    }
+
     /// The connection state as the status bar words it.
     fn connection_indicator(&self) -> Span<'static> {
+        if let Some((collection, age)) = self.retained_data() {
+            let state = if self.connection_status == ConnectionStatus::Connected {
+                "stale"
+            } else {
+                "reconnecting"
+            };
+            return Span::styled(
+                format!("◐ {state} {collection} {} old", age_label(age)),
+                Style::default().fg(theme::warning()),
+            );
+        }
         match self.connection_status {
             ConnectionStatus::Connected => {
                 Span::styled("● connected", Style::default().fg(theme::success()))

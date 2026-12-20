@@ -46,6 +46,13 @@ impl App {
             return Ok(Some(Action::Repaint));
         }
 
+        if let Some(panel) = &mut self.diagnosis {
+            if panel.key(key.code) {
+                self.diagnosis = None;
+            }
+            return Ok(None);
+        }
+
         // F1 is help where `?` cannot be: a form would type it.
         let modal = self.pending_confirm.is_some() || self.prompt.is_some();
         if key.code == KeyCode::F(1) && !modal {
@@ -172,6 +179,15 @@ impl App {
         // toggle). Bare pointer motion changes nothing and stays out.
         if !matches!(mouse.kind, MouseEventKind::Moved | MouseEventKind::Up(_)) {
             self.needs_redraw = true;
+        }
+        if let Some(panel) = &mut self.diagnosis {
+            match mouse.kind {
+                MouseEventKind::ScrollDown => panel.scroll(3),
+                MouseEventKind::ScrollUp => panel.scroll(-3),
+                MouseEventKind::Down(_) => self.diagnosis = None,
+                _ => {}
+            }
+            return Ok(None);
         }
         // App chrome sits on top: the tab and status bars, and any overlay,
         // whose backdrop covers the screen beneath it.

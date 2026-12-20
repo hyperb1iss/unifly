@@ -4,6 +4,7 @@ pub mod hosts;
 pub mod isp;
 pub mod sdwan;
 pub mod switch;
+pub mod whoami;
 
 use std::time::Duration;
 
@@ -24,6 +25,7 @@ pub async fn handle(args: CloudArgs, global: &GlobalOpts) -> Result<(), CliError
         command => {
             let client = build_site_manager_client(global)?;
             match command {
+                CloudCommand::Whoami => whoami::handle(&client, global).await,
                 CloudCommand::Hosts(args) => hosts::handle(&client, args, global).await,
                 CloudCommand::Sites(args) => fleet_sites::handle(&client, args, global).await,
                 CloudCommand::Devices(args) => fleet_devices::handle(&client, args, global).await,
@@ -65,14 +67,24 @@ pub(crate) async fn discover_profile_host(
     global: &GlobalOpts,
     defaults: &Defaults,
 ) -> Result<String, CliError> {
+    let hosts = profile_client(profile, profile_name, global, defaults)?
+        .list_hosts()
+        .await
+        .map_err(api_error)?;
+    choose_host_id(&hosts)
+}
+
+pub(super) fn profile_client(
+    profile: &Profile,
+    profile_name: &str,
+    global: &GlobalOpts,
+    defaults: &Defaults,
+) -> Result<SiteManagerClient, CliError> {
     let api_key = config::resolve_api_key(profile, profile_name)?;
     let controller = resolve_site_manager_url(Some(profile), global);
     super::util::require_http_url(&controller)?;
     let transport = cloud_transport(global, profile.timeout, Some(defaults.timeout));
-    let client =
-        SiteManagerClient::from_api_key(&controller, &api_key, &transport).map_err(api_error)?;
-    let hosts = client.list_hosts().await.map_err(api_error)?;
-    choose_host_id(&hosts)
+    SiteManagerClient::from_api_key(&controller, &api_key, &transport).map_err(api_error)
 }
 
 pub(crate) fn api_error(error: unifly_api::Error) -> CliError {

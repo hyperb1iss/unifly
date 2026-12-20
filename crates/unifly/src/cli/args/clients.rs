@@ -27,6 +27,16 @@ pub enum ClientsCommand {
         client: String,
     },
 
+    /// Join site events and roam history with a client's current connection
+    Diagnose {
+        /// Client name, hostname, ID, IP, or MAC (use a MAC for offline clients)
+        client: String,
+
+        /// History window in hours or days, e.g. 12h or 7d
+        #[arg(long, default_value = "24h", value_parser = history_hours)]
+        since: u32,
+    },
+
     /// Show a client's roam timeline (connects, disconnects, AP transitions)
     Roams {
         /// Client name, hostname, ID, IP, or MAC address
@@ -125,4 +135,19 @@ pub enum ClientsCommand {
         #[arg(long)]
         network: Option<String>,
     },
+}
+
+fn history_hours(value: &str) -> Result<u32, &'static str> {
+    const HELP: &str = "use a positive number of hours or days, e.g. 12h or 7d";
+    let (number, hours) = value
+        .strip_suffix('h')
+        .map(|n| (n, 1))
+        .or_else(|| value.strip_suffix('d').map(|n| (n, 24)))
+        .ok_or(HELP)?;
+    number
+        .parse::<u32>()
+        .ok()
+        .and_then(|n| n.checked_mul(hours))
+        .filter(|&n| n > 0)
+        .ok_or(HELP)
 }

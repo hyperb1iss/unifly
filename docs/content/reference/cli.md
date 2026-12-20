@@ -1,6 +1,6 @@
 +++
 title = "CLI Reference"
-description = "All 29 commands, flags, output formats, and gotchas"
+description = "All 30 commands, flags, output formats, and gotchas"
 weight = 1
 +++
 
@@ -19,9 +19,10 @@ Every command supports `--help` for exhaustive flag listings. This page document
 | `firewall`      | `fw`       | Mixed | Manage firewall policies, zones, and groups                                                                                                                                  |
 | `nat`           |            | L     | Manage NAT policies (masquerade, SNAT, DNAT)                                                                                                                                 |
 | `acl`           |            | I     | Manage ACL rules                                                                                                                                                             |
+| `doctor`        |            | H     | Check the selected profile, site and API access                                                                                                                              |
 | `dns`           |            | I     | Manage DNS policies (local records)                                                                                                                                          |
 | `traffic-lists` |            | I     | Manage traffic matching lists                                                                                                                                                |
-| `hotspot`       |            | I     | Manage hotspot vouchers                                                                                                                                                      |
+| `hotspot`       |            | I     | Manage hotspot vouchers and active guest access                                                                                                                              |
 | `vpn`           |            | Mixed | View VPN inventory, session site-to-site, remote-access, and client VPN records, OpenVPN helpers, connections, WireGuard peers, magic site-to-site configs, and VPN settings |
 | `events`        |            | L     | View and stream events                                                                                                                                                       |
 | `alarms`        |            | L     | Manage alarms                                                                                                                                                                |
@@ -38,17 +39,24 @@ Every command supports `--help` for exhaustive flag listings. This page document
 | `cloud`         |            | Cloud | Query the Site Manager fleet (consoles, sites, devices, ISP, SD-WAN)                                                                                                         |
 | `config`        |            | Local | Manage CLI configuration                                                                                                                                                     |
 | `completions`   |            | Local | Generate shell completions                                                                                                                                                   |
-| `api`           |            | L     | Raw API passthrough (GET/POST/PUT/PATCH/DELETE any endpoint)                                                                                                                 |
+| `skill`         |            | Local | Read the built-in agent guide and examples or install the discovery skill                                                                                                    |
+| `api`           |            | Mixed | Raw API passthrough (GET/POST/PUT/PATCH/DELETE any endpoint)                                                                                                                 |
 | `tui`           |            | H     | Launch the real-time terminal dashboard                                                                                                                                      |
 
 {% tip() %}
-List commands default to 25 rows. Pass `--all` or `--limit 200` for complete results.
+Try `unifly --demo-fleet devices list` without a controller. Device and client lists default to 25 rows. Pass `--all` for complete results or `--limit 200` for a larger page.
 {% end %}
+
+## Connection checks
+
+Run `unifly doctor` to test the active profile or `unifly -p home doctor -o json` to inspect a named profile. The report includes the site, TLS mode, timeout, and a result for each check. Credentials stay out of the report.
+
+A status of `ok` or `partial` exits successfully. For automation, check the capability your task requires. A value of `null` means the probe did not run. A status of `failed` exits with an error and still prints the report.
 
 ## Devices
 
 ```bash
-unifly devices list                             # All adopted devices
+unifly devices list                             # Devices, including pending ones where available
 unifly devices list --filter "state.eq('Online')"  # Filter by status
 unifly devices get <DEVICE>                     # Device details
 unifly devices pending                          # Devices awaiting adoption
@@ -66,7 +74,7 @@ unifly devices tags                             # List device tags
 
 `<DEVICE>` is the device name (case-insensitive), ID, IP, or MAC in any common spelling (`aa:bb:cc:dd:ee:ff`, `AA-BB-CC-DD-EE-FF`, `aabb.ccdd.eeff`). A name two devices share is an error that lists both; pass an ID then. `adopt` takes the MAC, since a pending device is not in the adopted inventory yet.
 
-Gotchas: `restart`, `locate`, `upgrade`, `provision`, `speedtest`, and `port-cycle` require Session API access. `list` and `get` work with any auth mode but return richer data when session HTTP access exists (client count, uplink MAC).
+All profiles support `list`, `get`, `restart`, and `locate`. The Integration API handles `port-cycle` and `remove`. The Session API handles `upgrade`, `provision`, and `speedtest`, and adds details such as client counts and uplink MACs.
 
 ### Switch Ports (config-as-code)
 
@@ -76,11 +84,12 @@ unifly devices ports <DEVICE> --with-clients    # Annotate with connected client
 unifly devices ports-export <DEVICE>            # Export overrides as JSONC
 unifly devices ports-export <DEVICE> --all      # Include every port
 unifly devices port-set <DEVICE> 5 --mode access --native-vlan IoT
+unifly devices port-set <DEVICE> -F ports.jsonc --dry-run
 unifly devices port-set <DEVICE> -F ports.jsonc # Apply a JSONC file
 unifly devices port-set <DEVICE> 5 --reset      # Back to controller defaults
 ```
 
-Port indices are **1-based**, matching the controller's wire format. `port-set -F` accepts a JSONC payload (comments and trailing commas allowed) with splice semantics: ports not listed keep their existing override, and a per-port `"reset": true` removes that port's override entirely. `--with-clients` adds connection annotations, and on `ports-export` it prepends `// last-seen <timestamp>: <mac>` comment lines for git-diff drift detection. `ports-export` always writes JSONC, whatever `-o` says. See [Switch Ports](/guide/switch-ports) for the full workflow and payload schema.
+Port indices are **1-based**, matching the controller's wire format. `port-set -F` accepts a JSONC payload (comments and trailing commas allowed) with splice semantics: ports not listed keep their existing override, and a per-port `"reset": true` removes that port's override entirely. `--with-clients` adds connection annotations, and on `ports-export` it prepends `// last-seen <timestamp>: <mac>` comment lines for git-diff drift detection. `ports-export` always writes JSONC, whatever `-o` says. See [Switch Ports](@/guide/switch-ports.md) for the full workflow and payload schema.
 
 ### Switching inventory
 
@@ -102,7 +111,7 @@ formats. A controller without these endpoints returns its API error.
 
 ```bash
 unifly clients list                             # Connected clients
-unifly clients list --type wireless             # Filter by type
+unifly clients list --all --filter "client_type.eq('Wireless')"  # All wireless clients
 unifly clients find "ring-doorbell"             # Search by name, IP, or MAC
 unifly clients get <CLIENT>                     # Client details
 unifly clients reservations                     # All DHCP reservations
@@ -112,16 +121,19 @@ unifly clients remove-ip <MAC>                  # Remove DHCP reservation
 unifly clients block <MAC>                      # Block from connecting
 unifly clients unblock <MAC>                    # Unblock
 unifly clients kick <MAC>                       # Force reconnection
-unifly clients authorize <MAC> --minutes 60     # Authorize guest access
-unifly clients unauthorize <MAC>                # Revoke guest access
+unifly clients authorize <ID> --minutes 60      # Authorize guest access
+unifly clients unauthorize <ID>                 # Revoke guest access
 unifly clients forget <MAC>                     # Remove from client history
+unifly clients diagnose <CLIENT> --since 7d    # Events, roams and current connection
 unifly clients roams <CLIENT>                   # Roaming history for a client
 unifly clients wifi <CLIENT>                    # WiFi experience details for a client
 ```
 
 `<CLIENT>` is a name, hostname, ID, IP (IPv4 or any of the client's IPv6 addresses), or MAC in any common spelling. Other `get` commands take an ID or the record's name, compared case-insensitively (DNS policies by domain, vouchers by code).
 
-Gotchas: `list` returns enriched data in Hybrid mode (traffic bytes, hostname, wireless, VLAN). `block`/`unblock`/`kick`/`forget` and DHCP reservation commands require Session API.
+When Session HTTP is available, `list` adds traffic, hostname, wireless, and VLAN details. Guest authorization takes the client ID from `clients list`. Guest authorization, `forget`, and DHCP reservations need Session HTTP. For connected clients, `block`, `unblock`, and `kick` can also use the Integration API.
+
+Client diagnosis defaults to 24 hours. Pass a duration such as `12h` or `7d`. Use a MAC for an offline device. In JSON, check `unavailable_sources` and `gaps` before drawing conclusions from the timeline. A current AP or signal reading cannot explain a past disconnect on its own.
 
 ## Networks
 
@@ -132,13 +144,18 @@ unifly networks create --name "IoT" --management gateway --vlan 20 --ipv4-host "
 unifly networks create -F network.json          # Create from JSON file
 unifly networks update <ID|NAME> --enabled false
 unifly networks update <ID|NAME> --ipv6 true      # Prefix delegation from the WAN, by SLAAC
+unifly networks update <ID|NAME> --ipv6 true --ipv6-wan <UUID>
 unifly networks delete <ID|NAME>
 unifly networks refs <ID|NAME>                   # What depends on this network?
 ```
 
 Gotchas: `list` returns summary data without `ipv4Configuration`. Use `get` for full config. `refs` is the only pre-delete dependency check; use it before deleting.
 
-IPv6: `list` shows each network's IPv6 prefix, and `get` adds the mode, aliases such as a ULA, SLAAC and DHCPv6, router advertisement priority, and IPv6 DNS servers. A prefix-delegation network's prefix comes from the gateway, so it reads `-` until the WAN has one. `update --ipv6 true` on a network without IPv6 sets it up the way the controller's own form starts: a prefix delegated from the WAN the site's other IPv6 networks use (else the first WAN listed), handed out by SLAAC, with router advertisements on. `--ipv6 false` deletes the network's IPv6 settings.
+For updates, use flags or `--from-file changes.json`. A file needs at least one change, for example `{"vlan_id": 20}`. Unknown fields and empty DHCP objects fail validation.
+
+The network list shows each IPv6 prefix. Use `networks get` to see the mode, aliases, SLAAC, DHCPv6, router advertisement priority and IPv6 DNS servers. A delegated prefix reads `-` until the WAN has one.
+
+To enable IPv6 on a network without IPv6 settings, use `--ipv6 true`. The gateway advertises a delegated prefix for SLAAC. The CLI uses the WAN shared by the site's other delegated networks, or the only WAN on the site. If several WANs qualify, run `unifly wans list` and pass `--ipv6-wan <UUID>` with `--ipv6 true`. In JSON, use `ipv6_wan_id` with `ipv6_enabled`. To remove all IPv6 settings, use `--ipv6 false`.
 
 Gateway- and switch-managed creation require `--ipv4-host <ADDRESS/PREFIX>`,
 even with DHCP disabled. Switch-managed creation also requires
@@ -169,7 +186,7 @@ unifly wifi create --name "Guest" --network <ID> --security wpa2-personal --pass
 unifly wifi create -F wifi.json                 # Create from JSON file
 unifly wifi update <ID> --enabled false
 unifly wifi update <ID> --channel-2g-locked-to-6 true --dtim-period-2g-locked-to-3 true
-unifly wifi delete <ID>
+unifly wifi delete <ID> [--force]               # Force requests still require confirmation
 unifly wifi neighbors                           # Scan nearby APs (RF environment)
 unifly wifi channels                            # Channel utilization analysis
 ```
@@ -177,6 +194,15 @@ unifly wifi channels                            # Channel utilization analysis
 Gotchas: Serde defaults to PascalCase for enums in `--from-file` JSON. Use `"Wpa2Personal"` not `"wpa2_personal"`. The `--security` flag on the CLI accepts kebab-case (`wpa2-personal`). `neighbors` and `channels` are read-only observability commands that query Session API data.
 
 ## Firewall
+
+### Audit
+
+```bash
+unifly firewall audit
+unifly firewall audit --source-zone Guest --destination-zone Internal -o json
+```
+
+The audit groups policies by zone pair and orders them by index. It flags disabled rules, missing order or zone information, filters it cannot interpret, and cross-zone allows with no endpoint filters. Review the policy details before changing a rule. Protocols, schedules and connection state can narrow a match. The audit cannot establish reachability or prove that a policy is unused.
 
 ### Policies
 
@@ -269,7 +295,7 @@ unifly dns update <ID> -F dns.json
 unifly dns delete <ID>
 ```
 
-Supported record types: `a`, `aaaa`, `cname`, `mx`, `txt`, `srv`, `forward`. The `--record-type` values are **lowercase**; uppercase `A` is rejected by argument parsing. Table output displays the familiar short uppercase names (`A`, `AAAA`, ...).
+Use lowercase record types (`a`, `aaaa`, `cname`, `mx`, `txt`, `srv`, `forward`). The table displays uppercase names. To create an SRV record, use `--from-file`. The file must specify the domain, server domain, service, protocol, port, priority, and weight. DNS and traffic list updates also require a file.
 
 ## Traffic Lists
 
@@ -343,6 +369,23 @@ unifly hotspot create --name "Day Pass" --count 10 --minutes 1440
 unifly hotspot delete <ID>
 unifly hotspot purge --filter "status.eq('EXPIRED')"  # Bulk delete
 ```
+
+### Guest authorizations
+
+On controllers with the [Network 11.1.61 API](https://developer.ui.com/network/v11.1.61/openapi.json), list guests to find an authorization UUID. The voucher ID identifies the pass used to sign in. One voucher can cover multiple devices.
+
+```bash
+unifly hotspot guests list -o json
+unifly hotspot guests get <AUTHORIZATION_UUID>
+unifly hotspot guests end <AUTHORIZATION_UUID>
+unifly hotspot guests end-matching --filter <FILTER>
+unifly hotspot guests issue-password <AUTHORIZATION_UUID>
+unifly hotspot guests revoke-password <AUTHORIZATION_UUID>
+```
+
+Guest reads omit portal contact details and passwords. To end several sessions, first run `guests list --filter` with the same controller filter and review the matches. UniFi ends access for up to 500 devices per request. The command repeats the same filter until zero devices match, including new arrivals. End access by voucher ID before deleting the voucher. Writes ask for confirmation unless you pass `--yes`.
+
+Issuing a password replaces any previous password and can trigger the configured guest data webhook. The command stores the new password in the OS keyring under service `unifly`, account `guest/<AUTHORIZATION_UUID>`. Use your keyring app to retrieve it. If the controller withholds the password or storage fails, check the guest in UniFi before retrying. Revocation invalidates the password on the controller. Remove the saved copy from your keyring.
 
 ## Admin
 
@@ -438,7 +481,7 @@ unifly vpn settings set teleport --enabled true # Toggle a VPN setting
 unifly vpn settings patch peer-to-peer -F peer.json   # Apply a JSON payload
 ```
 
-Gotchas: `servers` and `tunnels` are read-only Integration API inventory; everything else is Session-backed and works with an API key on UniFi OS. Create and update for `site-to-site`, `remote-access`, `clients`, and `peers` are payload-driven: build the JSON with `--from-file` (see the [examples/](https://github.com/hyperb1iss/unifly/tree/main/crates/unifly/skill/examples) templates). Sensitive material such as WireGuard private keys and IPsec pre-shared keys is **redacted** in both `get` and `create` output; reconstruct those fields explicitly in update payloads if the controller requires them unchanged. The full walkthrough lives on the [VPN page](/guide/vpn).
+Gotchas: `servers` and `tunnels` are read-only Integration API inventory; everything else is Session-backed and works with an API key on UniFi OS. Create and update for `site-to-site`, `remote-access`, `clients`, and `peers` are payload-driven: build the JSON with `--from-file` (see the [examples/](https://github.com/hyperb1iss/unifly/tree/main/crates/unifly/skill/examples) templates). Sensitive material such as WireGuard private keys and IPsec pre-shared keys is **redacted** in both `get` and `create` output; reconstruct those fields explicitly in update payloads if the controller requires them unchanged. The full walkthrough lives on the [VPN page](@/guide/vpn.md).
 
 ## Settings
 
@@ -451,11 +494,12 @@ unifly settings export                          # JSON dump of every section, se
 unifly settings export --with-secrets           # Include x_ credential fields
 ```
 
-Site-level settings live in Session API setting sections. `set` performs a read-modify-write of the whole section. `x_`-prefixed secret fields show as `***` in table mode and are left out of JSON/YAML output and `export` unless you pass `--with-secrets`. `set` never erases a credential the update left out. Session-gated: needs an API key on UniFi OS or session credentials. Details on the [Site Settings page](/guide/settings).
+Site-level settings live in Session API setting sections. `set` performs a read-modify-write of the whole section. `x_`-prefixed secret fields show as `***` in table mode and are left out of JSON/YAML output and `export` unless you pass `--with-secrets`. `set` never erases a credential the update left out. Session-gated: needs an API key on UniFi OS or session credentials. Details on the [Site Settings page](@/guide/settings.md).
 
 ## Cloud (Site Manager)
 
 ```bash
+unifly cloud whoami                             # Key expiry and granted access
 unifly cloud hosts                              # Consoles visible to the API key
 unifly cloud sites                              # Sites across the fleet
 unifly cloud devices                            # Devices across all consoles
@@ -465,7 +509,7 @@ unifly cloud sdwan                              # SD-WAN configs
 unifly cloud switch <SITE>                      # Point the cloud profile at a site
 ```
 
-`cloud` talks directly to the Site Manager fleet API at `api.ui.com` with a Site Manager API key; no controller connection is involved. With `auth_mode = "cloud"`, regular Integration-backed commands (`networks list`, `firewall policies list`, ...) tunnel through the cloud connector to one console. Set up with `unifly config cloud-setup`; the full story is on the [Cloud & Site Manager page](/guide/cloud).
+`cloud` talks directly to the Site Manager fleet API at `api.ui.com` with a Site Manager API key; no controller connection is involved. With `auth_mode = "cloud"`, regular Integration-backed commands (`networks list`, `firewall policies list`, ...) tunnel through the cloud connector to one console. Set up with `unifly config cloud-setup`; the full story is on the [Cloud & Site Manager page](@/guide/cloud.md).
 
 ## Other Commands
 
@@ -489,9 +533,9 @@ the Session client with automatic CSRF handling.
 ```bash
 unifly api api/s/default/stat/sitedpi                    # GET a session endpoint
 unifly api v2/api/site/default/nat                       # GET a v2 endpoint
-unifly api api/s/default/stat/stadpi -m POST -d '{"type":"by_app"}'  # POST
-unifly api api/s/default/set/setting/teleport -m PUT -d '{"enabled":true}'      # PUT
-unifly api integration/v1/sites/<site-id>/hotspot/vouchers/<id> -m DELETE       # DELETE
+unifly api api/s/default/stat/stadpi -m post -d '{"type":"by_app"}'  # POST
+unifly api api/s/default/set/setting/teleport -m put -d '{"enabled":true}'      # PUT
+unifly api integration/v1/sites/<site-id>/hotspot/vouchers/<id> -m delete       # DELETE
 ```
 
 ## Configuration
@@ -536,7 +580,7 @@ unifly networks list --filter "vlan.in('20','30','40')"
 
 Field paths address the JSON output shape (dot notation for nesting). An unparseable expression fails with exit code 2 before the command fetches anything. A well-formed expression that names a field the output lacks still matches nothing and exits 0, so a silent empty result usually means a misspelled field, not an empty collection. An empty expression applies no filter.
 
-The full server-side Integration filter DSL (`neq`, `gt`/`lt`, `startswith`, `&&`/`||`) applies only to `hotspot purge --filter`, which passes the expression to the controller.
+The controller evaluates filters for `hotspot purge`, `hotspot guests list` and `hotspot guests end-matching`. Available fields differ by endpoint. For example, use `unifly hotspot guests list --filter "guestDetails.roomNumber.eq('101')"` to check which devices match a room number.
 
 ## Capturing Created IDs
 
@@ -608,22 +652,22 @@ writes through a symlinked skill directory or file.
 
 ## Demo Fleet
 
-`--demo-fleet` (or `UNIFI_DEMO_FLEET=1`) answers a curated set of read-only commands from the synthetic, offline fleet the [TUI demo mode](/reference/tui#demo-mode) uses, so CLI screenshots need no controller, credentials, or config file. Every output format works, except that `devices ports-export` always writes JSONC as it does against a real controller, and `--demo-seed <N>` picks a different fleet that is just as reproducible.
+`--demo-fleet` (or `UNIFI_DEMO_FLEET=1`) answers a curated set of read-only commands from the synthetic, offline fleet the [TUI demo mode](@/reference/tui.md#demo-mode) uses, so CLI screenshots need no controller, credentials, or config file. Every output format works, except that `devices ports-export` always writes JSONC as it does against a real controller, and `--demo-seed <N>` picks a different fleet that is just as reproducible.
 
-| Area          | Commands                                                                                         |
-| ------------- | ------------------------------------------------------------------------------------------------ |
-| Diagnosis     | `system health`, `system info`, `alarms list`, `wans list`                                       |
-| Devices       | `devices list`, `devices get`, `devices stats`, `devices ports`, `devices ports-export`          |
-| Clients       | `clients list`, `clients get`, `clients find`, `clients roams`, `clients wifi`                   |
-| Networks      | `networks list`, `networks get`                                                                  |
-| WiFi          | `wifi list`, `wifi get`, `wifi neighbors`, `wifi channels`                                       |
-| Firewall      | `firewall policies list/get`, `firewall zones list/get`, `nat policies list/get`, `acl list/get` |
-| Events, stats | `events list`, `stats site`, `stats gateway`, `stats dpi`                                        |
-| Other         | `topology`, `sites list`                                                                         |
+| Area          | Commands                                                                                                              |
+| ------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Diagnosis     | `system health`, `system info`, `alarms list`, `wans list`                                                            |
+| Devices       | `devices list`, `devices get`, `devices stats`, `devices ports`, `devices ports-export`, `devices port-set --dry-run` |
+| Clients       | `clients list`, `clients get`, `clients find`, `clients diagnose`, `clients roams`, `clients wifi`                    |
+| Networks      | `networks list`, `networks get`                                                                                       |
+| WiFi          | `wifi list`, `wifi get`, `wifi neighbors`, `wifi channels`                                                            |
+| Firewall      | `firewall audit`, `firewall policies list/get`, `firewall zones list/get`, `nat policies list/get`, `acl list/get`    |
+| Events, stats | `events list`, `stats site`, `stats gateway`, `stats dpi`                                                             |
+| Other         | `topology`, `sites list`                                                                                              |
 
 Any other command exits with code 5 and a "not available in demo mode" error before it reads config or touches the network. Each run generates the fleet fresh from the seed, so names, MACs, IPs, and IDs match from one run to the next. Timestamps follow the launch time, except the `// last-seen` markers of `devices ports-export --with-clients`, which carry a fixed `2026-03-18T15:30Z` so a seed exports the same bytes on every run.
 
-The fleet comes with problems to diagnose: an offline access point, one with a firmware update waiting, a camera whose switch port went dark, and an unplugged second WAN. Alarms, the WAN list, events, device details, and switch ports all tell the same story, and site health flags the offline access point as a `wlan` warning. `devices ports` and `devices ports-export` (with or without `--with-clients`) show each port's VLANs, PoE, and link state in the same shape a real controller produces, while `devices port-set` is refused like every other write.
+The fleet comes with problems to diagnose: an offline access point, one with a firmware update waiting, a camera whose switch port went dark, and an unplugged second WAN. Alarms, the WAN list, events, device details, and switch ports all tell the same story, and site health flags the offline access point as a `wlan` warning. `devices ports` and `devices ports-export` (with or without `--with-clients`) show each port's VLANs, PoE, and link state in the same shape a real controller produces, and `devices port-set --dry-run` previews changes. The demo refuses writes.
 
 ```bash
 unifly --demo-fleet devices list
@@ -653,8 +697,8 @@ unifly clients list -o plain | xargs -n1 unifly clients get
 
 ## Next Steps
 
-- [TUI Dashboard](/reference/tui): real-time monitoring with keybindings
-- [Authentication](/guide/authentication): which auth mode enables which commands
-- [Configuration](/guide/configuration): profiles, environment variables, precedence
-- [VPN](/guide/vpn), [Switch Ports](/guide/switch-ports), [Site Settings](/guide/settings), [Cloud & Site Manager](/guide/cloud): feature deep-dives
-- [Troubleshooting](/troubleshooting): common errors and fixes
+- [TUI Dashboard](@/reference/tui.md): real-time monitoring with keybindings
+- [Authentication](@/guide/authentication.md): which auth mode enables which commands
+- [Configuration](@/guide/configuration.md): profiles, environment variables, precedence
+- [VPN](@/guide/vpn.md), [Switch Ports](@/guide/switch-ports.md), [Site Settings](@/guide/settings.md), [Cloud & Site Manager](@/guide/cloud.md): feature deep-dives
+- [Troubleshooting](@/troubleshooting.md): common errors and fixes

@@ -149,7 +149,10 @@ fn render_filter_bar(screen: &ClientsScreen, frame: &mut Frame, area: Rect) {
 /// which way `b` goes.
 pub(super) fn command_hints(screen: &ClientsScreen, client: &Client) -> Vec<(u8, Hint)> {
     let block = if client.blocked { "unblock" } else { "block" };
-    let mut hints = vec![(1, Hint::button("b", block, click::char_key('b')))];
+    let mut hints = vec![
+        (0, Hint::button("D", "diagnose", click::char_key('D'))),
+        (1, Hint::button("b", block, click::char_key('b'))),
+    ];
     let session = screen.has_session();
     let connected = !screen.is_offline(client);
     if connected && client.client_type == ClientType::Wireless {
@@ -587,6 +590,11 @@ mod tests {
             client(3, "guest-phone", &json!({ "is_guest": true })),
         ]);
         let wired = hints(&screen);
+        assert!(wired.contains("D diagnose"));
+        assert!(matches!(
+            screen.handle_key_input(KeyCode::Char('D').into()),
+            Some(Action::DiagnoseClient(mac)) if Some(&mac) == screen.selected_client().map(|c| &c.mac)
+        ));
         assert!(
             wired.contains("Enter detail") && wired.contains("F forget"),
             "{wired}"

@@ -43,6 +43,6 @@ The `DataStore` uses `DashMap` for lock-free concurrent reads and `tokio::watch`
 
 ## Next Steps
 
-- [Crate Structure](/architecture/crates): what each crate does
-- [Data Flow](/architecture/data-flow): how data moves through the system
-- [API Surface](/architecture/api-surface): Integration API vs Session API
+- [Crate Structure](@/architecture/crates.md): what each crate does
+- [Data Flow](@/architecture/data-flow.md): how data moves through the system
+- [API Surface](@/architecture/api-surface.md): Integration API vs Session API

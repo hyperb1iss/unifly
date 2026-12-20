@@ -7,8 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-20
+
+### Added
+
+- Check the selected console, site and API access with `unifly doctor`.
+  Inspect Site Manager key grants and expiry with `unifly cloud whoami`.
+- Investigate client disconnects with `clients diagnose <MAC> --since 7d`
+  or press `D` in Clients, Events or WiFi. The timeline separates current
+  readings from event and roam history and identifies missing evidence.
+- Review configured policies by zone pair with `firewall audit`.
+  Network 11.1.61 source domain filters survive policy updates.
+- Preview port changes with `devices port-set --dry-run`. The preview
+  shows before and after settings, attached clients and known uplinks.
+- Inspect and end active guest authorizations with `hotspot guests`.
+  Issued personal WiFi passwords go to the OS keyring.
+- Rust callers can select a delegation WAN with the new
+  `UpdateNetworkRequest::ipv6_wan_id` field. Set it to `None` for automatic
+  selection when the site has a single choice. The Integration API
+  `ClientResponse` gains `uplink_device_id`. The `Client` model gains
+  `link_last_observed_at` for retained measurements. Use `None` for unknown
+  values when constructing either type.
+
+### Security
+
+- Verbose dispatch logs include the command path only. Raw request data
+  and passphrases stay out of the dispatch trace.
+- Updated `url`, `cookie`, and `serde_json` to address five RustSec advisories
+  (RUSTSEC-2026-0592, 0594, 0649, 0650, and 0659). The published crates
+  also require the patched versions of `url` and `serde_json`.
+
 ### Fixed
 
+- DNS, ACL, firewall, NAT, voucher and traffic-list reads fail on denied
+  or incomplete data. The dashboard marks retained data and verifies rule
+  changes against a fresh read. VPN health checks the current session.
+- Switch updates preserve omitted tagged VLANs on existing JSONC trunks,
+  skip unchanged ports and verify changes on the controller. New file
+  trunks require a list or `tagged_all: true`. Inline trunks that allow
+  all VLANs now ask for confirmation unless you pass `--yes`.
+- Switch writes require a unique MAC match. Client diagnostics keep
+  different devices separate when DHCP reuses an IP address. WiFi detail
+  can request a routable IPv6 address for a client without IPv4.
+- Network edits reject ambiguous WAN selection, unknown file fields and
+  mixed file and flag updates. WiFi deletion forwards `--force`.
+  Invalid NAT types and protocols fail before any write.
 - Port filters refuse port 0 (`1-65535`), on CLI input and on writes.
 - A raw Integration response of only whitespace counts as an empty
   success, like an empty body.
@@ -1463,7 +1506,8 @@ same running notes. Each of those releases has its own notes on the
 - Config file permissions restricted to owner (0600) on Unix
 - Credential storage via OS keyring with plaintext fallback only when keyring is unavailable
 
-[Unreleased]: https://github.com/hyperb1iss/unifly/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/hyperb1iss/unifly/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/hyperb1iss/unifly/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/hyperb1iss/unifly/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/hyperb1iss/unifly/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/hyperb1iss/unifly/compare/v0.12.1...v0.13.0

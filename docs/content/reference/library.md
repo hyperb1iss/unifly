@@ -195,6 +195,6 @@ and `IP_ADDRESS_RANGE` discriminators.
 
 ## Next Steps
 
-- [Architecture Overview](/architecture/): how the crates fit together
-- [Data Flow](/architecture/data-flow): connection lifecycle and DataStore design
-- [API Surface](/architecture/api-surface): Integration API vs Session API endpoints
+- [Architecture Overview](@/architecture/_index.md): how the crates fit together
+- [Data Flow](@/architecture/data-flow.md): connection lifecycle and DataStore design
+- [API Surface](@/architecture/api-surface.md): Integration API vs Session API endpoints

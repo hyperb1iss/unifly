@@ -31,6 +31,16 @@ pub(super) async fn route(
                 .is_some_and(|dhcp| dhcp.enabled);
             reject_settings_the_network_cannot_take(&existing.management, &update)?;
             let mut extra = existing.extra;
+            if update.ipv6_wan_id.is_some()
+                && (update.ipv6_enabled != Some(true)
+                    || extra.get("ipv6Configuration").is_some_and(|v| !v.is_null()))
+            {
+                return Err(CoreError::ValidationFailed {
+                    message:
+                        "choose a WAN only when enabling IPv6 on a network without IPv6 settings"
+                            .into(),
+                });
+            }
             if let Some(v) = update.isolation_enabled {
                 extra.insert("isolationEnabled".into(), serde_json::Value::Bool(v));
             }
@@ -50,7 +60,7 @@ pub(super) async fn route(
                         .get("ipv6Configuration")
                         .is_none_or(serde_json::Value::is_null) =>
                 {
-                    let wan = delegating_wan(&ctx.store, ic, &sid).await?;
+                    let wan = Box::pin(delegating_wan(ic, &sid, update.ipv6_wan_id)).await?;
                     extra.insert(
                         "ipv6Configuration".into(),
                         serde_json::json!({
@@ -109,45 +119,118 @@ pub(super) async fn route(
             ic.update_wifi_broadcast(&sid, &uuid, &payload).await?;
             Ok(crate::command::CommandResult::Ok)
         }
-        Command::DeleteWifiBroadcast { id, force: _ } => {
+        Command::DeleteWifiBroadcast { id, force } => {
             let (ic, sid) = require_integration(integration, site_id, "DeleteWifiBroadcast")?;
             let uuid = require_uuid(&id)?;
-            ic.delete_wifi_broadcast(&sid, &uuid).await?;
+            ic.delete_wifi_broadcast_with_force(&sid, &uuid, force)
+                .await?;
             Ok(crate::command::CommandResult::Ok)
         }
         _ => unreachable!("network::route received non-network command"),
     }
 }
 
-/// The WAN a network given IPv6 here takes its prefix from: the one the
-/// site's other delegated networks use, else the first the controller
-/// lists, which is its primary.
+/// Neither snapshot order nor API list order implies WAN preference.
 async fn delegating_wan(
-    store: &crate::store::DataStore,
     integration: &crate::IntegrationClient,
     site_id: &uuid::Uuid,
+    requested: Option<uuid::Uuid>,
 ) -> Result<uuid::Uuid, CoreError> {
-    if let Some(id) = wan_in_use(&store.networks_snapshot()) {
-        return Ok(id);
+    let wans = integration
+        .paginate_complete(25, |offset, limit| {
+            integration.list_wans(site_id, offset, limit)
+        })
+        .await?;
+    let ids = wans.iter().map(|wan| {
+        wan.fields
+            .get("id")
+            .and_then(|v| v.as_str())?
+            .parse::<uuid::Uuid>()
+            .ok()
+    });
+    if let Some(id) = requested {
+        return ids
+            .flatten()
+            .find(|wan| *wan == id)
+            .ok_or_else(|| CoreError::ValidationFailed {
+                message: "WAN not found on this site. Check unifly wans list.".into(),
+            });
     }
-    let wans = integration.list_wans(site_id, 0, 25).await?;
-    wans.data
-        .iter()
-        .find_map(|wan| wan.fields.get("id")?.as_str()?.parse().ok())
+    if wans.len() > 1 {
+        let inferred = live_delegation(integration, site_id).await?;
+        return ids
+            .flatten()
+            .find(|id| Some(*id) == inferred)
+            .ok_or_else(ambiguous_wan);
+    }
+    ids.flatten()
+        .next()
         .ok_or_else(|| CoreError::ValidationFailed {
             message: "IPv6 needs a WAN to delegate a prefix from, and the controller lists none"
                 .into(),
         })
 }
 
-/// The WAN the site's delegated networks take their prefix from.
-fn wan_in_use(networks: &[std::sync::Arc<crate::model::Network>]) -> Option<uuid::Uuid> {
-    networks
+// A dashboard snapshot can contain summaries or cached network details.
+// Neither can rule out another active delegation on a multi-WAN site.
+async fn live_delegation(
+    integration: &crate::IntegrationClient,
+    site_id: &uuid::Uuid,
+) -> Result<Option<uuid::Uuid>, CoreError> {
+    use futures_util::stream::{self, StreamExt, TryStreamExt};
+    let networks = integration
+        .paginate_complete(200, |o, l| integration.list_networks(site_id, o, l))
+        .await
+        .map_err(|_| ambiguous_wan())?;
+    let details: Vec<_> = stream::iter(
+        networks
+            .into_iter()
+            .filter(|n| n.management == "GATEWAY")
+            .map(|n| async move {
+                let detail = integration
+                    .get_network(site_id, &n.id)
+                    .await
+                    .map_err(|_| ambiguous_wan())?;
+                if detail.id != n.id {
+                    return Err(ambiguous_wan());
+                }
+                let delegated = detail
+                    .extra
+                    .get("ipv6Configuration")
+                    .is_some_and(|v| v["interfaceType"] == "PREFIX_DELEGATION");
+                let network = crate::model::Network::from(detail);
+                if delegated && network.ipv6_wan_id.is_none() {
+                    return Err(ambiguous_wan());
+                }
+                Ok(std::sync::Arc::new(network))
+            }),
+    )
+    .buffer_unordered(crate::controller::REFRESH_DETAIL_CONCURRENCY)
+    .try_collect()
+    .await?;
+    wan_in_use(&details)
+}
+
+fn ambiguous_wan() -> CoreError {
+    CoreError::ValidationFailed {
+        message: "Multiple WANs could delegate the IPv6 prefix. Run unifly wans list and specify --ipv6-wan <UUID> or ipv6_wan_id in JSON.".into(),
+    }
+}
+
+fn wan_in_use(
+    networks: &[std::sync::Arc<crate::model::Network>],
+) -> Result<Option<uuid::Uuid>, CoreError> {
+    let mut ids = networks
         .iter()
-        .find_map(|network| match &network.ipv6_wan_id {
+        .filter_map(|network| match &network.ipv6_wan_id {
             Some(crate::model::EntityId::Uuid(id)) => Some(*id),
             _ => None,
-        })
+        });
+    let first = ids.next();
+    if ids.any(|id| Some(id) != first) {
+        return Err(ambiguous_wan());
+    }
+    Ok(first)
 }
 
 /// Refuse settings the network's kind has no field for. The controller
@@ -211,7 +294,23 @@ mod tests {
     fn ipv6_comes_from_the_wan_the_site_already_delegates_from() {
         let second = "6b1e5f3c-2b4d-4e6f-9a0b-1c2d3e4f5a66";
         let networks = [network("Guest", None), network("Home", Some(second))];
-        assert_eq!(super::wan_in_use(&networks), second.parse().ok());
-        assert_eq!(super::wan_in_use(&networks[..1]), None);
+        assert_eq!(
+            super::wan_in_use(&networks).expect("one WAN"),
+            second.parse().ok()
+        );
+        assert_eq!(super::wan_in_use(&networks[..1]).expect("no WAN"), None);
+    }
+
+    #[test]
+    fn two_delegating_wans_require_a_choice_in_either_snapshot_order() {
+        let first = network("Home", Some("6b1e5f3c-2b4d-4e6f-9a0b-1c2d3e4f5a66"));
+        let second = network("Lab", Some("5b1e5f3c-2b4d-4e6f-9a0b-1c2d3e4f5a55"));
+        assert!(super::wan_in_use(&[first.clone(), first.clone()]).is_ok());
+        let mut networks = [first, second];
+        for _ in 0..2 {
+            let err = super::wan_in_use(&networks).expect_err("ambiguous WANs");
+            assert!(err.to_string().contains("--ipv6-wan"));
+            networks.reverse();
+        }
     }
 }

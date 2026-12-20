@@ -8,6 +8,9 @@ pub struct CloudArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum CloudCommand {
+    /// Show the key ID, expiry and access granted by Site Manager
+    Whoami,
+
     /// List cloud consoles or show a single console
     Hosts(CloudHostsArgs),
 

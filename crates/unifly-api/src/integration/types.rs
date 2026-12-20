@@ -1,9 +1,11 @@
-//! Integration API response types for the UniFi Network Integration API (v11.0.97).
+//! Integration API response types for the UniFi Network Integration API (v11.1.61).
 //!
 //! All types match the JSON responses from `/integration/v1/` endpoints.
 //! Field names use camelCase via `#[serde(rename_all = "camelCase")]`.
 
 mod common;
+mod guests;
+pub use guests::{GuestAuthorization, GuestEndResult, GuestPassword, GuestUsage, HotspotGuest};
 mod inventory;
 mod network;
 mod policy;

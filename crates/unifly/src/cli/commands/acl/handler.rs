@@ -20,7 +20,7 @@ pub(super) async fn handle(
 
     match args.command {
         AclCommand::List(list) => {
-            let all = controller.acl_rules_snapshot();
+            let all = controller.fetch_acl_rules().await?;
             let snapshot = util::apply_list_args(util::order::acl_rules(&all), &list, global.quiet);
             let out = output::render_list(
                 &global.output,
@@ -33,7 +33,7 @@ pub(super) async fn handle(
         }
 
         AclCommand::Get { id } => {
-            let snapshot = controller.acl_rules_snapshot();
+            let snapshot = controller.fetch_acl_rules().await?;
             let rule = util::lookup::resolve(snapshot.as_slice(), &id)?;
             let out =
                 output::render_single(&global.output, rule, detail, |rule| rule.id.to_string());

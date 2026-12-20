@@ -157,6 +157,6 @@ WireGuard private keys, IPsec pre-shared keys, and similar sensitive material ar
 
 ## Next Steps
 
-- [CLI Commands](/reference/cli): the condensed VPN command list with gotchas
-- [Authentication](/guide/authentication): which auth mode enables which commands
-- [Site Settings](/guide/settings): the general settings machinery behind `vpn settings`
+- [CLI Commands](@/reference/cli.md): the condensed VPN command list with gotchas
+- [Authentication](@/guide/authentication.md): which auth mode enables which commands
+- [Site Settings](@/guide/settings.md): the general settings machinery behind `vpn settings`

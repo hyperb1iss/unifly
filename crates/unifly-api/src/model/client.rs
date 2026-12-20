@@ -65,6 +65,10 @@ pub struct Client {
     /// indexing. `None` for wireless clients and any wired client where the
     /// controller didn't report `sw_port`.
     pub switch_port: Option<u32>,
+    /// Original observation time when a failed station poll retained the
+    /// previous wireless readings, uplink MAC or switch port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_last_observed_at: Option<DateTime<Utc>>,
     pub network_id: Option<EntityId>,
     /// The network's name as the Session API reports it. Session
     /// `network_id`s are legacy record IDs that never match the Integration

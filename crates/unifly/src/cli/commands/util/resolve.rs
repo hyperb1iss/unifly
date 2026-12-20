@@ -57,10 +57,12 @@ pub fn resolve_client_ip(controller: &Controller, identifier: &str) -> Result<Ip
 
 fn client_ip_in(clients: &[Arc<Client>], identifier: &str) -> Result<IpAddr, CliError> {
     if let Some(client) = lookup::lookup(clients, identifier)? {
-        return client.ip.ok_or_else(|| CliError::Validation {
-            field: "client".into(),
-            reason: format!("client '{identifier}' has no IP address to look up"),
-        });
+        return client
+            .primary_address()
+            .ok_or_else(|| CliError::Validation {
+                field: "client".into(),
+                reason: format!("client '{identifier}' has no routable IP address to look up"),
+            });
     }
     match Shape::of(identifier) {
         Shape::Ip(ip @ IpAddr::V4(_)) => Ok(ip),

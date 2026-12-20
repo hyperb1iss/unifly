@@ -3,7 +3,9 @@
 use clap::{CommandFactory, FromArgMatches};
 use tracing_subscriber::EnvFilter;
 
-use unifly::cli::args::{Cli, Command, ConfigCommand, EventsCommand, GlobalOpts};
+use unifly::cli::args::{
+    Cli, Command, ConfigCommand, DevicesArgs, DevicesCommand, EventsCommand, GlobalOpts,
+};
 use unifly::cli::commands;
 use unifly::cli::demo_fleet::{self, DemoSwitch};
 use unifly::cli::error::{CliError, CredentialSource};
@@ -79,7 +81,16 @@ fn init_tracing(verbosity: u8) {
 #[allow(clippy::future_not_send)]
 async fn run(cli: Cli, command_path: &str) -> Result<(), CliError> {
     // Refuse before anything reads config, the keyring, or the network.
-    if cli.global.demo_fleet && !demo_fleet::supports(command_path) {
+    if cli.global.demo_fleet
+        && !demo_fleet::supports(command_path)
+        && !matches!(
+            &cli.command,
+            Command::Devices(DevicesArgs {
+                command: DevicesCommand::PortSet { dry_run: true, .. },
+                ..
+            })
+        )
+    {
         return Err(demo_fleet::refuse(command_path));
     }
     // Demo mode comes from the flag, UNIFI_DEMO, or `[demo] enabled` in the
@@ -100,17 +111,25 @@ async fn run(cli: Cli, command_path: &str) -> Result<(), CliError> {
     }
 
     let Cli { global, command } = cli;
-    let result = run_command(command, &global).await;
+    let result = run_command(command, &global, command_path).await;
     result.map_err(|err| explain_credentials(err, &global))
 }
 
 #[allow(clippy::future_not_send)]
-async fn run_command(command: Command, global: &GlobalOpts) -> Result<(), CliError> {
+async fn run_command(
+    command: Command,
+    global: &GlobalOpts,
+    command_path: &str,
+) -> Result<(), CliError> {
     match command {
+        Command::Doctor => commands::doctor::handle(global).await,
+
         Command::Skill(args) => unifly::cli::skill::handle(&args, global.quiet),
 
         Command::Cloud(args) => {
-            init_tracing(global.verbose);
+            if !matches!(args.command, unifly::cli::args::CloudCommand::Whoami) {
+                init_tracing(global.verbose);
+            }
             commands::cloud::handle(args, global).await
         }
 
@@ -152,7 +171,19 @@ async fn run_command(command: Command, global: &GlobalOpts) -> Result<(), CliErr
                 controller_config.websocket_enabled = command_uses_websocket(&cmd);
                 Controller::new(controller_config)
             };
-            if command_needs_initial_refresh(&cmd) {
+            if command_needs_initial_refresh(&cmd)
+                && !matches!(
+                    command_path,
+                    "vpn health"
+                        | "firewall audit"
+                        | "firewall policies list"
+                        | "firewall policies get"
+                        | "firewall zones list"
+                        | "firewall zones get"
+                        | "firewall groups list"
+                        | "firewall groups get"
+                )
+            {
                 controller
                     .connect_inventory()
                     .await
@@ -169,7 +200,7 @@ async fn run_command(command: Command, global: &GlobalOpts) -> Result<(), CliErr
                 }
             }
 
-            tracing::debug!(command = ?cmd, "dispatching command");
+            tracing::debug!(command = command_path, "dispatching command");
             let result = commands::dispatch(cmd, &controller, global).await;
 
             controller.disconnect().await;
@@ -228,7 +259,14 @@ fn command_uses_websocket(command: &Command) -> bool {
 
 fn command_needs_initial_refresh(command: &Command) -> bool {
     match command {
-        Command::System(_) | Command::Alarms(_) => false,
+        Command::System(_)
+        | Command::Alarms(_)
+        | Command::Api(_)
+        | Command::Dns(_)
+        | Command::Hotspot(_)
+        | Command::Acl(_)
+        | Command::Nat(_)
+        | Command::TrafficLists(_) => false,
         Command::Events(args) => !matches!(args.command, EventsCommand::List { .. }),
         _ => true,
     }

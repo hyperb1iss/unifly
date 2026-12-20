@@ -127,7 +127,7 @@ pub enum WifiCommand {
         /// WiFi broadcast ID (UUID)
         id: String,
 
-        /// Force delete even if referenced
+        /// Ask the controller to force deletion. Confirmation still applies
         #[arg(long)]
         force: bool,
     },

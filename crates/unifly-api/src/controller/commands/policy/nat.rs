@@ -9,6 +9,29 @@ use crate::session::SessionClient;
 
 use super::super::{CommandContext, require_session};
 
+fn nat_kind(value: &str) -> Result<&'static str, CoreError> {
+    match value.to_ascii_lowercase().as_str() {
+        "masquerade" => Ok("MASQUERADE"),
+        "source" | "source_nat" | "snat" => Ok("SNAT"),
+        "destination" | "destination_nat" | "dnat" => Ok("DNAT"),
+        _ => Err(CoreError::ValidationFailed {
+            message: "NAT type must be masquerade, source or destination".into(),
+        }),
+    }
+}
+
+fn nat_protocol(value: &str) -> Result<&'static str, CoreError> {
+    match value.to_ascii_lowercase().as_str() {
+        "tcp" => Ok("tcp"),
+        "udp" => Ok("udp"),
+        "tcp_udp" | "tcp_and_udp" => Ok("tcp_udp"),
+        "all" => Ok("all"),
+        _ => Err(CoreError::ValidationFailed {
+            message: "NAT protocol must be tcp, udp, tcp_udp or all".into(),
+        }),
+    }
+}
+
 pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandResult, CoreError> {
     let session = ctx.session.as_ref();
 
@@ -16,21 +39,8 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         Command::CreateNatPolicy(req) => {
             let session = require_session(session)?;
 
-            let nat_type = match req.nat_type.to_lowercase().as_str() {
-                "masquerade" => "MASQUERADE",
-                "source" | "source_nat" | "snat" => "SNAT",
-                _ => "DNAT",
-            };
-
-            let protocol = req
-                .protocol
-                .as_deref()
-                .map(|p| match p.to_lowercase().as_str() {
-                    "tcp" => "tcp",
-                    "udp" => "udp",
-                    "tcp_udp" | "tcp_and_udp" => "tcp_udp",
-                    _ => "all",
-                });
+            let nat_type = nat_kind(&req.nat_type)?;
+            let protocol = req.protocol.as_deref().map(nat_protocol).transpose()?;
 
             // Determine the next available rule_index from existing rules.
             let rule_index = next_rule_index(session).await?;
@@ -108,6 +118,8 @@ async fn apply_nat_update(
     id: &EntityId,
     update: UpdateNatPolicyRequest,
 ) -> Result<(), CoreError> {
+    let kind = update.nat_type.as_deref().map(nat_kind).transpose()?;
+    let protocol = update.protocol.as_deref().map(nat_protocol).transpose()?;
     let rule_id = id.to_string();
 
     let rules = session.list_nat_rules().await.map_err(CoreError::from)?;
@@ -131,13 +143,7 @@ async fn apply_nat_update(
     if let Some(desc) = &update.description {
         body["description"] = json!(desc);
     }
-    if let Some(ref nat_type) = update.nat_type {
-        let lowered = nat_type.to_lowercase();
-        let mapped = match lowered.as_str() {
-            "masquerade" => "MASQUERADE",
-            "source" | "source_nat" | "snat" => "SNAT",
-            _ => "DNAT",
-        };
+    if let Some(mapped) = kind {
         // When changing direction (DNAT <-> SNAT/MASQUERADE), clear the
         // stale interface key so the controller doesn't receive both
         // in_interface and out_interface simultaneously.
@@ -156,14 +162,7 @@ async fn apply_nat_update(
         }
         body["type"] = json!(mapped);
     }
-    if let Some(ref protocol) = update.protocol {
-        let lowered = protocol.to_lowercase();
-        let mapped = match lowered.as_str() {
-            "tcp" => "tcp",
-            "udp" => "udp",
-            "tcp_udp" | "tcp_and_udp" => "tcp_udp",
-            _ => "all",
-        };
+    if let Some(mapped) = protocol {
         body["protocol"] = json!(mapped);
     }
     if let Some(iface) = &update.interface_id {

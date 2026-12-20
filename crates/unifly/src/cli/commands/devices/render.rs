@@ -450,7 +450,7 @@ fn format_conn_count(conns: &[ConnectionSummary]) -> String {
 /// and group them by switch port. Returned values include every field
 /// either consumer needs; `build_last_seen_markers` ignores the
 /// fields it doesn't render.
-fn group_connections_by_port(
+pub(super) fn group_connections_by_port(
     clients: &[Arc<Client>],
     devices: &[Arc<Device>],
     device_mac: &unifly_api::MacAddress,

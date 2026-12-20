@@ -88,6 +88,17 @@ pub enum SourceTrafficFilter {
         )]
         port_filter: Option<PortFilter>,
     },
+    #[serde(rename = "DOMAIN")]
+    Domain {
+        #[serde(rename = "domainFilter")]
+        domain_filter: DomainFilter,
+        #[serde(
+            rename = "portFilter",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        port_filter: Option<PortFilter>,
+    },
     #[serde(rename = "VPN_SERVER")]
     VpnServer {
         #[serde(rename = "vpnServerFilter")]

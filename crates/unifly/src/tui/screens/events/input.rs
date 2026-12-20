@@ -34,6 +34,9 @@ impl EventsScreen {
             KeyCode::Char('o') => return Some(self.load_older()),
             KeyCode::Char('f') => return Some(self.toggle_firewall()),
             KeyCode::Char('p') => return Some(self.toggle_heatmap()),
+            KeyCode::Char('D') => {
+                return Some(Action::DiagnoseClient(self.selected()?.client_mac.clone()?));
+            }
             KeyCode::Char('d') if self.detail_open => return Some(self.jump_to_device()),
             KeyCode::Char('c') if self.detail_open => return Some(self.jump_to_client()),
             _ => return None,
@@ -101,37 +104,20 @@ impl EventsScreen {
         self.request_firewall_blocks()
     }
 
-    /// The device the selected event names, when it is still on the
-    /// controller: by MAC, else the first its message names by address.
+    // DHCP can reassign an address between the event and the jump.
     pub(super) fn selected_device_id(&self) -> Option<EntityId> {
-        let event = self.selected()?;
-        let by_mac = event
-            .device_mac
-            .as_ref()
-            .and_then(|mac| self.devices.iter().find(|device| &device.mac == mac));
-        by_mac
-            .or_else(|| {
-                self.devices_by_address(event)
-                    .first()
-                    .map(|(device, _)| *device)
-            })
+        let mac = self.selected()?.device_mac.as_ref()?;
+        self.devices
+            .iter()
+            .find(|device| &device.mac == mac)
             .map(|device| device.id.clone())
     }
 
-    /// The client the selected event names, when it is connected: by MAC,
-    /// else the first its message names by address.
     pub(super) fn selected_client_id(&self) -> Option<EntityId> {
-        let event = self.selected()?;
-        let by_mac = event
-            .client_mac
-            .as_ref()
-            .and_then(|mac| self.clients.iter().find(|client| &client.mac == mac));
-        by_mac
-            .or_else(|| {
-                self.clients_by_address(event)
-                    .first()
-                    .map(|(client, _)| *client)
-            })
+        let mac = self.selected()?.client_mac.as_ref()?;
+        self.clients
+            .iter()
+            .find(|client| &client.mac == mac)
             .map(|client| client.id.clone())
     }
 
@@ -192,13 +178,20 @@ impl EventsScreen {
             return self.alarm_help();
         }
         let mut keys = Vec::new();
+        if self.selected().is_some_and(|e| e.client_mac.is_some()) {
+            keys.push(("D", "Diagnose this client"));
+        }
         if self.history.loading.is_some() && !self.detail_open {
             keys.push(("Esc", "Cancel the history load"));
         }
         if self.detail_open {
             keys.push(("Esc", "Close the event detail"));
-            keys.push(("d", "Open the event's device"));
-            keys.push(("c", "Open the event's client"));
+            if self.selected_device_id().is_some() {
+                keys.push(("d", "Open the event's device"));
+            }
+            if self.selected_client_id().is_some() {
+                keys.push(("c", "Open the event's client"));
+            }
         } else {
             keys.push(("Enter", "Open the selected event"));
         }
