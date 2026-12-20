@@ -6,9 +6,9 @@ use tracing_subscriber::EnvFilter;
 use unifly::cli::args::{
     Cli, Command, ConfigCommand, DevicesArgs, DevicesCommand, EventsCommand, GlobalOpts,
 };
-use unifly::cli::commands;
 use unifly::cli::demo_fleet::{self, DemoSwitch};
 use unifly::cli::error::{CliError, CredentialSource};
+use unifly::cli::{commands, updates};
 use unifly::config::resolve;
 
 use unifly_api::Controller;
@@ -122,6 +122,8 @@ async fn run_command(
     command_path: &str,
 ) -> Result<(), CliError> {
     match command {
+        Command::CheckUpdate => updates::handle(global).await,
+
         Command::Doctor => commands::doctor::handle(global).await,
 
         Command::Skill(args) => unifly::cli::skill::handle(&args, global.quiet),
@@ -171,6 +173,7 @@ async fn run_command(
                 controller_config.websocket_enabled = command_uses_websocket(&cmd);
                 Controller::new(controller_config)
             };
+            let check = updates::enabled(global).then(|| updates::background(false));
             if command_needs_initial_refresh(&cmd)
                 && !matches!(
                     command_path,
@@ -204,6 +207,14 @@ async fn run_command(
             let result = commands::dispatch(cmd, &controller, global).await;
 
             controller.disconnect().await;
+            // Never wait for GitHub or interrupt a confirmation prompt.
+            if result.is_ok()
+                && let Some(mut task) = check
+                && let Ok(notice) = task.try_recv()
+            {
+                eprintln!("{}", notice.message());
+                notice.shown();
+            }
             result
         }
     }

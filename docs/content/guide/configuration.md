@@ -145,6 +145,8 @@ These variables stand in for the matching global flags and session credentials, 
 | `UNIFI_DEMO_SEED`  | Seed for the demo fleet               |
 | `NO_COLOR`         | Disable colored output (standard)     |
 
+Set `UNIFLY_NO_UPDATE_CHECK=1` to skip [automatic checks for new releases](@/guide/installation.md#update-checks). You can still run `unifly check-update` manually.
+
 ### Example: CI/CD Pipeline
 
 ```bash

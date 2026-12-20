@@ -127,6 +127,9 @@ pub enum Command {
     /// Manage alarms
     Alarms(AlarmsArgs),
 
+    /// Check GitHub for a newer stable unifly release without installing it
+    CheckUpdate,
+
     /// Manage connected clients
     #[command(alias = "cl")]
     Clients(ClientsArgs),

@@ -81,6 +81,7 @@ fn route<'a>(cmd: Command, controller: &'a Controller, global: &'a GlobalOpts) -
         Command::Wifi(args) => Box::pin(wifi::handle(controller, args, global)),
         // The binary runs these before it builds a controller.
         Command::Cloud(_) => local_only("cloud"),
+        Command::CheckUpdate => local_only("check-update"),
         Command::Doctor => local_only("doctor"),
         Command::Config(_) => local_only("config"),
         Command::Completions(_) => local_only("completions"),
@@ -116,6 +117,7 @@ mod tests {
             &["unifly", "config", "show"][..],
             &["unifly", "cloud", "hosts"][..],
             &["unifly", "doctor"][..],
+            &["unifly", "check-update"][..],
         ] {
             let cli = Cli::try_parse_from(argv).expect("valid arguments");
             let err = dispatch(cli.command, &controller, &cli.global)

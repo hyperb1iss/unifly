@@ -136,6 +136,10 @@ pub enum CliError {
     )]
     SiteAmbiguous { name: String, matches: String },
 
+    #[error("Could not check GitHub for a unifly update: {0}")]
+    #[diagnostic(code(unifly::update_check))]
+    UpdateCheck(String),
+
     #[error("No working connection to the selected Network site.")]
     #[diagnostic(code(unifi::doctor))]
     DoctorFailed,

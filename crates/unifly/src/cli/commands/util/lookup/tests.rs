@@ -4,8 +4,8 @@ use serde_json::json;
 use unifly_api::{Device, FirewallGroup, MacAddress, Network};
 
 use super::{Shape, lookup, lookup_mac, resolve};
-use crate::cli::commands::util::fixtures::{client, device, from_json};
 use crate::cli::error::CliError;
+use crate::fixtures::{client, device, from_json};
 
 const ROOF_ID: &str = "7369b778-1354-4760-83b8-2d36a5d49050";
 

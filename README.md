@@ -90,7 +90,7 @@ UniFi controllers expose multiple APIs with different capabilities. unifly unifi
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 🔮 **Triple-Path API Engine** | Integration API + Session API via a single API key on UniFi OS, plus Site Manager cloud fleet and connector support. Hybrid mode adds WebSocket for live event streaming                                            |
 | ⚡ **Real-Time TUI**          | 11-screen dashboard and network client: SilkCircuit octant traffic charts, zoomable topology, graphics-protocol charts (Kitty/Sixel/iTerm2), plus device, client, network, firewall, and SSID management            |
-| 🦋 **30 Top-Level Commands**  | Devices and switch port config-as-code, clients, networks, WiFi, firewall policies/zones/groups, ACLs, NAT, DNS, full VPN surface, DPI, RADIUS, site settings, topology, cloud fleet, raw API passthrough, `tui`... |
+| 🦋 **31 Top-Level Commands**  | Devices and switch port config-as-code, clients, networks, WiFi, firewall policies/zones/groups, ACLs, NAT, DNS, full VPN surface, DPI, RADIUS, site settings, topology, cloud fleet, raw API passthrough, `tui`... |
 | 📡 **Wi-Fi Observability**    | Neighboring APs, regulatory channels, per-client Wi-Fi experience scores, roam timelines                                                                                                                            |
 | 💎 **Flexible Output**        | Table, JSON, compact JSON, YAML, and plain text. Pipe-friendly for scripting                                                                                                                                        |
 | 🔒 **Secure Credentials**     | OS keyring storage for API keys and passwords by default. Explicit `api_key` / `password` in TOML config wins when set, useful for headless or shared machines.                                                     |
@@ -126,6 +126,8 @@ irm https://raw.githubusercontent.com/hyperb1iss/unifly/main/install.ps1 | iex
 | **Binary**   | Download from [GitHub Releases](https://github.com/hyperb1iss/unifly/releases/latest) |
 
 The install scripts also add the [agent skill](#-ai-agent-skill) to `~/.agents/skills` for your user (set `UNIFLY_NO_SKILL=1` to skip). Homebrew and AUR install unifly for every user and cannot write into your home directory, so after those, Cargo, or a manual download, run `unifly skill --install` yourself.
+
+Run `unifly check-update` to compare your version with the latest stable release on GitHub. The dashboard and interactive CLI also check in the background. Set `UNIFLY_NO_UPDATE_CHECK=1` to turn off automatic checks. Updates are never installed automatically.
 
 ---
 
@@ -251,6 +253,7 @@ Tables for people, JSON and plain IDs for scripts, and names that resolve wherev
 | `acl`           |            | Manage ACL rules                                                                                                                                                             |
 | `admin`         |            | Administrator management                                                                                                                                                     |
 | `alarms`        |            | Manage alarms                                                                                                                                                                |
+| `check-update`  |            | Check GitHub for a newer stable release of unifly                                                                                                                            |
 | `clients`       | `cl`       | Manage clients and DHCP reservations                                                                                                                                         |
 | `cloud`         |            | Query Site Manager hosts, sites, devices, ISP metrics, SD-WAN, and switch the active cloud site                                                                              |
 | `completions`   |            | Generate shell completions                                                                                                                                                   |
@@ -268,6 +271,7 @@ Tables for people, JSON and plain IDs for scripts, and names that resolve wherev
 | `radius`        |            | View RADIUS profiles                                                                                                                                                         |
 | `settings`      |            | View and modify site-level settings (Session API)                                                                                                                            |
 | `sites`         |            | Manage sites                                                                                                                                                                 |
+| `skill`         |            | Read the offline agent guide or install the discovery skill                                                                                                                  |
 | `stats`         |            | Query statistics and reports                                                                                                                                                 |
 | `system`        | `sys`      | System operations and info                                                                                                                                                   |
 | `topology`      | `topo`     | Show network topology tree                                                                                                                                                   |

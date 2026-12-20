@@ -11,6 +11,7 @@ use super::{
 
 /// Accept the address people use in the browser. Keep reverse proxy
 /// prefixes, but drop known console pages before building API URLs.
+#[cfg(any(feature = "cli", test))]
 pub(crate) fn setup_address(input: &str) -> Result<String, &'static str> {
     let input = input.trim();
     // URL parsing accepts an empty port, so a second or misspelled

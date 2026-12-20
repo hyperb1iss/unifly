@@ -88,6 +88,9 @@ impl App {
             Action::Connected => {
                 self.connection_status = ConnectionStatus::Connected;
                 self.connection_error = None;
+                if std::mem::take(&mut self.update_check_pending) {
+                    self.update_notice = Some(crate::cli::updates::background(true));
+                }
             }
             Action::Disconnected(reason) => {
                 self.connection_status = ConnectionStatus::Disconnected;

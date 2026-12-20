@@ -96,6 +96,14 @@ unifly --demo-fleet devices list
 
 The demo lists devices on a fictional network, including the offline access point `ap-dock`. No credentials are needed.
 
+## Update checks
+
+Run `unifly check-update` to compare your installed version with the latest stable release on GitHub. The check never installs anything. To upgrade, use your package manager or rerun the installer.
+
+The dashboard and interactive controller commands with table output check in the background. After a successful check, unifly waits 24 hours before checking again. You never have to wait for GitHub. The check uses a separate HTTPS connection and sends no controller details or credentials.
+
+Set `UNIFLY_NO_UPDATE_CHECK=1` to disable automatic checks. You can still run `unifly check-update` manually. Automatic checks skip CI, demo modes, pipelines and offline commands. You can also suppress a check with `--quiet`.
+
 ## Next Steps
 
 - [Quick Start](@/guide/quick-start.md) walks you through connecting a local controller or Site Manager.

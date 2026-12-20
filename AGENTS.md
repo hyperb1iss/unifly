@@ -15,8 +15,8 @@ For end-user documentation see `README.md`. For contributor workflow see
 unifly is a Rust CLI and TUI for managing Ubiquiti UniFi network
 infrastructure. A single `unifly` binary ships three user-facing surfaces:
 
-- **CLI commands** (`unifly devices list`, etc.): 30 top-level commands
-  (29 without the `tui` feature) covering devices and switch port management
+- **CLI commands** (`unifly devices list`, etc.): 31 top-level commands
+  (30 without the `tui` feature) covering devices and switch port management
   (`ports / ports-export / port-set`), clients, networks, WiFi, firewall
   (policies, zones, and groups), NAT, DNS, ACL, traffic-lists, hotspot,
   events, stats, DPI, VPN (servers, tunnels, site-to-site, remote-access,
@@ -291,8 +291,8 @@ Table rendering requires implementing `tabled::Tabled` on a row struct
 ### Global Flags and Environment
 
 `cli/args/common.rs` defines `GlobalOpts` with clap `env` attributes. The
-env var prefix is **`UNIFI_`**, not `UNIFLY_`. Exception: `UNIFLY_THEME`
-(TUI only).
+connection variables use the `UNIFI_` prefix. Use `UNIFLY_THEME` for the
+TUI theme and `UNIFLY_NO_UPDATE_CHECK=1` to disable automatic release checks.
 
 Hidden/undocumented flag: `--totp` (with `UNIFI_TOTP` env). Not in `--help`
 but functional. Used for MFA controllers and 1Password CLI integration via

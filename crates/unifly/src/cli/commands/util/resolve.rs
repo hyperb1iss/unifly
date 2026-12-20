@@ -87,9 +87,9 @@ pub fn require_mac(raw: &str, purpose: &str) -> Result<MacAddress, CliError> {
 #[cfg(test)]
 mod tests {
     use super::{client_ip_in, require_mac, resolve_device_mac};
-    use crate::cli::commands::util::fixtures::client;
     use crate::cli::commands::util::lookup::lookup_mac;
     use crate::cli::error::CliError;
+    use crate::fixtures::client;
     use unifly_api::{Controller, ControllerConfig};
 
     fn crew() -> Vec<std::sync::Arc<unifly_api::Client>> {
