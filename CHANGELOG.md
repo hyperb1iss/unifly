@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Check for a newer stable release with `unifly check-update`. The dashboard
+  and interactive CLI also check GitHub in the background. Set
+  `UNIFLY_NO_UPDATE_CHECK=1` to opt out. Neither check installs updates.
+
 ## [0.16.0] - 2026-12-20
 
 ### Added

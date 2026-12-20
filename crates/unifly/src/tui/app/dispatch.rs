@@ -88,6 +88,14 @@ impl App {
             Action::Connected => {
                 self.connection_status = ConnectionStatus::Connected;
                 self.connection_error = None;
+                if std::mem::take(&mut self.update_check_pending) {
+                    let tx = self.action_tx.clone();
+                    tokio::spawn(async move {
+                        if let Ok(notice) = crate::cli::updates::background(true).await {
+                            let _ = tx.send(Action::Notify(Notification::info(notice.message())));
+                        }
+                    });
+                }
             }
             Action::Disconnected(reason) => {
                 self.connection_status = ConnectionStatus::Disconnected;

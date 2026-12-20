@@ -20,6 +20,9 @@ cli = [
     "dep:opaline",
     "dep:clap_complete",
     "dep:miette",
+    "dep:reqwest",
+    "dep:semver",
+    "dep:tempfile",
     "dep:tabled",
     "dep:owo-colors",
     "dep:dialoguer",
@@ -80,6 +83,9 @@ dashmap            = { workspace = true }
 # ── CLI-only deps (optional) ─────────────────────────────────────
 clap_complete      = { workspace = true, optional = true }
 miette             = { workspace = true, optional = true }
+reqwest            = { workspace = true, optional = true }
+semver             = { workspace = true, optional = true }
+tempfile           = { workspace = true, optional = true }
 tabled             = { workspace = true, optional = true }
 owo-colors         = { workspace = true, optional = true }
 dialoguer          = { workspace = true, optional = true }

@@ -15,6 +15,13 @@ DNS, ACL, firewall, NAT, traffic-list, and voucher reads report failed or
 incomplete requests as errors. Only interpret an empty list after checking
 the exit status. Never infer that a rule can be removed from a failed read.
 
+## Release checks
+
+Use `unifly --version` offline. To check for a newer stable release, run
+`unifly check-update -o json`. It contacts GitHub directly and needs no
+controller. Check the exit status first, then read `update_available`.
+A successful check exits 0 even when an update is available.
+
 ## Output, limits, and identifiers
 
 Choose `-o json` for automation. List output is normally an array; get output

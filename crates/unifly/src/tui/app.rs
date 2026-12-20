@@ -103,6 +103,8 @@ pub struct App {
     prompt_revealed: bool,
     /// Toasts on screen and the history of everything shown.
     notices: notify::Notices,
+    /// Consumed by the first successful connection, including after setup.
+    pub(super) update_check_pending: bool,
     /// Devices whose locate LED this session switched on.
     locating: HashSet<unifly_api::EntityId>,
     /// What the connected controller can reach.
@@ -191,6 +193,7 @@ impl App {
             prompt: None,
             prompt_revealed: false,
             notices: notify::Notices::default(),
+            update_check_pending: false,
             locating: HashSet::new(),
             access: Access::default(),
             blocked_clients: Arc::default(),

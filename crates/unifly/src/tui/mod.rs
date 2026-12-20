@@ -107,8 +107,10 @@ pub async fn launch(global: &GlobalOpts, args: TuiArgs) -> Result<()> {
         launch_totp: global.totp.clone().map(secrecy::SecretString::from),
         setup_reason,
     });
+    let check_updates = !demo_fleet && sanitizer.is_none() && crate::cli::updates::enabled(global);
     let mut app = app::App::new(controller, sanitizer, effects_enabled, show_donate)
         .with_setup_profile(&session_profile, cfg);
+    app.update_check_pending = check_updates;
     app.run().await?;
 
     Ok(())

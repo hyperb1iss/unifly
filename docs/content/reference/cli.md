@@ -1,6 +1,6 @@
 +++
 title = "CLI Reference"
-description = "All 30 commands, flags, output formats, and gotchas"
+description = "All 31 commands, flags, output formats, and gotchas"
 weight = 1
 +++
 
@@ -37,6 +37,7 @@ Every command supports `--help` for exhaustive flag listings. This page document
 | `wans`          |            | I     | View WAN interfaces                                                                                                                                                          |
 | `countries`     |            | I     | List available country codes                                                                                                                                                 |
 | `cloud`         |            | Cloud | Query the Site Manager fleet (consoles, sites, devices, ISP, SD-WAN)                                                                                                         |
+| `check-update`  |            | -     | Check GitHub for a newer stable release of unifly                                                                                                                            |
 | `config`        |            | Local | Manage CLI configuration                                                                                                                                                     |
 | `completions`   |            | Local | Generate shell completions                                                                                                                                                   |
 | `skill`         |            | Local | Read the built-in agent guide and examples or install the discovery skill                                                                                                    |
@@ -46,6 +47,12 @@ Every command supports `--help` for exhaustive flag listings. This page document
 {% tip() %}
 Try `unifly --demo-fleet devices list` without a controller. Device and client lists default to 25 rows. Pass `--all` for complete results or `--limit 200` for a larger page.
 {% end %}
+
+## Update checks
+
+Run `unifly check-update` to query GitHub directly for the latest stable release. The command bypasses the [automatic check interval](@/guide/installation.md#update-checks) and needs no controller profile. Use `-o plain` for the latest version alone.
+
+For scripts, use `unifly check-update -o json`. A nonzero exit code means the check failed. On success, read `update_available` to see whether a newer version exists. The result also includes `current`, `latest` and `url`.
 
 ## Connection checks
 
