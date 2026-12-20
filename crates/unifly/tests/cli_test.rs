@@ -4,6 +4,9 @@
 //! and error handling — all without requiring a live UniFi controller.
 #![allow(clippy::unwrap_used)]
 
+#[path = "cli/guest_access.rs"]
+mod guest_access;
+
 #[path = "cli/refresh_warnings.rs"]
 mod refresh_warnings;
 

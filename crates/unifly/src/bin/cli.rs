@@ -228,7 +228,7 @@ fn command_uses_websocket(command: &Command) -> bool {
 
 fn command_needs_initial_refresh(command: &Command) -> bool {
     match command {
-        Command::System(_) | Command::Alarms(_) => false,
+        Command::System(_) | Command::Alarms(_) | Command::Hotspot(_) => false,
         Command::Events(args) => !matches!(args.command, EventsCommand::List { .. }),
         _ => true,
     }

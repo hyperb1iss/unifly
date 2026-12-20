@@ -1,4 +1,4 @@
-// Hand-crafted async HTTP client for the UniFi Network Integration API (v11.0.97).
+// Hand-crafted async HTTP client for the UniFi Network Integration API (v11.1.61).
 //
 // Base path: /integration/v1/
 // Auth: X-API-KEY header
@@ -20,6 +20,7 @@ use crate::error::body_preview;
 mod clients;
 mod devices;
 mod firewall;
+mod guests;
 mod networks;
 mod policy;
 mod raw;
@@ -360,18 +361,57 @@ impl IntegrationClient {
 
     // ── Pagination helper ────────────────────────────────────────────
 
+    /// Require complete pages before replacing a snapshot or reporting a list.
+    pub(crate) async fn paginate_complete<T, F, Fut>(
+        &self,
+        limit: i32,
+        fetch: F,
+    ) -> Result<Vec<T>, Error>
+    where
+        F: Fn(i64, i32) -> Fut,
+        Fut: Future<Output = Result<types::Page<T>, Error>>,
+    {
+        Self::collect_pages(limit, fetch, true).await
+    }
+
     /// Collect all pages into a single `Vec<T>`.
     pub async fn paginate_all<T, F, Fut>(&self, limit: i32, fetch: F) -> Result<Vec<T>, Error>
     where
         F: Fn(i64, i32) -> Fut,
         Fut: Future<Output = Result<types::Page<T>, Error>>,
     {
+        Self::collect_pages(limit, fetch, false).await
+    }
+
+    async fn collect_pages<T, F, Fut>(limit: i32, fetch: F, strict: bool) -> Result<Vec<T>, Error>
+    where
+        F: Fn(i64, i32) -> Fut,
+        Fut: Future<Output = Result<types::Page<T>, Error>>,
+    {
+        let mut total = None;
         let mut all = Vec::new();
         let mut offset: i64 = 0;
         let mut fetched: i64 = 0;
 
         loop {
             let page = fetch(offset, limit).await?;
+            if strict
+                && (page.offset != offset
+                    || usize::try_from(page.count).ok() != Some(page.data.len())
+                    || (page.data.is_empty() && offset < page.total_count)
+                    || offset.saturating_add(i64::from(page.count)) > page.total_count
+                    || *total.get_or_insert(page.total_count) != page.total_count)
+            {
+                return Err(Error::Deserialization {
+                    message: format!(
+                        "incomplete page at offset {offset}: decoded {} of {} records, total {}",
+                        page.data.len(),
+                        page.count,
+                        page.total_count
+                    ),
+                    body: String::new(),
+                });
+            }
             // Pagination must advance by the number of items the server
             // returned on the wire, not by `data.len()`: the lenient page
             // decode drops unparseable items, and a dropped item on a full

@@ -919,3 +919,47 @@ async fn test_timeout_reports_the_configured_duration() {
         "expected Timeout after 1s, got {err:?}"
     );
 }
+
+#[tokio::test]
+async fn guest_password_never_appears_in_debug_json_or_errors() {
+    let (server, client) = setup().await;
+    let site = Uuid::nil();
+    let id = Uuid::new_v4();
+    let guest = format!("/integration/v1/sites/{site}/hotspot/guests/{id}");
+    let endpoint = format!("{guest}/personal-wifi-password");
+    Mock::given(method("POST"))
+        .and(path(&endpoint))
+        .and(wiremock::matchers::body_bytes(Vec::<u8>::new()))
+        .respond_with(ResponseTemplate::new(201).set_body_json(
+            json!({"ssid":"Office","chosenByGuest":false,"password":"guest-marker"}),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let result = client.issue_guest_password(&site, &id).await.unwrap();
+    assert!(result.password.is_some());
+    assert!(!format!("{result:?}").contains("guest-marker"));
+    assert_eq!(
+        serde_json::to_value(result).unwrap(),
+        json!({"ssid":"Office","chosenByGuest":false})
+    );
+    for (verb, route, status) in [("GET", guest, 200), ("DELETE", endpoint, 403)] {
+        Mock::given(method(verb))
+            .and(path(route))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(json!({"message":"guest-marker","password":"guest-marker"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    for err in [
+        client.get_guest(&site, &id).await.unwrap_err(),
+        client.revoke_guest_password(&site, &id).await.unwrap_err(),
+    ] {
+        assert!(!format!("{err:?} {err}").contains("guest-marker"));
+    }
+    assert!(client.end_guests(&site, "  ").await.is_err());
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+}

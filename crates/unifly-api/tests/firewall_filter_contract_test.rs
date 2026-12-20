@@ -13,7 +13,7 @@ use unifly_api::integration_types::{
 const ID: &str = "00000000-0000-0000-0000-000000000010";
 
 fn assert_contract<T: DeserializeOwned + Serialize>(schema: &str, fixtures: Vec<Value>) {
-    let spec: Value = serde_json::from_str(include_str!("../openapi/11.0.97.json")).expect("spec");
+    let spec: Value = serde_json::from_str(include_str!("../openapi/11.1.61.json")).expect("spec");
     let declared: BTreeSet<_> = spec["components"]["schemas"][schema]["discriminator"]["mapping"]
         .as_object()
         .expect("discriminator mapping")
@@ -43,6 +43,7 @@ fn port() -> Value {
 
 fn common_filters() -> Vec<Value> {
     vec![
+        json!({"type": "DOMAIN", "domainFilter": {"type": "DOMAINS", "domains": ["example.com"]}}),
         json!({"type": "NETWORK", "networkFilter": {"networkIds": [ID], "matchOpposite": true}}),
         json!({"type": "IP_ADDRESS", "ipAddressFilter": {"type": "IP_ADDRESSES", "items": [{"type": "IP_ADDRESS_RANGE", "start": "192.0.2.1", "stop": "192.0.2.9"}], "matchOpposite": true}}),
         json!({"type": "PORT"}),
@@ -77,7 +78,6 @@ fn all_destination_discriminators_preserve_complete_filters() {
     fixtures.extend([
         json!({"type": "APPLICATION", "applicationFilter": {"applicationIds": [1, 2]}}),
         json!({"type": "APPLICATION_CATEGORY", "applicationCategoryFilter": {"applicationCategoryIds": [1, 2]}}),
-        json!({"type": "DOMAIN", "domainFilter": {"type": "DOMAINS", "domains": ["example.com"]}}),
     ]);
     for filter in &mut fixtures {
         filter["portFilter"] = port();

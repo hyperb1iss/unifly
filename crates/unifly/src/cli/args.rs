@@ -159,7 +159,7 @@ pub enum Command {
     #[command(alias = "fw")]
     Firewall(FirewallArgs),
 
-    /// Manage hotspot vouchers
+    /// Manage hotspot vouchers and guest authorizations
     Hotspot(HotspotArgs),
 
     /// Manage NAT policies (masquerade, source NAT, destination NAT)

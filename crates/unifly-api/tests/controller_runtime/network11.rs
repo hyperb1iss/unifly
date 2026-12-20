@@ -239,6 +239,7 @@ async fn firewall_field_updates_preserve_network11_filter_variants_on_both_sides
     let port = json!({"type": "PORTS", "items": [{"type": "PORT_NUMBER", "value": 443}], "matchOpposite": true});
     for side in ["source", "destination"] {
         for mut filter in [
+            json!({"type": "DOMAIN", "domainFilter": {"type": "DOMAINS", "domains": ["example.com"]}}),
             json!({"type": "VPN_SERVER", "vpnServerFilter": {"vpnServerIds": [id], "matchOpposite": true}}),
             json!({"type": "SITE_TO_SITE_VPN_TUNNEL", "siteToSiteVpnTunnelFilter": {"siteToSiteVpnTunnelId": id}}),
             json!({"type": "IPV6_IID", "ipv6IidFilter": {"ipv6Iid": "2001:db8::1/::ffff:ffff:ffff:ffff", "matchOpposite": true}}),
