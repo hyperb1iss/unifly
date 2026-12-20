@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- Updated `url`, `cookie`, and `serde_json` to address five RustSec advisories
+  (RUSTSEC-2026-0592, 0594, 0649, 0650, and 0659). The published crates
+  also require the patched versions of `url` and `serde_json`.
+
 ### Fixed
 
 - Port filters refuse port 0 (`1-65535`), on CLI input and on writes.
