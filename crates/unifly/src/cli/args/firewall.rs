@@ -13,6 +13,16 @@ pub struct FirewallArgs {
 #[derive(Debug, Subcommand)]
 #[allow(clippy::large_enum_variant)]
 pub enum FirewallCommand {
+    /// Review configured zone policies in order. Does not simulate traffic.
+    Audit {
+        /// Source zone name or ID
+        #[arg(long)]
+        source_zone: Option<String>,
+        /// Destination zone name or ID
+        #[arg(long)]
+        destination_zone: Option<String>,
+    },
+
     /// Manage firewall policies
     Policies(FirewallPoliciesArgs),
 

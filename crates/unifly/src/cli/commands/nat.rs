@@ -134,10 +134,10 @@ async fn handle_policies(
 ) -> Result<(), CliError> {
     match cmd {
         NatPoliciesCommand::List(list) => {
-            handle_list(controller, &list, global, painter);
+            handle_list(controller, &list, global, painter).await?;
             Ok(())
         }
-        NatPoliciesCommand::Get { id } => handle_get(controller, &id, global),
+        NatPoliciesCommand::Get { id } => handle_get(controller, &id, global).await,
         NatPoliciesCommand::Create {
             from_file,
             name,
@@ -212,13 +212,13 @@ async fn handle_policies(
     }
 }
 
-fn handle_list(
+async fn handle_list(
     controller: &Controller,
     list: &crate::cli::args::ListArgs,
     global: &GlobalOpts,
     painter: &output::Painter,
-) {
-    let all = controller.nat_policies_snapshot();
+) -> Result<(), CliError> {
+    let all = controller.fetch_nat_policies().await?;
     let snapshot = util::apply_list_args(util::order::nat_policies(&all), list, global.quiet);
     let out = output::render_list(
         &global.output,
@@ -227,10 +227,15 @@ fn handle_list(
         |policy| policy.id.to_string(),
     );
     output::print_output(&out, global.quiet);
+    Ok(())
 }
 
-fn handle_get(controller: &Controller, id: &str, global: &GlobalOpts) -> Result<(), CliError> {
-    let snapshot = controller.nat_policies_snapshot();
+async fn handle_get(
+    controller: &Controller,
+    id: &str,
+    global: &GlobalOpts,
+) -> Result<(), CliError> {
+    let snapshot = controller.fetch_nat_policies().await?;
     let policy = util::lookup::resolve(snapshot.as_slice(), id)?;
     let out = output::render_single(&global.output, policy, nat_detail, |p| p.id.to_string());
     output::print_output(&out, global.quiet);

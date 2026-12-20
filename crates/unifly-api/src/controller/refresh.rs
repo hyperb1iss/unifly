@@ -18,6 +18,7 @@ mod pending;
 mod periodic;
 mod poll;
 mod prefixes;
+mod rules;
 mod session;
 
 use events::unseen_events;

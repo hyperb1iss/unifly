@@ -1,5 +1,6 @@
 //! Firewall command handlers (policies + zones + groups).
 
+mod audit;
 mod groups;
 mod policies;
 mod shared;
@@ -21,6 +22,19 @@ pub async fn handle(
     let painter = output::Painter::new(global);
 
     match args.command {
+        FirewallCommand::Audit {
+            source_zone,
+            destination_zone,
+        } => {
+            util::ensure_integration_access(controller, "firewall audit").await?;
+            audit::handle(
+                controller,
+                source_zone.as_deref(),
+                destination_zone.as_deref(),
+                global,
+            )
+            .await
+        }
         FirewallCommand::Policies(args) => {
             util::ensure_integration_access(controller, "firewall policies").await?;
             policies::handle(controller, args.command, global, &painter).await

@@ -54,7 +54,7 @@ pub(super) async fn handle(
 ) -> Result<(), CliError> {
     match cmd {
         FirewallZonesCommand::List(list) => {
-            let all = controller.firewall_zones_snapshot();
+            let all = controller.fetch_firewall_zones().await?;
             let snapshot =
                 util::apply_list_args(util::order::firewall_zones(&all), &list, global.quiet);
             let out = output::render_list(
@@ -68,7 +68,7 @@ pub(super) async fn handle(
         }
 
         FirewallZonesCommand::Get { id } => {
-            let snapshot = controller.firewall_zones_snapshot();
+            let snapshot = controller.fetch_firewall_zones().await?;
             let zone = util::lookup::resolve(snapshot.as_slice(), &id)?;
             let out = output::render_single(&global.output, zone, zone_detail, |zone| {
                 zone.id.to_string()

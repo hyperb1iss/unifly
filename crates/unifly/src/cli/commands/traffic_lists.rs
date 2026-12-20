@@ -68,7 +68,7 @@ pub async fn handle(
 
     match args.command {
         TrafficListsCommand::List(list) => {
-            let all = controller.traffic_matching_lists_snapshot();
+            let all = controller.fetch_traffic_matching_lists().await?;
             let snap = util::apply_list_args(util::order::traffic_lists(&all), &list, global.quiet);
             let out = output::render_list(
                 &global.output,
@@ -81,7 +81,7 @@ pub async fn handle(
         }
 
         TrafficListsCommand::Get { id } => {
-            let snap = controller.traffic_matching_lists_snapshot();
+            let snap = controller.fetch_traffic_matching_lists().await?;
             let t = util::lookup::resolve(snap.as_slice(), &id)?;
             let out = output::render_single(&global.output, t, detail, |t| t.id.to_string());
             output::print_output(&out, global.quiet);

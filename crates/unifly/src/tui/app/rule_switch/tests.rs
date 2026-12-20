@@ -260,3 +260,72 @@ async fn logging_is_patched_with_the_one_field_and_checked_the_same_way() {
     );
     server.verify().await;
 }
+
+#[tokio::test]
+async fn failed_readback_reports_unverified_and_ages_only_retained_data() {
+    use crate::tui::app::ConnectionStatus;
+    use crate::tui::screen::ScreenId;
+    use crate::tui::table::render_lines;
+
+    let server = MockServer::start().await;
+    let controller = controller_serving(&server, &wire_policy(true, false)).await;
+    Mock::given(method("PATCH"))
+        .and(path(policy_route()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(wire_policy(true, true)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let list = format!("/proxy/network/integration/v1/sites/{SITE}/firewall/policies");
+    Mock::given(method("GET"))
+        .and(path(&list))
+        .respond_with(ResponseTemplate::new(403))
+        .with_priority(1)
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut app = App::new(Some(controller.clone()), None, false, true);
+    app.connection_status = ConnectionStatus::Connected;
+    app.set_active_screen(ScreenId::Firewall);
+    flip(
+        &mut app,
+        &EntityId::Uuid(Uuid::from_u128(POLICY)),
+        RuleSwitch::PolicyLogging,
+        true,
+    );
+    let notification = finished(&mut app).await;
+    assert_eq!(notification.level, NotificationLevel::Warning);
+    assert!(
+        notification.message.contains("could not be read back"),
+        "{notification:?}"
+    );
+    assert!(!controller.firewall_policies_snapshot()[0].logging_enabled);
+    let footer = |app: &mut App| {
+        render_lines(100, 24, |frame, _| app.render(frame))
+            .pop()
+            .expect("status line")
+    };
+    let stale = footer(&mut app);
+    assert!(
+        stale.contains("stale policies") && stale.contains("old"),
+        "{stale}"
+    );
+    app.set_active_screen(ScreenId::Devices);
+    assert!(footer(&mut app).contains("connected"));
+
+    Mock::given(method("GET"))
+        .and(path(&list))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(&[wire_policy(true, true)])))
+        .with_priority(2)
+        .expect(1)
+        .mount(&server)
+        .await;
+    controller
+        .refresh_firewall_policies()
+        .await
+        .expect("fresh read");
+    assert!(controller.firewall_policies_snapshot()[0].logging_enabled);
+    app.set_active_screen(ScreenId::Firewall);
+    assert!(footer(&mut app).contains("connected"));
+}

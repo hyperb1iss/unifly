@@ -111,12 +111,16 @@ async fn run(cli: Cli, command_path: &str) -> Result<(), CliError> {
     }
 
     let Cli { global, command } = cli;
-    let result = run_command(command, &global).await;
+    let result = run_command(command, &global, command_path).await;
     result.map_err(|err| explain_credentials(err, &global))
 }
 
 #[allow(clippy::future_not_send)]
-async fn run_command(command: Command, global: &GlobalOpts) -> Result<(), CliError> {
+async fn run_command(
+    command: Command,
+    global: &GlobalOpts,
+    command_path: &str,
+) -> Result<(), CliError> {
     match command {
         Command::Doctor => commands::doctor::handle(global).await,
 
@@ -167,7 +171,19 @@ async fn run_command(command: Command, global: &GlobalOpts) -> Result<(), CliErr
                 controller_config.websocket_enabled = command_uses_websocket(&cmd);
                 Controller::new(controller_config)
             };
-            if command_needs_initial_refresh(&cmd) {
+            if command_needs_initial_refresh(&cmd)
+                && !matches!(
+                    command_path,
+                    "vpn health"
+                        | "firewall audit"
+                        | "firewall policies list"
+                        | "firewall policies get"
+                        | "firewall zones list"
+                        | "firewall zones get"
+                        | "firewall groups list"
+                        | "firewall groups get"
+                )
+            {
                 controller
                     .connect_inventory()
                     .await
@@ -184,7 +200,7 @@ async fn run_command(command: Command, global: &GlobalOpts) -> Result<(), CliErr
                 }
             }
 
-            tracing::debug!(command = ?cmd, "dispatching command");
+            tracing::debug!(command = command_path, "dispatching command");
             let result = commands::dispatch(cmd, &controller, global).await;
 
             controller.disconnect().await;
@@ -243,7 +259,14 @@ fn command_uses_websocket(command: &Command) -> bool {
 
 fn command_needs_initial_refresh(command: &Command) -> bool {
     match command {
-        Command::System(_) | Command::Alarms(_) | Command::Hotspot(_) => false,
+        Command::System(_)
+        | Command::Alarms(_)
+        | Command::Api(_)
+        | Command::Dns(_)
+        | Command::Hotspot(_)
+        | Command::Acl(_)
+        | Command::Nat(_)
+        | Command::TrafficLists(_) => false,
         Command::Events(args) => !matches!(args.command, EventsCommand::List { .. }),
         _ => true,
     }

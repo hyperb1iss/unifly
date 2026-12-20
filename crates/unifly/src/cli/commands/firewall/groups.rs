@@ -88,7 +88,7 @@ pub(super) async fn handle(
 ) -> Result<(), CliError> {
     match cmd {
         FirewallGroupsCommand::List { list, r#type } => {
-            let all = controller.firewall_groups_snapshot();
+            let all = controller.fetch_firewall_groups().await?;
             let type_filter = r#type.as_ref().map(map_group_type);
             let snapshot = util::apply_list_args(
                 util::order::firewall_groups(&all)
@@ -108,7 +108,7 @@ pub(super) async fn handle(
         }
 
         FirewallGroupsCommand::Get { id } => {
-            let snapshot = controller.firewall_groups_snapshot();
+            let snapshot = controller.fetch_firewall_groups().await?;
             let group = util::lookup::resolve(snapshot.as_slice(), &id)?;
             let out = output::render_single(&global.output, group, group_detail, |group| {
                 group.id.to_string()

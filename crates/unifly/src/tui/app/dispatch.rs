@@ -120,7 +120,7 @@ impl App {
             Action::Tick => {
                 self.forward_to_all_screens(action)?;
 
-                if self.notices.expire() {
+                if self.notices.expire() || self.retained_age_needs_redraw() {
                     self.needs_redraw = true;
                 }
 

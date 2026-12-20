@@ -3,13 +3,22 @@
 // Lock-free concurrent storage with O(1) lookups and push-based
 // change notification via `watch` channels.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
 use tokio::sync::watch;
 
 use crate::model::EntityId;
+
+/// Only complete reads set this time. Individual updates from the live
+/// stream cannot establish that the rest of the collection is current.
+#[derive(Default)]
+struct Refresh {
+    last_success: Option<Instant>,
+    failed: bool,
+}
 
 /// A lock-free, reactive collection for a single entity type.
 ///
@@ -39,6 +48,7 @@ pub(crate) struct EntityCollection<T: Clone + Send + Sync + 'static> {
 
     /// Marks that at least one mutation happened while batching was active.
     pending_snapshot: AtomicBool,
+    refresh: Mutex<Refresh>,
 }
 
 impl<T: Clone + Send + Sync + 'static> EntityCollection<T> {
@@ -54,7 +64,24 @@ impl<T: Clone + Send + Sync + 'static> EntityCollection<T> {
             snapshot,
             batch_depth: AtomicUsize::new(0),
             pending_snapshot: AtomicBool::new(false),
+            refresh: Mutex::default(),
         }
+    }
+
+    pub(crate) fn note_refresh(&self, succeeded: bool) {
+        let mut refresh = self.refresh.lock().unwrap_or_else(PoisonError::into_inner);
+        refresh.failed = !succeeded;
+        if succeeded {
+            refresh.last_success = Some(Instant::now());
+        }
+    }
+
+    pub(crate) fn retained_age(&self) -> Option<Duration> {
+        let refresh = self.refresh.lock().unwrap_or_else(PoisonError::into_inner);
+        refresh
+            .last_success
+            .filter(|_| refresh.failed)
+            .map(|time| time.elapsed())
     }
 
     /// Begin a mutation batch.

@@ -40,6 +40,7 @@ pub const SUPPORTED: &[&str] = &[
     "wifi get",
     "wifi neighbors",
     "wifi channels",
+    "firewall audit",
     "firewall policies list",
     "firewall policies get",
     "firewall zones list",

@@ -99,19 +99,16 @@ async fn fetch_event_history(session: &SessionClient, scope: RefreshScope) -> Op
 }
 
 fn nat_policies(result: Result<Vec<serde_json::Value>, crate::Error>) -> Option<Vec<NatPolicy>> {
-    keep_on_failure("v2 nat", result).map(|raw| {
-        raw.iter()
-            .filter_map(crate::convert::nat_policy_from_v2)
-            .collect()
-    })
+    keep_on_failure("v2 nat", result)
+        .and_then(|raw| raw.iter().map(crate::convert::nat_policy_from_v2).collect())
 }
 
 fn firewall_groups(
     result: Result<Vec<serde_json::Value>, crate::Error>,
 ) -> Option<Vec<FirewallGroup>> {
-    keep_on_failure("rest/firewallgroup", result).map(|raw| {
+    keep_on_failure("rest/firewallgroup", result).and_then(|raw| {
         raw.iter()
-            .filter_map(crate::convert::firewall_group_from_session)
+            .map(crate::convert::firewall_group_from_session)
             .collect()
     })
 }
