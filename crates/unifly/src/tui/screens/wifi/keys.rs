@@ -136,6 +136,7 @@ impl WifiScreen {
         if !self.client_detail_open {
             hints.push((0, Hint::button("Enter", "experience", KeyCode::Enter)));
         }
+        hints.push((0, Hint::button("D", "diagnose", click::char_key('D'))));
         hints.push((2, Hint::button("r", "roams", click::char_key('r'))));
         hints.push((3, Hint::button("o", "client", click::char_key('o'))));
         hints.push((
@@ -224,6 +225,7 @@ impl WifiScreen {
                     keys.extend([
                         ("Enter", "WiFi experience"),
                         ("o", "Open on Clients screen"),
+                        ("D", "Diagnose this client"),
                         ("r", "Roam history"),
                         ("s", "Cycle the sort"),
                         ("b", "Block / unblock"),

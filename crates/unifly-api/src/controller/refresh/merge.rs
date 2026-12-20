@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 use crate::model::{Client, Device, MacAddress};
 use crate::session::models::{SessionClientEntry, SessionDevice, SessionUserEntry};
@@ -10,8 +11,45 @@ pub(super) fn merge_session_clients(
     session_clients: &[SessionClientEntry],
     session_users: &[SessionUserEntry],
 ) {
-    merge_client_traffic(clients, session_clients);
-    merge_user_reservations(clients, session_clients, session_users);
+    if session_clients.is_empty() && session_users.is_empty() {
+        return;
+    }
+    let mut stations = HashMap::new();
+    let mut unique_ips = HashMap::<IpAddr, Option<&SessionClientEntry>>::new();
+    for station in session_clients {
+        if let Ok(mac) = MacAddress::try_new(&station.mac) {
+            stations.insert(mac, station);
+        }
+        if let Some(ip) = station.ip.as_deref().and_then(|ip| ip.parse().ok()) {
+            unique_ips
+                .entry(ip)
+                .and_modify(|found| *found = None)
+                .or_insert(Some(station));
+        }
+    }
+    let users: HashMap<_, _> = session_users
+        .iter()
+        .filter_map(|user| Some((MacAddress::try_new(&user.mac).ok()?, user)))
+        .collect();
+
+    for client in &mut *clients {
+        // An Integration record without a MAC uses a UUID as its key. Only
+        // those records can use an address, and only for a unique station.
+        let (station, user) = if let Ok(mac) = MacAddress::try_new(client.mac.as_str()) {
+            (stations.get(&mac).copied(), users.get(&mac))
+        } else {
+            let station = client.ip.and_then(|ip| *unique_ips.get(&ip)?);
+            let user = station.and_then(|s| users.get(&MacAddress::try_new(&s.mac).ok()?));
+            (station, user)
+        };
+        if let Some(station) = station {
+            merge_station_fields(client, station);
+        }
+        if let Some(user) = user {
+            client.use_fixedip = user.use_fixedip.unwrap_or(false);
+            client.fixed_ip = user.fixed_ip.as_deref().and_then(|ip| ip.parse().ok());
+        }
+    }
     super::client_state::merge(clients, session_clients, session_users);
 }
 
@@ -69,122 +107,50 @@ pub(super) fn merge_session_devices(devices: &mut [Device], session_devices: &[S
     }
 }
 
-fn merge_client_traffic(clients: &mut [Client], session_clients: &[SessionClientEntry]) {
-    if session_clients.is_empty() {
-        return;
+fn merge_station_fields(client: &mut Client, session_client: &SessionClientEntry) {
+    if client.tx_bytes.is_none() {
+        client.tx_bytes = session_client
+            .tx_bytes
+            .and_then(|bytes| u64::try_from(bytes).ok());
     }
-
-    let session_by_mac: HashMap<MacAddress, &SessionClientEntry> = session_clients
-        .iter()
-        .map(|client| (MacAddress::new(&client.mac), client))
-        .collect();
-    // An address two stations report names neither of them.
-    let mut session_by_ip: HashMap<&str, Option<&SessionClientEntry>> = HashMap::new();
-    for client in session_clients {
-        if let Some(ip) = client.ip.as_deref() {
-            session_by_ip
-                .entry(ip)
-                .and_modify(|found| *found = None)
-                .or_insert(Some(client));
-        }
+    if client.rx_bytes.is_none() {
+        client.rx_bytes = session_client
+            .rx_bytes
+            .and_then(|bytes| u64::try_from(bytes).ok());
     }
-    let mut merged = 0u32;
-    for client in clients.iter_mut() {
-        // The MAC names the station; the address serves a record without one.
-        let ip_key = client.ip.map(|ip| ip.to_string());
-        let by_ip = || ip_key.as_deref().and_then(|ip| *session_by_ip.get(ip)?);
-        if let Some(session_client) = session_by_mac.get(&client.mac).copied().or_else(by_ip) {
-            if client.tx_bytes.is_none() {
-                client.tx_bytes = session_client
-                    .tx_bytes
-                    .and_then(|bytes| u64::try_from(bytes).ok());
-            }
-            if client.rx_bytes.is_none() {
-                client.rx_bytes = session_client
-                    .rx_bytes
-                    .and_then(|bytes| u64::try_from(bytes).ok());
-            }
-            if client.hostname.is_none() {
-                client.hostname.clone_from(&session_client.hostname);
-            }
-            if client.ipv6_addresses.is_empty() {
-                client.ipv6_addresses = parse_ipv6_list(
-                    session_client
-                        .ipv6_addresses
-                        .iter()
-                        .chain(session_client.last_ipv6.iter()),
-                );
-            }
-            if client.network_name.is_none() {
-                client.network_name = session_client
-                    .network
-                    .clone()
-                    .filter(|name| !name.is_empty());
-            }
-            if client.wireless.is_none() {
-                let session_client: Client = Client::from((*session_client).clone());
-                client.wireless = session_client.wireless;
-            }
-            let session_is_wired = session_client.is_wired.unwrap_or(false);
-            if client.uplink_device_mac.is_none() {
-                let uplink = if session_is_wired {
-                    session_client.sw_mac.as_deref()
-                } else {
-                    session_client.ap_mac.as_deref()
-                };
-                client.uplink_device_mac = uplink.map(MacAddress::new);
-            }
-            if client.switch_port.is_none() && session_is_wired {
-                client.switch_port = session_client.sw_port.and_then(|p| u32::try_from(p).ok());
-            }
-            merged += 1;
-        }
+    if client.hostname.is_none() {
+        client.hostname.clone_from(&session_client.hostname);
     }
-    tracing::debug!(
-        total_clients = clients.len(),
-        legacy_available = session_by_ip.len(),
-        merged,
-        "client traffic merge (by MAC, else IP)"
-    );
-}
-
-fn merge_user_reservations(
-    clients: &mut [Client],
-    session_clients: &[SessionClientEntry],
-    session_users: &[SessionUserEntry],
-) {
-    if session_users.is_empty() {
-        return;
+    if client.ipv6_addresses.is_empty() {
+        client.ipv6_addresses = parse_ipv6_list(
+            session_client
+                .ipv6_addresses
+                .iter()
+                .chain(session_client.last_ipv6.iter()),
+        );
     }
-
-    let users_by_mac: HashMap<String, &SessionUserEntry> = session_users
-        .iter()
-        .map(|user| (user.mac.to_lowercase(), user))
-        .collect();
-    let mut merged_users = 0u32;
-    for client in clients {
-        let user = users_by_mac
-            .get(&client.mac.as_str().to_lowercase())
-            .or_else(|| {
-                let ip_str = client.ip.map(|ip| ip.to_string())?;
-                let session_client = session_clients
-                    .iter()
-                    .find(|lc| lc.ip.as_deref() == Some(ip_str.as_str()))?;
-                users_by_mac.get(&session_client.mac.to_lowercase())
-            });
-        if let Some(user) = user {
-            client.use_fixedip = user.use_fixedip.unwrap_or(false);
-            client.fixed_ip = user.fixed_ip.as_deref().and_then(|ip| ip.parse().ok());
-            if client.use_fixedip {
-                merged_users += 1;
-            }
-        }
+    if client.network_name.is_none() {
+        client.network_name = session_client
+            .network
+            .clone()
+            .filter(|name| !name.is_empty());
     }
-    tracing::debug!(
-        users_available = users_by_mac.len(),
-        merged_users,
-        "user DHCP reservation merge"
-    );
+    if client.wireless.is_none() {
+        let session_client: Client = Client::from((*session_client).clone());
+        client.wireless = session_client.wireless;
+    }
+    let session_is_wired = session_client.is_wired.unwrap_or(false);
+    if client.uplink_device_mac.is_none() {
+        let uplink = if session_is_wired {
+            session_client.sw_mac.as_deref()
+        } else {
+            session_client.ap_mac.as_deref()
+        };
+        client.uplink_device_mac = uplink.map(MacAddress::new);
+    }
+    if client.switch_port.is_none() && session_is_wired {
+        client.switch_port = session_client.sw_port.and_then(|p| u32::try_from(p).ok());
+    }
 }
 
 #[cfg(test)]

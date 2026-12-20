@@ -80,6 +80,19 @@ pub(super) async fn handle(
             Ok(())
         }
 
+        ClientsCommand::Diagnose { client, since } => {
+            let mac = util::resolve_client_mac(controller, &client)?;
+            let report = crate::cli::diagnosis::collect(controller, mac, since, None).await;
+            let out = output::render_single(
+                &global.output,
+                &report,
+                |report| report.lines().join("\n"),
+                |report| report.mac.to_string(),
+            );
+            output::print_output(&out, global.quiet);
+            Ok(())
+        }
+
         ClientsCommand::Roams { client, limit } => {
             let mac = util::resolve_client_mac(controller, &client)?.to_string();
             let events = controller.get_client_roams(&mac, Some(limit)).await?;

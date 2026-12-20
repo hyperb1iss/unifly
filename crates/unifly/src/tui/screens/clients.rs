@@ -121,6 +121,7 @@ impl Component for ClientsScreen {
 
 /// Commands for the selected client, in the table and in the detail.
 const CLIENT_KEYS: &[(&str, &str)] = &[
+    ("D", "Diagnose this client"),
     ("b", "Block / unblock"),
     ("x", "Kick (wireless only)"),
     ("I", "Set / remove fixed IP"),

@@ -32,6 +32,7 @@ pub const SUPPORTED: &[&str] = &[
     "clients list",
     "clients get",
     "clients find",
+    "clients diagnose",
     "clients roams",
     "clients wifi",
     "networks list",

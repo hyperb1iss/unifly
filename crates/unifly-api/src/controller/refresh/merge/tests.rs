@@ -11,6 +11,7 @@ fn hybrid_clients_take_the_session_network_name() {
             client_type: "WIRED".into(),
             ip_address: Some("10.40.20.17".into()),
             connected_at: None,
+            uplink_device_id: None,
             mac_address: Some("3e:bf:ec:41:e9:0c".into()),
             access: serde_json::json!({ "type": "DEFAULT" }),
         }
@@ -39,6 +40,7 @@ fn hybrid_clients_take_the_session_ipv6_addresses() {
             client_type: "WIRELESS".into(),
             ip_address: Some("10.4.20.198".into()),
             connected_at: None,
+            uplink_device_id: None,
             mac_address: Some("3e:bf:ec:41:e9:0d".into()),
             access: serde_json::json!({ "type": "DEFAULT" }),
         }
@@ -68,6 +70,7 @@ fn an_ipv6_only_client_is_merged_by_its_mac() {
             client_type: "WIRED".into(),
             ip_address: None,
             connected_at: None,
+            uplink_device_id: None,
             mac_address: Some("3E:BF:EC:41:E9:0E".into()),
             access: serde_json::json!({ "type": "DEFAULT" }),
         }
@@ -98,6 +101,7 @@ fn an_address_two_stations_share_merges_neither() {
             client_type: "VPN".into(),
             ip_address: Some("10.4.30.5".into()),
             connected_at: None,
+            uplink_device_id: None,
             mac_address: None,
             access: serde_json::json!({ "type": "DEFAULT" }),
         }
@@ -115,8 +119,71 @@ fn an_address_two_stations_share_merges_neither() {
         station("3e:bf:ec:41:e9:02", "two"),
     ];
 
-    super::merge_session_clients(&mut clients, &sessions, &[]);
+    let user = serde_json::from_value(serde_json::json!({
+        "_id":"one","mac":"3e:bf:ec:41:e9:01","use_fixedip":true,"fixed_ip":"10.4.30.5"
+    }))
+    .expect("user");
+    super::merge_session_clients(&mut clients, &sessions, &[user]);
+    assert!(!clients[0].use_fixedip);
+    assert_eq!(clients[0].fixed_ip, None);
 
     assert_eq!(clients[0].hostname, None);
     assert_eq!(clients[0].ipv6_addresses, Vec::<std::net::Ipv6Addr>::new());
+}
+
+#[test]
+fn a_reused_ip_never_overrides_a_valid_client_mac() {
+    let mut integration: Client = ClientResponse {
+        id: uuid::Uuid::from_u128(4),
+        name: "studio".into(),
+        client_type: "WIRELESS".into(),
+        ip_address: Some("10.4.30.5".into()),
+        connected_at: None,
+        uplink_device_id: Some(uuid::Uuid::from_u128(5)),
+        mac_address: Some("3e:bf:ec:41:e9:01".into()),
+        access: serde_json::json!({}),
+    }
+    .into();
+    let user = serde_json::from_value(serde_json::json!({
+        "_id":"b","mac":"3e:bf:ec:41:e9:02","use_fixedip":true,"fixed_ip":"10.4.30.5"
+    }))
+    .expect("user");
+    for wired in [false, true] {
+        let station = serde_json::from_value(serde_json::json!({
+            "_id":"b","mac":"3e:bf:ec:41:e9:02","ip":"10.4.30.5","hostname":"wrong-machine",
+            "ap_mac":"3e:bf:ec:41:e9:03","sw_mac":"3e:bf:ec:41:e9:04",
+            "is_wired":wired,"sw_port":5,"signal":-62,"tx_bytes":321
+        }))
+        .expect("station");
+        let mut clients = [integration.clone()];
+        super::merge_session_clients(
+            &mut clients,
+            std::slice::from_ref(&station),
+            std::slice::from_ref(&user),
+        );
+        let client = &clients[0];
+        assert_eq!(client.hostname, None);
+        assert_eq!(client.tx_bytes, None);
+        assert_eq!(client.uplink_device_mac, None);
+        assert_eq!(client.switch_port, None);
+        assert!(client.wireless.is_none());
+        assert_eq!(client.fixed_ip, None);
+        assert!(!client.use_fixedip);
+
+        // A record without a MAC may still use the unique station at this address.
+        let mut missing = integration.clone();
+        missing.mac = crate::model::MacAddress::new(missing.id.to_string());
+        super::merge_session_clients(
+            std::slice::from_mut(&mut missing),
+            &[station],
+            std::slice::from_ref(&user),
+        );
+        assert_eq!(missing.hostname.as_deref(), Some("wrong-machine"));
+        assert!(missing.use_fixedip);
+        assert_eq!(
+            missing.fixed_ip,
+            Some("10.4.30.5".parse().expect("address"))
+        );
+        integration.client_type = crate::model::ClientType::Wired;
+    }
 }

@@ -87,6 +87,7 @@ impl From<SessionClientEntry> for Client {
             uplink_device_id: None,
             uplink_device_mac,
             switch_port,
+            link_last_observed_at: None,
             network_id: c.network_id.map(EntityId::from),
             network_name: c.network.filter(|name| !name.is_empty()),
             vlan: None,
@@ -128,6 +129,7 @@ impl From<SessionUserEntry> for Client {
             uplink_device_id: None,
             uplink_device_mac: None,
             switch_port: None,
+            link_last_observed_at: None,
             network_id: None,
             network_name: None,
             vlan: None,
@@ -194,9 +196,10 @@ impl From<integration_types::ClientResponse> for Client {
             hostname: None,
             client_type,
             connected_at: c.connected_at.as_deref().and_then(parse_iso),
-            uplink_device_id: None,
+            uplink_device_id: c.uplink_device_id.map(EntityId::Uuid),
             uplink_device_mac: None,
             switch_port: None,
+            link_last_observed_at: None,
             network_id: None,
             network_name: None,
             vlan: None,
@@ -239,6 +242,7 @@ mod tests {
                 "name": "Visitor phone",
                 "type": "WIRELESS",
                 "macAddress": "aa:bb:cc:dd:ee:ff",
+                "uplinkDeviceId": "826fa86c-97a0-4865-9dfc-8001cfcbf815",
                 "access": access,
             }))
             .expect("deserialize")
@@ -246,6 +250,10 @@ mod tests {
         };
 
         let waiting = client(serde_json::json!({ "type": "GUEST", "authorized": false }));
+        assert_eq!(
+            waiting.uplink_device_id.map(|id| id.to_string()).as_deref(),
+            Some("826fa86c-97a0-4865-9dfc-8001cfcbf815")
+        );
         assert!(waiting.is_guest);
         assert!(waiting.guest_auth.is_some_and(|auth| !auth.authorized));
 

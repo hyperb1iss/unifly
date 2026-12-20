@@ -66,6 +66,12 @@ fn fields(screen: &ClientsScreen, client: &Client) -> Vec<Field> {
     {
         fields.push(Field::new("Hostname", hostname));
     }
+    if let Some(at) = client.link_last_observed_at {
+        fields.push(
+            Field::new("Link", format!("Last observed {}", grid::local_time(at)))
+                .color(theme::warning()),
+        );
+    }
     if let Some(wireless) = &client.wireless {
         fields.extend(wireless_fields(wireless));
     }

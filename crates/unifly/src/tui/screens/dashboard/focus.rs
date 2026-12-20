@@ -253,6 +253,7 @@ pub(super) mod tests {
             client_type: "WIRELESS".to_owned(),
             ip_address: Some("192.168.1.10".to_owned()),
             connected_at: None,
+            uplink_device_id: None,
             mac_address: Some(mac.to_owned()),
             access: json!({ "type": "DEFAULT" }),
         }

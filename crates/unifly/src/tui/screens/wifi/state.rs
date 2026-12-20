@@ -492,7 +492,7 @@ impl WifiScreen {
 
     pub(super) fn selected_client_ip(&self) -> Option<String> {
         self.selected_client()
-            .and_then(|client| client.ip.map(|ip| ip.to_string()))
+            .and_then(|client| client.primary_address().map(|ip| ip.to_string()))
     }
 
     /// The focus on the device `id`, when it is still an access point.

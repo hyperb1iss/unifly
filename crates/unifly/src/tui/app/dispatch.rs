@@ -61,6 +61,7 @@ impl App {
             Action::Refresh => self.refresh_now(),
             Action::ShowDevice(_) => self.show_entity(ScreenId::Devices, action)?,
             Action::ShowClient(_) => self.show_entity(ScreenId::Clients, action)?,
+            Action::DiagnoseClient(mac) => self.diagnose_client(mac),
             Action::ToggleHelp => {
                 self.help_visible = !self.help_visible;
             }
@@ -153,6 +154,7 @@ impl App {
                 self.forward_to_all_screens(action)?;
             }
             Action::ControllerChanged => {
+                self.diagnosis = None;
                 self.locating.clear();
                 self.forward_to_all_screens(action)?;
             }

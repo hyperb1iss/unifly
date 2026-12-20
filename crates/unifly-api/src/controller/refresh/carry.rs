@@ -14,8 +14,7 @@ use crate::model::{Client, Device, EntityId, Ipv6Mode, MacAddress, Network};
 /// client conversion sets none of them but the guest state, and a field
 /// the fresh record does set is never overwritten. Link fields
 /// (wireless info, uplink MAC, switch port) are carried only while the
-/// Integration connection type is unchanged, because a client that moved
-/// between wired and wireless no longer has the old uplink.
+/// Integration connection type and uplink ID are unchanged.
 pub(super) fn session_client_fields(
     clients: &mut [Client],
     session_clients_failed: bool,
@@ -37,7 +36,19 @@ pub(super) fn session_client_fields(
             if client.ipv6_addresses.is_empty() {
                 client.ipv6_addresses.clone_from(&previous.ipv6_addresses);
             }
-            if previous.client_type == client.client_type {
+            if previous.client_type == client.client_type
+                && previous.uplink_device_id == client.uplink_device_id
+            {
+                if (client.wireless.is_none() && previous.wireless.is_some())
+                    || (client.uplink_device_mac.is_none() && previous.uplink_device_mac.is_some())
+                    || (client.switch_port.is_none() && previous.switch_port.is_some())
+                {
+                    client.link_last_observed_at = Some(
+                        previous
+                            .link_last_observed_at
+                            .unwrap_or(previous.updated_at),
+                    );
+                }
                 fill(&mut client.wireless, previous.wireless.as_ref());
                 fill(
                     &mut client.uplink_device_mac,
@@ -250,6 +261,20 @@ mod tests {
     }
 
     #[test]
+    fn repeated_failures_keep_the_original_link_observation_time() {
+        let stored = stored_wireless_client();
+        let mut first = [integration_client("WIRELESS")];
+        session_client_fields(&mut first, true, false, |_| Some(Arc::clone(&stored)));
+        assert_eq!(first[0].link_last_observed_at, Some(stored.updated_at));
+        first[0].updated_at = stored.updated_at + chrono::Duration::minutes(5);
+        let mut second = [integration_client("WIRELESS")];
+        session_client_fields(&mut second, true, false, |_| {
+            Some(Arc::new(first[0].clone()))
+        });
+        assert_eq!(second[0].link_last_observed_at, Some(stored.updated_at));
+    }
+
+    #[test]
     fn failed_session_users_fetch_carries_reservation() {
         let stored = stored_wireless_client();
         let mut clients = vec![integration_client("WIRELESS")];
@@ -262,6 +287,21 @@ mod tests {
         assert!(client.blocked);
         assert_eq!(client.hostname, None, "clients fetch succeeded");
         assert!(!client.is_guest, "clients fetch succeeded");
+    }
+
+    #[test]
+    fn changing_uplink_drops_old_link_fields_after_session_failure() {
+        let mut stored = stored_wireless_client();
+        let old = Arc::make_mut(&mut stored);
+        old.uplink_device_id = Some("ap-old".into());
+        old.switch_port = Some(4);
+        let mut clients = [integration_client("WIRELESS")];
+        clients[0].uplink_device_id = Some("ap-new".into());
+        session_client_fields(&mut clients, true, false, |_| Some(Arc::clone(&stored)));
+        assert_eq!(clients[0].hostname.as_deref(), Some("laptop.lan"));
+        assert!(clients[0].wireless.is_none());
+        assert_eq!(clients[0].uplink_device_mac, None);
+        assert_eq!(clients[0].switch_port, None);
     }
 
     #[test]

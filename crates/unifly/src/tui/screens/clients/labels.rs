@@ -76,29 +76,23 @@ impl LinkIndex {
 
     /// Where the client connects: the access point's name for a wireless
     /// client, the switch's name and port for a wired one. The device is
-    /// found by uplink MAC, then uplink ID, then BSSID. Falls back to the
-    /// uplink MAC when that device is not indexed, and to `None` when the
-    /// client reports no uplink at all.
+    /// Integration ID takes precedence. Without an ID we can use the
+    /// uplink MAC or BSSID, falling back to the raw uplink MAC.
     pub(super) fn uplink_label(&self, client: &Client) -> Option<String> {
         let bssid = client
             .wireless
             .as_ref()
             .and_then(|wireless| wireless.bssid.as_ref());
-        let indexed = client
-            .uplink_device_mac
-            .as_ref()
-            .and_then(|mac| self.device_by_mac.get(mac))
-            .or_else(|| {
-                client
-                    .uplink_device_id
-                    .as_ref()
-                    .and_then(|id| self.device_by_id.get(id))
-            })
-            .or_else(|| bssid.and_then(|mac| self.device_by_mac.get(mac)));
-
-        let name = match indexed {
-            Some(name) => name.clone(),
-            None => client.uplink_device_mac.as_ref()?.to_string(),
+        let name = if let Some(id) = &client.uplink_device_id {
+            self.device_by_id.get(id)?.clone()
+        } else {
+            client
+                .uplink_device_mac
+                .as_ref()
+                .and_then(|mac| self.device_by_mac.get(mac))
+                .or_else(|| bssid.and_then(|mac| self.device_by_mac.get(mac)))
+                .cloned()
+                .or_else(|| client.uplink_device_mac.as_ref().map(ToString::to_string))?
         };
 
         match (client.client_type, client.switch_port) {

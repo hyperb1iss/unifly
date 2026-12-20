@@ -282,6 +282,9 @@ impl EventsScreen {
         });
         let alarms = (!chips).then(|| Hint::button("v", "alarms", click::char_key('v')));
         let mut hints = Vec::new();
+        if self.selected().is_some_and(|e| e.client_mac.is_some()) {
+            hints.push((0, Hint::button("D", "diagnose", click::char_key('D'))));
+        }
         if self.detail_open {
             if self.selected_device_id().is_some() {
                 hints.push((1, Hint::button("d", "device", click::char_key('d'))));

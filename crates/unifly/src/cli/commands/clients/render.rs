@@ -63,6 +63,12 @@ pub(super) fn detail(client: &Arc<Client>) -> String {
         format!("Guest:     {}", client.is_guest),
         format!("Blocked:   {}", client.blocked),
     ]);
+    if let Some(at) = client.link_last_observed_at {
+        lines.push(format!(
+            "Link last observed {} UTC",
+            at.format("%Y-%m-%d %H:%M:%S")
+        ));
+    }
     if let Some(port) = client.switch_port {
         lines.push(format!("Switch Port: {port}"));
     }

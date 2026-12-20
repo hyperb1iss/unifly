@@ -174,7 +174,7 @@ impl WifiScreen {
         }
 
         // The detail on hand may belong to the client selected before.
-        let ip = client.ip.map(|ip| ip.to_string());
+        let ip = self.selected_client_ip();
         let detail = self
             .client_detail
             .as_ref()
@@ -182,6 +182,9 @@ impl WifiScreen {
         let Some(detail) = detail.map(|detail| &detail.data) else {
             let name = display_client_name(client);
             return Err(match ip.as_deref() {
+                None if !client.ipv6_addresses.is_empty() => format!(
+                    "{name} only has a link-local address. WiFi detail needs a routable address."
+                ),
                 None => format!("{name} has no IP address, so its WiFi detail cannot be read"),
                 Some(ip) => match self.client_detail_error(ip) {
                     Some(error) => format!("WiFi detail unavailable: {error}. Retrying."),

@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 
+use crate::cli::diagnosis::{parameter, roam_millis};
 use serde_json::Value;
 
 /// One roam event as the Roaming table shows it.
@@ -26,10 +27,7 @@ pub(super) fn parse_roam_rows(events: &[Value]) -> Vec<ParsedRoamRow> {
 }
 
 fn parse_roam_row(event: &Value) -> ParsedRoamRow {
-    let at = ["timestamp", "time"]
-        .iter()
-        .find_map(|key| event.get(key).and_then(Value::as_i64))
-        .map(epoch_millis);
+    let at = roam_millis(event);
     let parameters = event.get("parameters").unwrap_or(event);
     let dash = || "─".to_string();
 
@@ -52,15 +50,6 @@ fn parse_roam_row(event: &Value) -> ParsedRoamRow {
         signal: parameter(parameters, &["SIGNAL_STRENGTH", "signal"])
             .map_or_else(dash, |value| format!("{value} dBm")),
         radio,
-    }
-}
-
-/// The controller stamps some logs in seconds and some in milliseconds.
-fn epoch_millis(timestamp: i64) -> i64 {
-    if timestamp > 1_000_000_000_000 {
-        timestamp
-    } else {
-        timestamp.saturating_mul(1000)
     }
 }
 
@@ -100,21 +89,6 @@ fn event_label(key: &str) -> String {
         first.make_ascii_uppercase();
     }
     label
-}
-
-/// A log parameter, which the controller nests as `{ "name": value }`.
-/// An empty value counts as missing.
-fn parameter(value: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| {
-        let found = value.get(key)?;
-        let found = found.get("name").unwrap_or(found);
-        let text = match found {
-            Value::String(text) => text.clone(),
-            Value::Number(number) => number.to_string(),
-            _ => return None,
-        };
-        (!text.is_empty()).then_some(text)
-    })
 }
 
 pub(super) fn json_string(value: &Value, keys: &[&str]) -> Option<String> {

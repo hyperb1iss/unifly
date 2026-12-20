@@ -278,6 +278,20 @@ impl Sanitizer {
         MacAddress::new(replacement)
     }
 
+    /// Reverse an on-screen stand-in even when its client is now offline.
+    #[cfg(feature = "tui")]
+    pub(crate) fn client_mac(&self, shown: &MacAddress) -> Option<MacAddress> {
+        if !self.redact_macs {
+            return Some(shown.clone());
+        }
+        let mut matches = self
+            .mac_map
+            .iter()
+            .filter(|pair| pair.value() == shown.as_str());
+        let mac = MacAddress::new(matches.next()?.key());
+        matches.next().is_none().then_some(mac)
+    }
+
     pub fn sanitize_mac_opt(&self, mac: &Option<MacAddress>) -> Option<MacAddress> {
         mac.as_ref().map(|m| self.sanitize_mac(m))
     }

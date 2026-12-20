@@ -109,6 +109,10 @@ impl App {
 
     /// Draw the dialogs and overlays that sit on top of any screen.
     fn render_overlays(&mut self, frame: &mut Frame, area: Rect) {
+        if let Some(panel) = &mut self.diagnosis {
+            panel.render(frame, area);
+            return;
+        }
         if let Some(confirm) = &self.pending_confirm {
             let prompt = self.shown_text(&confirm.prompt);
             let detail = confirm.detail.as_deref().map(|text| self.shown_text(text));

@@ -450,22 +450,40 @@ fn the_detail_names_whose_address_a_message_spells_out() {
 
     press(&mut screen, KeyCode::Enter);
     let text = draw(&screen).join("\n");
-    assert!(text.contains("Client    selene  10.4.20.198"), "{text}");
+    assert!(text.contains("IP now    selene  10.4.20.198"), "{text}");
     // An address nobody on the network holds gets no line.
     assert_eq!(text.matches("171.25.193.9").count(), 2, "{text}");
-    assert_eq!(hints(&screen), "c client  Esc close");
+    assert_eq!(hints(&screen), "Esc close");
     let jump = press(&mut screen, KeyCode::Char('c'));
     assert!(
-        matches!(&jump, Some(Action::ShowClient(id)) if *id == laptop.id),
-        "{jump:?}"
+        matches!(jump, Some(Action::Notify(_))),
+        "an address alone cannot identify a historical client"
     );
+    assert!(press(&mut screen, KeyCode::Char('D')).is_none());
 
-    // Once the client leaves, the line and the key go with it.
+    // A historical MAC survives even if another client now has its IP.
+    press(&mut screen, KeyCode::Esc);
+    let mut old = custom(2, "Client", "Disconnected 10.4.20.198", None);
+    let original = unifly_api::MacAddress::new("aa:bb:cc:dd:ee:09");
+    Arc::make_mut(&mut old).client_mac = Some(original.clone());
+    screen.update(&Action::EventReceived(old)).expect("event");
+    press(&mut screen, KeyCode::Char('G'));
+    press(&mut screen, KeyCode::Enter);
+    assert!(matches!(
+        press(&mut screen, KeyCode::Char('c')),
+        Some(Action::Notify(_))
+    ));
+    assert!(
+        matches!(press(&mut screen, KeyCode::Char('D')),Some(Action::DiagnoseClient(mac)) if mac == original)
+    );
+    assert!(hints(&screen).contains("D diagnose"));
+
+    // The current address attribution disappears as the client leaves.
     screen
         .update(&Action::ClientsUpdated(Arc::new(Vec::new())))
         .expect("clients");
     assert!(!draw(&screen).join("\n").contains("selene"));
-    assert_eq!(hints(&screen), "Esc close");
+    assert_eq!(hints(&screen), "D diagnose  Esc close");
 }
 
 /// An IPv6 address names its holder however the message spells it.
@@ -500,10 +518,10 @@ fn the_detail_names_whose_ipv6_address_a_message_spells_out() {
     press(&mut screen, KeyCode::Enter);
     let text = draw(&screen).join("\n");
     assert!(
-        text.contains("Client    selene  2001:db8:3fa:0:194b:731a:4103:7ab2"),
+        text.contains("IP now    selene  2001:db8:3fa:0:194b:731a:4103:7ab2"),
         "{text}"
     );
-    assert_eq!(hints(&screen), "c client  Esc close");
+    assert_eq!(hints(&screen), "Esc close");
 }
 
 #[test]

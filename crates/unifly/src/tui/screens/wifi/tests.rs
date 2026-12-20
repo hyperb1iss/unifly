@@ -836,6 +836,24 @@ fn client_detail_screen() -> WifiScreen {
     screen
 }
 
+#[test]
+fn wifi_detail_for_an_ipv6_only_client_uses_the_current_address() {
+    let mut screen = client_detail_screen();
+    screen.handle_key_input(key(KeyCode::Enter));
+    let mut client = wireless_client(1, AP_A, 80);
+    let record = Arc::make_mut(&mut client);
+    record.ip = None;
+    record.ipv6_addresses = vec!["2001:db8::33".parse().expect("IPv6")];
+    screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![client])));
+    let request = screen.handle_key_input(key(KeyCode::Enter));
+    assert!(
+        matches!(request, Some(Action::RequestWifiClientDetail(ref ip)) if ip == "2001:db8::33"),
+        "{request:?}"
+    );
+    screen.apply_action(&detail_loaded("2001:db8::33", -41));
+    assert!(rendered(&screen).contains("-41 dBm"));
+}
+
 fn detail_loaded(ip: &str, signal: i32) -> Action {
     Action::WifiClientDetailLoaded {
         ip: ip.to_owned(),
@@ -1032,6 +1050,10 @@ fn block_toggles_on_the_clients_blocked_state() {
 #[test]
 fn clients_can_be_kicked_forgotten_and_opened_on_their_own_screen() {
     let mut screen = client_detail_screen();
+    assert!(matches!(
+        screen.handle_key_input(key(KeyCode::Char('D'))),
+        Some(Action::DiagnoseClient(mac)) if mac.as_str() == FIRST_MAC
+    ));
     let first = wireless_client(1, AP_A, 80).id.clone();
     assert!(matches!(
         screen.handle_key_input(key(KeyCode::Char('x'))),
