@@ -52,7 +52,7 @@ https://github.com/user-attachments/assets/13042353-04f5-4934-a8dd-a516ab6a14d2
 
 ## 💜 What is unifly?
 
-A complete command-line toolkit for managing Ubiquiti UniFi network controllers. One binary with 29 top-level commands for scripting and a built-in TUI for real-time monitoring and hands-on management, powered by a shared async engine that speaks every UniFi API dialect, including Site Manager cloud fleet APIs and the cloud connector.
+Manage UniFi Network from your terminal. Use the dashboard to investigate a disconnect, preview a switch change from the CLI, or script fleet checks through Site Manager.
 
 > _Manage devices, monitor clients, inspect VLANs, stream events, and watch bandwidth charts, all without leaving your terminal._
 
@@ -90,7 +90,7 @@ UniFi controllers expose multiple APIs with different capabilities. unifly unifi
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 🔮 **Triple-Path API Engine** | Integration API + Session API via a single API key on UniFi OS, plus Site Manager cloud fleet and connector support. Hybrid mode adds WebSocket for live event streaming                                            |
 | ⚡ **Real-Time TUI**          | 11-screen dashboard and network client: SilkCircuit octant traffic charts, zoomable topology, graphics-protocol charts (Kitty/Sixel/iTerm2), plus device, client, network, firewall, and SSID management            |
-| 🦋 **29 Top-Level Commands**  | Devices and switch port config-as-code, clients, networks, WiFi, firewall policies/zones/groups, ACLs, NAT, DNS, full VPN surface, DPI, RADIUS, site settings, topology, cloud fleet, raw API passthrough, `tui`... |
+| 🦋 **30 Top-Level Commands**  | Devices and switch port config-as-code, clients, networks, WiFi, firewall policies/zones/groups, ACLs, NAT, DNS, full VPN surface, DPI, RADIUS, site settings, topology, cloud fleet, raw API passthrough, `tui`... |
 | 📡 **Wi-Fi Observability**    | Neighboring APs, regulatory channels, per-client Wi-Fi experience scores, roam timelines                                                                                                                            |
 | 💎 **Flexible Output**        | Table, JSON, compact JSON, YAML, and plain text. Pipe-friendly for scripting                                                                                                                                        |
 | 🔒 **Secure Credentials**     | OS keyring storage for API keys and passwords by default. Explicit `api_key` / `password` in TOML config wins when set, useful for headless or shared machines.                                                     |
@@ -136,6 +136,7 @@ The install scripts also add the [agent skill](#-ai-agent-skill) to `~/.agents/s
 ```bash
 unifly --demo-fleet devices list
 unifly --demo-fleet devices get ap-dock
+unifly --demo-fleet --demo-seed 42 clients diagnose mbp-edit-13 --since 7d
 ```
 
 Look for the offline access point. Open the same network with `unifly tui --demo-fleet` and press `q` to quit. Keep `--demo-fleet` on every offline command. The shorter `--demo` hides names and addresses on a **real** connection.
@@ -148,9 +149,12 @@ Look for the offline access point. Open the same network with `unifly tui --demo
 Each wizard saves a profile the CLI and dashboard share. Check the device names against your site before making changes. If you chose a nondefault profile, add `-p home` with your profile name.
 
 ```bash
+unifly doctor
 unifly devices list
 unifly clients list
 ```
+
+If the connection check says `partial`, read the failed check before choosing a command. A local API key can read most data on UniFi OS. Live events need a session cookie.
 
 See the [quick start](https://hyperb1iss.github.io/unifly/guide/quick-start/) for certificates, multiple profiles, and scripting.
 
@@ -253,12 +257,13 @@ Tables for people, JSON and plain IDs for scripts, and names that resolve wherev
 | `config`        |            | Manage CLI configuration                                                                                                                                                     |
 | `countries`     |            | List available country codes                                                                                                                                                 |
 | `devices`       | `dev`, `d` | Manage adopted and pending devices, plus switch ports, LAGs, MC-LAG domains, and switch stacks                                                                               |
+| `doctor`        |            | Check the active profile, site and available APIs                                                                                                                            |
 | `dns`           |            | Manage DNS policies (local records)                                                                                                                                          |
 | `dpi`           |            | DPI reference data                                                                                                                                                           |
 | `events`        |            | View and stream events                                                                                                                                                       |
 | `firewall`      | `fw`       | Manage firewall policies, zones, and groups (port / address / ipv6-address)                                                                                                  |
 | `nat`           |            | Manage NAT policies (masquerade, SNAT, DNAT)                                                                                                                                 |
-| `hotspot`       |            | Manage hotspot vouchers                                                                                                                                                      |
+| `hotspot`       |            | Manage hotspot vouchers and active guest access                                                                                                                              |
 | `networks`      | `net`, `n` | Manage networks and VLANs                                                                                                                                                    |
 | `radius`        |            | View RADIUS profiles                                                                                                                                                         |
 | `settings`      |            | View and modify site-level settings (Session API)                                                                                                                            |

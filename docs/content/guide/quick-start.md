@@ -50,12 +50,15 @@ The wizard checks the key and lets you choose a console and site. Save the profi
 
 ## First Commands
 
-Check that the device names match the site you chose, then list connected clients. Both commands are read-only.
+Run a connection check, then look for a device you recognize. All three commands are read-only.
 
 ```bash
+unifly doctor
 unifly devices list
 unifly clients list
 ```
+
+A result of `partial` means the site answered through at least one API. Read the failed check to see what needs attention. A result of `failed` means unifly could not reach the selected site with this profile. See [Troubleshooting](@/troubleshooting.md).
 
 For a profile you didn't make the default, use `unifly -p home devices list` with your profile name in place of `home`. If the devices look unfamiliar, run `unifly config show` and check the saved controller and site before making changes.
 

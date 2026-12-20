@@ -15,8 +15,8 @@ For end-user documentation see `README.md`. For contributor workflow see
 unifly is a Rust CLI and TUI for managing Ubiquiti UniFi network
 infrastructure. A single `unifly` binary ships three user-facing surfaces:
 
-- **CLI commands** (`unifly devices list`, etc.): 29 top-level commands
-  (28 without the `tui` feature) covering devices and switch port management
+- **CLI commands** (`unifly devices list`, etc.): 30 top-level commands
+  (29 without the `tui` feature) covering devices and switch port management
   (`ports / ports-export / port-set`), clients, networks, WiFi, firewall
   (policies, zones, and groups), NAT, DNS, ACL, traffic-lists, hotspot,
   events, stats, DPI, VPN (servers, tunnels, site-to-site, remote-access,
