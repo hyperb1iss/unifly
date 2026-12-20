@@ -98,6 +98,6 @@ For those, use a direct profile (`integration`, `session`, or `hybrid`) when you
 
 ## Next Steps
 
-- [Authentication](/guide/authentication): how cloud mode fits next to the other three modes
-- [CLI Commands](/reference/cli): the condensed cloud command list
-- [Troubleshooting](/troubleshooting): host_id ambiguity and permission-scoped keys
+- [Authentication](@/guide/authentication.md): how cloud mode fits next to the other three modes
+- [CLI Commands](@/reference/cli.md): the condensed cloud command list
+- [Troubleshooting](@/troubleshooting.md): host_id ambiguity and permission-scoped keys

@@ -2,7 +2,15 @@
 title = "Troubleshooting"
 +++
 
-Common issues and how to fix them.
+Start with `unifly --demo-fleet devices list`. If you see `ap-dock` and other demo devices, the CLI works offline. Check the connection to your own site next.
+
+```bash
+unifly config profiles
+unifly config show
+unifly devices list
+```
+
+The asterisk in `config profiles` marks the saved default. Check the controller, site, and auth mode in `config show`. A profile selected with `-p` or `UNIFI_PROFILE` overrides the default. To try a different site without changing your saved profile, run `unifly -p home --site default devices list` with your profile name and site reference.
 
 ## Connection Problems
 
@@ -22,63 +30,37 @@ unifly config show -o table
 - Include the port if non-standard (e.g., `:8443` for self-hosted controllers)
 - Check firewall rules between your machine and the controller
 
-### "TLS error: self-signed certificate"
+### TLS certificates
 
-**Cause**: The controller uses a self-signed certificate (this is the default for most UniFi hardware).
+If you see a certificate error, check that the controller URL matches a name on its certificate. If you use a private certificate authority (CA), give unifly its trusted PEM file. Replace `home` and the path with your own values.
 
 ```bash
-# Quick fix: accept self-signed certs
-unifly -k devices list
-
-# Permanent fix: set insecure in your profile
-unifly config set insecure true
+unifly -p home config set ca_cert /path/to/your-ca.pem
+unifly -p home config set insecure false
+unifly -p home --insecure=false devices list
 ```
 
-The `unifly config init` wizard asks whether the controller uses a self-signed certificate and writes `insecure = true` into the profile when you confirm, so fresh profiles usually never hit this error. You can also set `insecure = true` in the `[defaults]` section to apply it to every profile that doesn't decide for itself.
+An explicit `insecure = true` in a profile skips verification even when that profile has a CA file. Check for this setting if you answered yes to the self-signed certificate question during setup. A profile's CA file takes precedence over `insecure = true` inherited from `[defaults]`.
 
-For production, provide a custom CA certificate:
-
-```toml
-[profiles.production]
-ca_cert = "/path/to/your-ca.pem"
-```
-
-To force certificate verification for one command regardless of profile or defaults, pass `--insecure=false`. The flag requires the equals form: `--insecure=false` works, `--insecure false` does not parse.
+For a one-time test on a trusted network, `unifly -k devices list` skips certificate verification and sends credentials without verifying the controller's identity. To force verification, use `--insecure=false` with the equals sign. Check `UNIFI_INSECURE` if the behavior differs from your saved profile.
 
 ### "403 Forbidden" on POST/PUT/DELETE
 
-**Cause**: CSRF token is stale or missing. This happens when the Session API session has expired.
+Check whether your account or API key has permission to make the change on this site. Read access alone doesn't grant write access.
 
-```bash
-# Force a fresh login
-unifly --no-cache devices list
-```
-
-If it persists, check that your credentials are still valid on the controller.
+If you use Username/Password or Hybrid and suspect a stale session, try `unifly --no-cache events list`. A fresh login bypasses the cached cookie. API Key mode doesn't use a login cookie.
 
 ## Authentication Issues
 
-### "Unsupported { required: Integration API }"
+### Command unsupported with the current auth mode
 
-**Cause**: You're running a command that needs an API key, but your profile is set to `session` mode.
+Look for the required API in the error and compare it with the profile's `auth_mode` in `unifly config show`.
 
-```bash
-# Check your auth mode
-unifly config show -o table
+- **Integration API** requires a local API key or a cloud connector. For a direct connection, run `unifly config init` and choose API Key or Hybrid.
+- **Session HTTP** needs a direct connection. On UniFi OS, try a local API key. On a classic controller that rejects the key, use Username/Password or Hybrid.
+- **Live events** need a session cookie. Run `unifly config init` and choose Username/Password or Hybrid. Hybrid needs a local API key as well as your username and password.
 
-# Switch to hybrid or integration
-unifly config set auth_mode hybrid
-```
-
-### "Unsupported { required: Session API }"
-
-**Cause**: You're running a command that needs username/password, but your profile only has an API key.
-
-```bash
-# Switch to hybrid mode and add credentials
-unifly config set auth_mode hybrid
-unifly config set-password
-```
+If you already have a matching profile, try it with `-p` before running setup again. See [Authentication](@/guide/authentication.md) for the full comparison.
 
 ### "profile 'NAME' is not defined"
 
@@ -117,15 +99,9 @@ export UNIFI_URL="https://192.168.1.1"
 
 ### Client list missing traffic/hostname/VLAN columns
 
-**Cause**: These fields come from the Session API, and your setup has no session HTTP access. On UniFi OS consoles an API key reaches the Session HTTP endpoints too, so API Key mode gets the enriched data automatically. Only pure-Integration setups miss it: classic standalone controllers that reject API keys on the session surface, or cloud-connector profiles.
+Client details come from Session HTTP. A local API key usually provides them on UniFi OS. The cloud connector can't reach this API.
 
-```bash
-# On a classic standalone controller, switch to Hybrid
-unifly config set auth_mode hybrid
-unifly config set-password
-```
-
-Hybrid is otherwise only needed for live WebSocket features such as `events watch`.
+If a classic controller rejects the key for Session HTTP, use `unifly config init` to create a direct Username/Password or Hybrid profile. If a Hybrid profile shows a session login warning, check the password and [MFA settings](#mfa-totp). The API key can still return basic device and client lists when login fails.
 
 ### DNS records show the wrong type
 
@@ -135,11 +111,10 @@ Related gotcha: `dns create --record-type` takes lowercase values (`a`, `aaaa`, 
 
 ### "events watch" hangs or shows nothing
 
-**Cause**: Events require the Session API (WebSocket connection).
+Live events require a WebSocket connection. The stream waits for new events. Use `unifly events list` to see recent history with a local UniFi OS API key, Username/Password, or Hybrid.
 
 - Verify your profile has `auth_mode = "hybrid"` or `auth_mode = "session"` (`"legacy"` also works as a backwards-compatible alias for `"session"`)
 - Check that the controller's WebSocket port is accessible
-- Try `unifly events list` first to confirm Session API access works
 
 ### Results are truncated at 25 rows
 
@@ -184,7 +159,7 @@ Re-run the guided setup. It validates the API key against the fleet API, lists t
 unifly config cloud-setup
 ```
 
-Session-only commands (`events watch`, `stats`, Wi-Fi observability, admin) fail in cloud mode by design; they need direct controller access. See [Cloud & Site Manager](/guide/cloud) for the full boundary.
+Session-only commands (`events watch`, `stats`, Wi-Fi observability, admin) fail in cloud mode by design; they need direct controller access. See [Cloud & Site Manager](@/guide/cloud.md) for the full boundary.
 
 ## TUI Issues
 
@@ -269,12 +244,12 @@ UNIFI_TOTP=$(op read "op://Vault/UniFi/one-time password?attribute=otp") unifly 
 
 ## Still Stuck?
 
-- Run with max verbosity: `unifly -vvv <command>` to see full request/response details
+- Use `-v` on a read command for more context. Debug and trace logs can contain command arguments and request data. Keep them private.
 - Check [GitHub Issues](https://github.com/hyperb1iss/unifly/issues) for known problems
-- Open a new issue with your unifly version, controller model/firmware, and the verbose output
+- Include the unifly version, controller model, firmware, and relevant error in a new issue. Remove credentials, addresses, and identifying details before sharing any logs.
 
 ## Next Steps
 
-- [Configuration](/guide/configuration): check your profile settings
-- [Authentication](/guide/authentication): review which auth mode you need
-- [CLI Commands](/reference/cli): full command reference
+- [Configuration](@/guide/configuration.md): check your profile settings
+- [Authentication](@/guide/authentication.md): review which auth mode you need
+- [CLI Commands](@/reference/cli.md): full command reference

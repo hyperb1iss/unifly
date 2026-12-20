@@ -70,10 +70,10 @@ Arrays are all or nothing, because their entries have no identity to match on. I
 
 ## Relationship to Other Commands
 
-Some commands are curated fronts over the same settings machinery: `dpi status|enable|disable` toggles the `dpi` section, and [`vpn settings`](/guide/vpn#magic-site-to-site-and-settings) manages the VPN-related sections with friendlier names. `settings` is the general-purpose surface for everything else.
+Some commands are curated fronts over the same settings machinery: `dpi status|enable|disable` toggles the `dpi` section, and [`vpn settings`](@/guide/vpn.md#magic-site-to-site-and-settings) manages the VPN-related sections with friendlier names. `settings` is the general-purpose surface for everything else.
 
 ## Next Steps
 
-- [CLI Commands](/reference/cli): the condensed settings command list
-- [Authentication](/guide/authentication): session gating explained
-- [VPN](/guide/vpn): the VPN-specific settings front-end
+- [CLI Commands](@/reference/cli.md): the condensed settings command list
+- [Authentication](@/guide/authentication.md): session gating explained
+- [VPN](@/guide/vpn.md): the VPN-specific settings front-end

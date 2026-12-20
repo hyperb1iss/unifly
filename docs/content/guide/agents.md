@@ -10,7 +10,7 @@ Updating the CLI updates its guide at the same time.
 
 ## Install
 
-Install the [unifly binary](/guide/installation) on the machine where the agent
+Install the [unifly binary](@/guide/installation.md) on the machine where the agent
 runs, then add the discovery skill for your user:
 
 ```bash
@@ -55,6 +55,7 @@ agent and status/audit shortcuts:
 
 ```text
 /plugin marketplace add hyperb1iss/unifly
+/plugin install unifly@hyperb1iss
 ```
 
 Older binaries that do not recognize `unifly skill` need an update before
@@ -105,8 +106,8 @@ impact; a failed query is not proof that a resource is unused.
 
 ## Example Requests
 
-- "Create an IoT VLAN with a dedicated SSID and isolation from my trusted network."
-- "Audit firewall policy ordering without changing anything."
+- "Use only the offline demo fleet. Find the offline access point and show the evidence."
+- "On the home profile, check whether the IoT VLAN can reach my trusted network. Cite the matching firewall rules in order, flag any missing data, and make no changes."
 - "Find the client named ring-doorbell and inspect its WiFi experience."
 - "Export the switch port configuration so I can review the VLAN assignments."
 - "List the consoles visible through my Site Manager profile."
@@ -116,6 +117,6 @@ authorization through the task, and verifies changes afterward.
 
 ## Next Steps
 
-- [Quick Start](/guide/quick-start): configure the CLI
-- [Authentication](/guide/authentication): choose local or cloud access
-- [CLI Commands](/reference/cli): inspect the available operations
+- [Quick Start](@/guide/quick-start.md): configure the CLI
+- [Authentication](@/guide/authentication.md): choose local or cloud access
+- [CLI Commands](@/reference/cli.md): inspect the available operations

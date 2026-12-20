@@ -403,7 +403,7 @@ The TUI works with every authentication mode. What a screen can read and change 
 - **API Key** covers both APIs on UniFi OS: the key also signs the session HTTP endpoints. Events arrive by polling, since the WebSocket needs a cookie login.
 - **Username/Password** has no Integration API, so the Networks screen, the Firewall policies, zones, and ACL rules, and the WiFi SSIDs sub-tab ask for an API key.
 - **Hybrid** reaches everything, with live events.
-- **Cloud** routes Integration API traffic through the [Site Manager connector](/guide/cloud), one console at a time, with no controller session. Session-backed screens say so and stay empty, and client rows miss their session enrichment fields.
+- **Cloud** routes Integration API traffic through the [Site Manager connector](@/guide/cloud.md), one console at a time, with no controller session. Session-backed screens say so and stay empty, and client rows miss their session enrichment fields.
 
 On a cloud profile's Devices screen, `R` restart, `L` locate, `A` adopt, `F` remove, and the port power cycle work, since they go through the Integration API the connector proxies. `U` upgrade, `P` provision, the speed test, and port profiles with their PoE and rename keys need a controller session: the Ports tab says so in place of the profile columns, and each of those keys says so and sends nothing. On the Clients screen the same goes for `I` fixed IP, `A` guest authorization, and `F` forget, and the Blocked filter lists only the blocked clients that are connected.
 
@@ -450,7 +450,7 @@ Most of what the TUI can change plays out in the simulation, with the events and
 
 Removing the gateway or a switch is refused with a clear error. Settings (`,`) stays closed while the demo fleet is on screen, so a recording never shows or connects a real profile.
 
-`--demo-fleet` and `--demo-seed` are global flags, so a curated set of read-only CLI commands answers from the same fleet for terminal screenshots; see [Demo Fleet](/reference/cli#demo-fleet) in the CLI reference.
+`--demo-fleet` and `--demo-seed` are global flags, so a curated set of read-only CLI commands answers from the same fleet for terminal screenshots; see [Demo Fleet](@/reference/cli.md#demo-fleet) in the CLI reference.
 
 For recordings, `--no-effects` (or `NO_EFFECTS=1`) skips the launch animation.
 
@@ -504,6 +504,6 @@ On `SIGTERM`, `SIGHUP`, `SIGINT`, `SIGQUIT`, or a closed input stream the TUI qu
 
 ## Next Steps
 
-- [CLI Commands](/reference/cli): the full command reference
-- [Authentication](/guide/authentication): understand what each auth mode enables in the TUI
-- [Troubleshooting](/troubleshooting): TUI logs, display issues, and common fixes
+- [CLI Commands](@/reference/cli.md): the full command reference
+- [Authentication](@/guide/authentication.md): understand what each auth mode enables in the TUI
+- [Troubleshooting](@/troubleshooting.md): TUI logs, display issues, and common fixes

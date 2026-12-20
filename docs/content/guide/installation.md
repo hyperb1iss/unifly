@@ -16,7 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/hyperb1iss/unifly/main/install.sh |
 irm https://raw.githubusercontent.com/hyperb1iss/unifly/main/install.ps1 | iex
 ```
 
-The installer detects your platform, downloads the latest release binary, adds it to your `PATH`, and installs the [agent skill](/guide/agents) for your user. Set `UNIFLY_NO_SKILL=1` to skip the skill.
+The installer detects your platform, downloads the latest release binary, adds it to your `PATH`, and installs the [agent skill](@/guide/agents.md) for your user. Set `UNIFLY_NO_SKILL=1` to skip the skill.
 
 ## Package Managers
 
@@ -85,18 +85,19 @@ unifly skill --install
 ```
 
 It lands in `~/.agents/skills/unifly/SKILL.md`. See
-[AI Agent Skill](/guide/agents) for Claude Code and other directories.
+[AI Agent Skill](@/guide/agents.md) for Claude Code and other directories.
 
 ## Verify
 
 ```bash
 unifly --version
+unifly --demo-fleet devices list
 ```
+
+The demo lists devices on a fictional network, including the offline access point `ap-dock`. No credentials are needed.
 
 ## Next Steps
 
-You're in! Now configure your first controller profile:
-
-- [Quick Start](/guide/quick-start): run `unifly config init` and explore your network
-- [Authentication](/guide/authentication): choose the right auth mode
-- [Troubleshooting](/troubleshooting): if something goes wrong
+- [Quick Start](@/guide/quick-start.md) walks you through connecting a local controller or Site Manager.
+- [Authentication](@/guide/authentication.md): choose the right auth mode
+- [Troubleshooting](@/troubleshooting.md): if something goes wrong

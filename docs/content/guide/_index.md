@@ -87,11 +87,11 @@ API["unifly-api<br/><i>Library crate on crates.io</i>"]
 
 {% end %}
 
-Two crates with a clean dependency chain. The library is published independently for Rust developers building custom integrations. See the [Architecture](/architecture/) section for the full picture.
+Two crates with a clean dependency chain. The library is published independently for Rust developers building custom integrations. See the [Architecture](@/architecture/_index.md) section for the full picture.
 
 ## Next Steps
 
-- [Installation](/guide/installation): get unifly on your system
-- [Quick Start](/guide/quick-start): configure and run your first commands
-- [Authentication](/guide/authentication): understand API key vs password vs hybrid
-- [AI Agent Skill](/guide/agents): let your coding agent manage your network
+- [Installation](@/guide/installation.md): get unifly on your system
+- [Quick Start](@/guide/quick-start.md): configure and run your first commands
+- [Authentication](@/guide/authentication.md): understand API key vs password vs hybrid
+- [AI Agent Skill](@/guide/agents.md): let your coding agent manage your network

@@ -22,7 +22,9 @@ strip_frontmatter() {
 }
 
 strip_shortcodes() {
-  sed -E 's/\{%[^%]*%\}//g'
+  sed -E -e 's/\{%[^%]*%\}//g' \
+    -e "s|\]\(@/([[:alnum:]/_-]+)/_index\.md|](${BASE_URL}/\\1/|g" \
+    -e "s|\]\(@/([[:alnum:]/_-]+)\.md|](${BASE_URL}/\\1/|g"
 }
 
 url_for() {

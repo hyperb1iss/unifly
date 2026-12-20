@@ -131,46 +131,28 @@ The install scripts also add the [agent skill](#-ai-agent-skill) to `~/.agents/s
 
 ## 🔮 Quick Start
 
-Run the interactive setup wizard:
+**Try the demo network first.** No controller or credentials needed.
 
 ```bash
-unifly config init            # Local controller
-unifly config cloud-setup     # Site Manager / cloud controller
+unifly --demo-fleet devices list
+unifly --demo-fleet devices get ap-dock
 ```
 
-The local wizard walks you through controller URL, authentication method, and site selection, and asks whether the controller uses a self-signed certificate (defaulting yes for IPs and `.local`-style hostnames, no for public ones). The cloud wizard validates your Site Manager API key, lets you pick a console by name, discovers its sites, and writes a ready-to-use cloud profile. Credentials can be stored in your OS keyring, referenced from `UNIFI_API_KEY`, or saved in plaintext config, depending on the path you choose.
+Look for the offline access point. Open the same network with `unifly tui --demo-fleet` and press `q` to quit. Keep `--demo-fleet` on every offline command. The shorter `--demo` hides names and addresses on a **real** connection.
 
-Once configured:
+### Connect your network
+
+- For a **local controller**, run `unifly tui` on first launch. Choose **API Key** on UniFi OS, enter your controller address, then paste a key from **UniFi Network > Settings > Integrations**. The wizard tests the connection and lets you pick a site when there are several. Prefer the CLI? Run `unifly config init` instead.
+- For **Site Manager**, run `unifly config cloud-setup` with a [Site Manager](https://unifi.ui.com) key. Pick your console and site from the list.
+
+Each wizard saves a profile the CLI and dashboard share. Check the device names against your site before making changes. If you chose a nondefault profile, add `-p home` with your profile name.
 
 ```bash
-unifly devices list              # All adopted devices
-unifly devices ports my-switch   # Live port states with connected clients
-unifly clients list              # Connected clients
-unifly networks list             # VLANs and subnets
-unifly firewall groups list      # Port and address groups (Session API)
-unifly vpn servers               # VPN server inventory
-unifly settings list             # Site-level setting sections
-unifly wifi neighbors            # Nearby APs your radios can see
-unifly clients wifi 10.0.0.42    # Per-client Wi-Fi experience score
-unifly events watch              # Live event feed (requires Hybrid auth)
-unifly cloud hosts               # Consoles visible through Site Manager
-unifly cloud switch default      # Re-target the active cloud profile to another site
+unifly devices list
+unifly clients list
 ```
 
-```
- ID                                   | Name            | Model           | Status
---------------------------------------+-----------------+-----------------+--------
- a1b2c3d4-e5f6-7890-abcd-ef1234567890 | Office Gateway  | UDM-Pro         | ONLINE
- b2c3d4e5-f6a7-8901-bcde-f12345678901 | Living Room AP  | U6-LR           | ONLINE
- c3d4e5f6-a7b8-9012-cdef-123456789012 | Garage Switch   | USW-Lite-8-PoE  | ONLINE
-```
-
-Create commands print the created entity on stdout in the chosen `--output`
-format, so scripts capture IDs directly:
-
-```bash
-NET_ID=$(unifly networks create --name lab --management switch --vlan 42 -o json | jq -r .id)
-```
+See the [quick start](https://hyperb1iss.github.io/unifly/guide/quick-start/) for certificates, multiple profiles, and scripting.
 
 ---
 
@@ -183,11 +165,6 @@ OS controllers, the same key also authenticates session HTTP endpoints, so API
 key mode covers most CLI automation: CRUD, device commands, stats, DHCP
 reservations, admin operations, Wi-Fi observability (`wifi neighbors`,
 `wifi channels`, `clients roams`, `clients wifi`), and `events list`.
-
-```bash
-unifly config init                     # Select "API Key" during setup
-unifly --api-key <KEY> devices list    # Or pass directly
-```
 
 Live WebSocket features still need a session cookie, so `events watch`
 requires **Username/Password** or **Hybrid**.
@@ -204,9 +181,10 @@ unifly config init                     # Select "Username/Password" during setup
 
 ### Hybrid Mode
 
-Best of both worlds: API key for Integration API plus session HTTP, and
-username/password for the WebSocket cookie session. Choose this when you want
-full live monitoring plus maximum compatibility.
+Hybrid uses the key for the Integration API and signs in with your
+username and password for Session HTTP and live events. If that login fails,
+Integration reads can still work. Check the login warning before relying on
+Session data.
 
 ### Cloud / Site Manager
 
@@ -248,10 +226,9 @@ connector's site names or internal references.
 
 Flags and environment variables override profile values, profiles override
 the `[defaults]` config section, and `[defaults]` overrides the built-in
-fallbacks (30-second timeout, system TLS verification). One exception:
-`UNIFI_USERNAME` and `UNIFI_PASSWORD` fill in only when the profile does
-not set its own `username`/`password`, so a profile's configured session
-credentials win over the environment.
+fallbacks (30-second timeout, system TLS verification). A saved username
+takes precedence over `UNIFI_USERNAME`. For passwords, unifly checks
+`UNIFI_PASSWORD` first, then the profile, then the OS keyring.
 
 ---
 
@@ -505,18 +482,16 @@ unifly skill --install                              # ~/.agents/skills, from the
 unifly skill --install --claude                     # Claude Code's skills directory
 npx skills add hyperb1iss/unifly                    # Claude Code, Cursor, Copilot, Codex, Gemini, ...
 npx skills add hyperb1iss/unifly -a claude-code     # Target a specific agent
-/plugin marketplace add hyperb1iss/unifly           # As a Claude Code plugin
 ```
 
 `unifly skill --install` works offline, prints the installed path, and is safe to rerun. It upgrades a skill from `npx skills add` or an earlier release in place, and leaves any other `SKILL.md` alone unless you pass `--force`. Use `--dir <path>` for any other skills directory.
 
-### What's Included
+The skill loads the guide from your installed binary. Try `unifly skill workflows` offline. For the Network Manager agent and status and audit shortcuts, install the full plugin inside Claude Code.
 
-| Component                 | Description                                                                               |
-| ------------------------- | ----------------------------------------------------------------------------------------- |
-| **unifly skill**          | Complete CLI reference, command patterns, output formats, automation tips                 |
-| **Network Manager agent** | Autonomous agent for provisioning, diagnostics, and security audits                       |
-| **Runtime guide**         | `unifly skill core\|commands\|concepts\|workflows\|examples`, version-matched and offline |
+```text
+/plugin marketplace add hyperb1iss/unifly
+/plugin install unifly@hyperb1iss
+```
 
 ---
 

@@ -128,6 +128,6 @@ Port configuration lives on Session API routes; the Integration API does not exp
 
 ## Next Steps
 
-- [CLI Commands](/reference/cli): the condensed switch-port command list
-- [Networks](/reference/cli#networks): the VLANs your port profiles reference
-- [Troubleshooting](/troubleshooting): auth-mode errors and fixes
+- [CLI Commands](@/reference/cli.md): the condensed switch-port command list
+- [Networks](@/reference/cli.md#networks): the VLANs your port profiles reference
+- [Troubleshooting](@/troubleshooting.md): auth-mode errors and fixes

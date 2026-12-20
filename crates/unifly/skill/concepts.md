@@ -46,6 +46,8 @@ credentials.
 
 Connection values generally resolve as flag/environment, profile,
 `[defaults]`, then built-in fallback. The timeout fallback is 30 seconds.
+A saved username takes precedence over `UNIFI_USERNAME`. For passwords,
+`UNIFI_PASSWORD` takes precedence over the profile and keyring.
 TLS verification is enabled by default. A profile CA certificate overrides
 an inherited `defaults.insecure = true`. The flag `--insecure=false` forces
 verification over an insecure profile/default; bare `-k` disables it.
@@ -156,7 +158,7 @@ a `client` from `clients list` or `get`; an `event` from `events list`; an
 `stats site` and `stats gateway`.
 
 ```text
-device: id mac ip name model serial device_type state firmware_version
+device: id mac ip ipv6_addresses wan_ipv6 name model serial device_type state firmware_version
   firmware_updatable adopted_at last_seen client_count uplink_device_id
   uplink_device_mac uplink_port_idx uplink_medium ports radios stats
 device.ports[]: index name state speed_mbps max_speed_mbps connector poe
@@ -166,7 +168,7 @@ device.stats: uptime_secs cpu_utilization_pct memory_utilization_pct
   load_average_1m load_average_5m load_average_15m last_heartbeat
   uplink_bandwidth
 device.stats.uplink_bandwidth: tx_bytes_per_sec rx_bytes_per_sec
-client: id mac ip name hostname client_type connected_at uplink_device_id
+client: id mac ip ipv6_addresses name hostname client_type connected_at uplink_device_id
   uplink_device_mac switch_port network_id network_name vlan is_guest
   blocked tx_bytes rx_bytes bandwidth os_name device_class use_fixedip
   fixed_ip wireless

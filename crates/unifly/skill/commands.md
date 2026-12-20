@@ -231,8 +231,9 @@ and port. Read back the resulting rule to verify interface and match scope.
 
 DNS record types on the CLI are lowercase (`a`, `aaaa`, `cname`, `mx`, `txt`,
 `srv`, `forward`), even though API tokens differ. TTL accepts 0 through 86400.
-Traffic-list create accepts ports, IPv4, or IPv6 lists. Supply required
-create fields inline or through a file.
+For SRV creation, use `--from-file` to supply the required service,
+protocol, port, and weight. DNS and traffic-list updates also require a file.
+Traffic-list create accepts ports, IPv4, or IPv6 lists.
 
 Hotspot create generates one or more vouchers with shared duration, guest,
 data, and rate limits. Hotspot has no file payload flag. Purge deletes
