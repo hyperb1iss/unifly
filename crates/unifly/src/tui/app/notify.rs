@@ -82,6 +82,7 @@ pub(super) struct Notices {
     toasts: VecDeque<Toast>,
     history: VecDeque<Past>,
     next_id: u64,
+    pub(super) drew_toast: bool,
 }
 
 impl Notices {
@@ -258,11 +259,26 @@ impl App {
         self.notices.has_sticky()
     }
 
+    /// Leave the update in its receiver until an unobstructed frame can
+    /// fit a full toast, including its border, margin and the two bars.
+    pub(super) fn can_show_update(&self) -> bool {
+        let (width, height) = self.terminal_size;
+        width >= 12
+            && height >= TOAST_TOP + MAX_ROWS + 2 + 1 + 2
+            && self.diagnosis.is_none()
+            && self.pending_confirm.is_none()
+            && self.prompt.is_none()
+            && !self.notices_visible
+            && !self.about_visible
+            && !self.help_visible
+    }
+
     /// Draw the toast stack down the top-right corner, newest at the
     /// bottom, under the screen's toolbar row, whose right end says what
     /// the view is showing, and clear of the bars below. A tap on a toast
     /// dismisses it.
     pub(super) fn render_toasts(&mut self, frame: &mut Frame, area: Rect) {
+        self.notices.drew_toast = false;
         if self.notices.is_empty() || area.width < 12 || area.height < 4 {
             return;
         }
@@ -349,6 +365,7 @@ impl App {
                     .style(Style::default().fg(theme::text_secondary())),
                 text_area,
             );
+            self.notices.drew_toast = true;
             y = y.saturating_add(height);
         }
     }
@@ -438,6 +455,26 @@ mod tests {
         let mut app = App::new(None, None, false, true);
         app.active_screen = ScreenId::Dashboard;
         app
+    }
+
+    #[test]
+    fn update_waits_for_a_visible_toast_after_resize() {
+        let mut app = app();
+        app.terminal_size = (80, 8);
+        assert!(!app.can_show_update());
+        app.show_notification(Notification::info(
+            "unifly 100.0.0 available (installed 0.16.0)  https://github.com/hyperb1iss/unifly/releases/latest",
+        ));
+        let _ = render_lines(80, 8, |frame, _| app.render(frame));
+        assert!(!app.notices.drew_toast);
+        app.terminal_size = (80, 24);
+        app.help_visible = true;
+        assert!(!app.can_show_update());
+        app.help_visible = false;
+        assert!(app.can_show_update());
+        let rows = render_lines(80, 24, |frame, _| app.render(frame));
+        assert!(rows.join("\n").contains("100.0.0 available"));
+        assert!(app.notices.drew_toast);
     }
 
     #[test]

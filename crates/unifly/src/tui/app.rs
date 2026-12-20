@@ -343,7 +343,11 @@ impl App {
                         tui.terminal.clear()?;
                     }
                     tui.draw(|frame| self.render(frame))?;
-                    if let Some(pending) = notice {
+                    // The stack always draws the newest toast first when
+                    // space is tight. A resize can still hide the whole stack.
+                    if let Some(pending) = notice
+                        && self.notices.drew_toast
+                    {
                         pending.shown();
                     }
                     self.needs_redraw = false;
@@ -365,6 +369,9 @@ impl App {
 
     fn take_update_notice(&mut self) -> Option<crate::cli::updates::Notice> {
         use tokio::sync::oneshot::error::TryRecvError;
+        if !self.can_show_update() {
+            return None;
+        }
         let result = self.update_notice.as_mut()?.try_recv();
         if !matches!(result, Err(TryRecvError::Empty)) {
             self.update_notice = None;
