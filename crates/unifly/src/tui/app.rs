@@ -288,6 +288,7 @@ impl App {
 
         info!("TUI event loop started");
 
+        let mut acknowledgement = None;
         while self.running {
             let Some(event) = events.next().await else {
                 break;
@@ -331,11 +332,9 @@ impl App {
                 self.process_action(&action)?;
 
                 if let Action::Render = action {
-                    let notice = self.take_update_notice();
-                    if let Some(pending) = &notice {
-                        self.show_notification(crate::tui::action::Notification::info(
-                            pending.message(),
-                        ));
+                    if let Some(notice) = self.take_update_notice() {
+                        self.notices.pending_release = Some(notice.message());
+                        acknowledgement = Some(notice);
                     } else if !self.should_draw() {
                         continue;
                     }
@@ -343,10 +342,8 @@ impl App {
                         tui.terminal.clear()?;
                     }
                     tui.draw(|frame| self.render(frame))?;
-                    // The stack always draws the newest toast first when
-                    // space is tight. A resize can still hide the whole stack.
-                    if let Some(pending) = notice
-                        && self.notices.drew_toast
+                    if self.notices.pending_release.is_none()
+                        && let Some(pending) = acknowledgement.take()
                     {
                         pending.shown();
                     }
@@ -369,9 +366,6 @@ impl App {
 
     fn take_update_notice(&mut self) -> Option<crate::cli::updates::Notice> {
         use tokio::sync::oneshot::error::TryRecvError;
-        if !self.can_show_update() {
-            return None;
-        }
         let result = self.update_notice.as_mut()?.try_recv();
         if !matches!(result, Err(TryRecvError::Empty)) {
             self.update_notice = None;

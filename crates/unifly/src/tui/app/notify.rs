@@ -82,7 +82,7 @@ pub(super) struct Notices {
     toasts: VecDeque<Toast>,
     history: VecDeque<Past>,
     next_id: u64,
-    pub(super) drew_toast: bool,
+    pub(super) pending_release: Option<String>,
 }
 
 impl Notices {
@@ -259,18 +259,27 @@ impl App {
         self.notices.has_sticky()
     }
 
-    /// Leave the update in its receiver until an unobstructed frame can
-    /// fit a full toast, including its border, margin and the two bars.
-    pub(super) fn can_show_update(&self) -> bool {
-        let (width, height) = self.terminal_size;
-        width >= 12
-            && height >= TOAST_TOP + MAX_ROWS + 2 + 1 + 2
-            && self.diagnosis.is_none()
-            && self.pending_confirm.is_none()
-            && self.prompt.is_none()
-            && !self.notices_visible
-            && !self.about_visible
-            && !self.help_visible
+    /// A release notice can wait for space. Measure the full text before
+    /// starting the toast timer so a clipped link never counts as delivery.
+    fn offer_release(&mut self, text_width: u16, room: u16) {
+        let Some(message) = &self.notices.pending_release else {
+            return;
+        };
+        if self.diagnosis.is_some()
+            || self.pending_confirm.is_some()
+            || self.prompt.is_some()
+            || self.notices_visible
+            || self.about_visible
+            || self.help_visible
+        {
+            return;
+        }
+        let rows = room.saturating_sub(2).min(MAX_ROWS);
+        if wrap(message, usize::from(text_width)).len() <= usize::from(rows)
+            && let Some(message) = self.notices.pending_release.take()
+        {
+            self.show_notification(Notification::info(message));
+        }
     }
 
     /// Draw the toast stack down the top-right corner, newest at the
@@ -278,8 +287,7 @@ impl App {
     /// the view is showing, and clear of the bars below. A tap on a toast
     /// dismisses it.
     pub(super) fn render_toasts(&mut self, frame: &mut Frame, area: Rect) {
-        self.notices.drew_toast = false;
-        if self.notices.is_empty() || area.width < 12 || area.height < 4 {
+        if area.width < 12 || area.height < 4 {
             return;
         }
         let width = area.width.saturating_sub(4).min(64);
@@ -287,6 +295,12 @@ impl App {
         let x = area.right().saturating_sub(width.saturating_add(2));
         let mut y = area.y.saturating_add(TOAST_TOP);
         let floor = area.bottom().saturating_sub(1);
+
+        let mut room = floor.saturating_sub(y);
+        self.offer_release(text_width, room);
+        if self.notices.is_empty() {
+            return;
+        }
 
         // When the stack is taller than the screen the newest toasts are
         // the ones drawn: a result must not hide under older errors.
@@ -302,7 +316,6 @@ impl App {
                 )
             })
             .collect();
-        let mut room = floor.saturating_sub(y);
         let mut first = wrapped.len();
         for lines in wrapped.iter().rev() {
             let height = u16::try_from(lines.len())
@@ -365,7 +378,6 @@ impl App {
                     .style(Style::default().fg(theme::text_secondary())),
                 text_area,
             );
-            self.notices.drew_toast = true;
             y = y.saturating_add(height);
         }
     }
@@ -460,21 +472,20 @@ mod tests {
     #[test]
     fn update_waits_for_a_visible_toast_after_resize() {
         let mut app = app();
-        app.terminal_size = (80, 8);
-        assert!(!app.can_show_update());
-        app.show_notification(Notification::info(
-            "unifly 100.0.0 available (installed 0.16.0)  https://github.com/hyperb1iss/unifly/releases/latest",
+        let link = "https://github.com/hyperb1iss/unifly/releases/latest";
+        app.notices.pending_release = Some(format!(
+            "unifly 100.0.0 available (installed 0.16.0)  {link}"
         ));
-        let _ = render_lines(80, 8, |frame, _| app.render(frame));
-        assert!(!app.notices.drew_toast);
-        app.terminal_size = (80, 24);
-        app.help_visible = true;
-        assert!(!app.can_show_update());
+        for (width, height, help) in [(80, 8, false), (12, 24, false), (80, 24, true)] {
+            app.help_visible = help;
+            let _ = render_lines(width, height, |frame, _| app.render(frame));
+            assert!(app.notices.pending_release.is_some());
+            assert!(app.notices.is_empty());
+        }
         app.help_visible = false;
-        assert!(app.can_show_update());
-        let rows = render_lines(80, 24, |frame, _| app.render(frame));
-        assert!(rows.join("\n").contains("100.0.0 available"));
-        assert!(app.notices.drew_toast);
+        let text = render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
+        assert!(text.contains("100.0.0 available") && text.contains(link));
+        assert!(app.notices.pending_release.is_none());
     }
 
     #[test]
