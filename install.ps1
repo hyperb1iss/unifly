@@ -132,7 +132,7 @@ if ($pathUpdated) {
 
 Write-Host ""
 Write-Host "  Get started:" -ForegroundColor Cyan
-Write-Host "    unifly config init    # Set up your controller"
-Write-Host "    unifly devices list   # List network devices"
-Write-Host "    unifly tui            # Launch the dashboard"
+Write-Host "    unifly tui --demo-fleet    # Try the dashboard offline"
+Write-Host "    unifly tui                 # Connect a local controller on first launch"
+Write-Host "    unifly config cloud-setup  # Connect through Site Manager instead"
 Write-Host ""

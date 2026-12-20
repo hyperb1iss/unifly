@@ -9,6 +9,52 @@ use super::{
     resolve_auth, resolve_totp_provider, resolve_totp_token,
 };
 
+/// Accept the address people use in the browser. Keep reverse proxy
+/// prefixes, but drop known console pages before building API URLs.
+pub(crate) fn setup_address(input: &str) -> Result<String, &'static str> {
+    let input = input.trim();
+    // URL parsing accepts an empty port, so a second or misspelled
+    // scheme can otherwise send credentials to a host named "https".
+    let host_and_path = input.split_once("://").map_or(input, |(_, rest)| rest);
+    if host_and_path.starts_with('/')
+        || host_and_path.split_once(':').is_some_and(|(name, _)| {
+            name.eq_ignore_ascii_case("http") || name.eq_ignore_ascii_case("https")
+        })
+    {
+        return Err("Enter just the host or a single URL such as https://192.168.1.1");
+    }
+    if input.contains(['@', '\\']) || input.chars().any(char::is_control) {
+        return Err("Enter the controller address without credentials or special characters.");
+    }
+    let address = if input.contains("://") {
+        input.to_owned()
+    } else {
+        format!("https://{input}")
+    };
+    let url = url::Url::parse(&address)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+        .ok_or("The address needs a host, for example 192.168.1.1 or https://unifi.local")?;
+    if url
+        .host_str()
+        .is_some_and(|host| host.trim_end_matches('.') == "unifi.ui.com")
+    {
+        return Err(
+            "Use the local console address or run unifly config cloud-setup for Site Manager.",
+        );
+    }
+    if matches!(
+        url.path_segments().and_then(|mut segments| segments.next()),
+        Some("network" | "manage" | "login" | "protect" | "access" | "talk" | "consoles" | "setup")
+    ) {
+        return Ok(url.origin().ascii_serialization());
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err("Enter the controller address without a query or fragment.");
+    }
+    Ok(address)
+}
+
 /// Runtime scheduling differs between a command and a persistent dashboard.
 #[derive(Clone, Copy)]
 pub enum ConnectionUsage {
@@ -77,4 +123,45 @@ pub(super) fn build(
         config.polling_interval_secs = 30;
     }
     Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::setup_address;
+
+    #[test]
+    fn setup_accepts_console_pages_and_keeps_proxy_prefixes() {
+        for (typed, expected) in [
+            (" 192.168.1.1 ", "https://192.168.1.1"),
+            (
+                "unifi.local:8443/manage/site/default",
+                "https://unifi.local:8443",
+            ),
+            ("https://[::1]/network/default?tab=1", "https://[::1]"),
+            ("http://proxy.local/unifi", "http://proxy.local/unifi"),
+        ] {
+            assert_eq!(setup_address(typed).as_deref(), Ok(expected));
+        }
+    }
+
+    #[test]
+    fn setup_rejects_invalid_and_cloud_addresses_without_echoing_input() {
+        for typed in [
+            "",
+            "bad host",
+            "https:/192.168.1.1",
+            "https://https://192.168.1.1",
+            "http:controller.local",
+            "HTTPS:///controller.local",
+            "/network/default",
+            "https://user:secret/path@console.local",
+            "ftp://console.local",
+            "https://unifi.ui.com/consoles/abc",
+            "https://user:secret@console.local/network",
+            "console.local/?key=secret",
+        ] {
+            let problem = setup_address(typed).expect_err(typed);
+            assert!(!problem.contains("secret"));
+        }
+    }
 }

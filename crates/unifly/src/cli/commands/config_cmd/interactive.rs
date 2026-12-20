@@ -15,7 +15,7 @@ use unifly_api::{
 use crate::cli::args::{ColorMode, GlobalOpts};
 use crate::cli::error::CliError;
 use crate::cli::output;
-use crate::config::{Config, Profile};
+use crate::config::{Config, Profile, setup_address};
 
 use super::pending_secrets::{PendingSecrets, keyring_error};
 
@@ -549,7 +549,7 @@ pub(super) fn run_init(global: &GlobalOpts) -> Result<(), CliError> {
     let config_path = crate::config::config_path();
     ui.banner(
         "UniFi CLI • local setup",
-        "Create a direct controller profile for Integration, Session, or Hybrid auth.",
+        "Connect directly to your controller. For Site Manager, run unifly config cloud-setup.",
     );
     ui.meta(
         "Config path",
@@ -559,11 +559,16 @@ pub(super) fn run_init(global: &GlobalOpts) -> Result<(), CliError> {
 
     let profile_name = prompt_profile_name(&ui, "default", &cfg.profiles)?;
 
-    let controller: String = Input::new()
-        .with_prompt("Controller URL")
+    let address: String = Input::new()
+        .with_prompt("Controller address (IP, hostname, or URL)")
         .default("https://192.168.1.1".into())
+        .validate_with(|value: &String| setup_address(value).map(|_| ()))
         .interact_text()
         .map_err(prompt_err)?;
+    let controller = setup_address(&address).map_err(prompt_err)?;
+    if controller != address {
+        ui.meta("Controller", &ui.accent(&controller));
+    }
 
     // UDMs/UCGs ship self-signed certs; a profile without `insecure` fails
     // TLS in every surface that doesn't pass -k (issue #25 root cause).
@@ -574,9 +579,9 @@ pub(super) fn run_init(global: &GlobalOpts) -> Result<(), CliError> {
         .map_err(prompt_err)?;
 
     let auth_choices = &[
-        "API Key (recommended)",
+        "API Key (recommended on UniFi OS)",
         "Username/Password",
-        "Hybrid (API key + credentials for full access)",
+        "Hybrid (API key + login for live events)",
     ];
     let auth_selection = Select::new()
         .with_prompt("Authentication method")
@@ -585,6 +590,9 @@ pub(super) fn run_init(global: &GlobalOpts) -> Result<(), CliError> {
         .interact()
         .map_err(prompt_err)?;
 
+    if auth_selection != 1 {
+        ui.meta("Create key", "UniFi Network > Settings > Integrations");
+    }
     let (auth_mode, api_key, username, password) = match auth_selection {
         0 => {
             let key = rpassword::prompt_password("API key: ").map_err(prompt_err)?;
@@ -621,10 +629,10 @@ pub(super) fn run_init(global: &GlobalOpts) -> Result<(), CliError> {
         }
         _ => {
             eprintln!();
-            ui.step("Hybrid mode uses the API key for Integration + Session HTTP.");
+            ui.step("Hybrid uses the API key for the Integration API.");
             eprintln!(
                 "  {}",
-                ui.muted("Username/password is kept for live WebSocket events.")
+                ui.muted("Your login enables Session HTTP and live events.")
             );
             eprintln!();
 
@@ -665,7 +673,7 @@ pub(super) fn run_init(global: &GlobalOpts) -> Result<(), CliError> {
     };
 
     let site: String = Input::new()
-        .with_prompt("Site name")
+        .with_prompt("Site (press Enter for the default site)")
         .default("default".into())
         .interact_text()
         .map_err(prompt_err)?;
@@ -686,7 +694,7 @@ pub(super) fn run_init(global: &GlobalOpts) -> Result<(), CliError> {
         totp_env: None,
         totp_command: None,
         ca_cert: None,
-        insecure: insecure.then_some(true),
+        insecure: Some(insecure),
         timeout: None,
     };
 
@@ -709,7 +717,7 @@ pub(super) fn run_init(global: &GlobalOpts) -> Result<(), CliError> {
     ui.meta("Controller", &ui.accent(&controller_display));
     ui.meta("Site", &ui.accent(&site_display));
     if insecure {
-        ui.meta("TLS", &ui.accent("accept self-signed (insecure = true)"));
+        ui.meta("TLS", &ui.accent("certificate verification disabled"));
     }
     ui.meta(
         "Config path",
@@ -717,9 +725,9 @@ pub(super) fn run_init(global: &GlobalOpts) -> Result<(), CliError> {
     );
     eprintln!();
     let try_command = if make_default {
-        "unifly system info".to_owned()
+        "unifly devices list".to_owned()
     } else {
-        format!("unifly -p {profile_name} system info")
+        format!("unifly -p {profile_name} devices list")
     };
     ui.meta("Try", &ui.keyword(&try_command));
 

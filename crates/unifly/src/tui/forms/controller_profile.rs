@@ -22,7 +22,7 @@ impl AuthMode {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::ApiKey => "API Key (Integration + Session HTTP)",
+            Self::ApiKey => "API Key (recommended on UniFi OS)",
             Self::Session => "Username / Password (Session API)",
             Self::Hybrid => "Hybrid (API Key + Credentials)",
             Self::Cloud => "Cloud (Site Manager API Key + Host ID)",
@@ -31,10 +31,10 @@ impl AuthMode {
 
     pub(crate) fn description(self) -> &'static str {
         match self {
-            Self::ApiKey => "Recommended for most setups",
-            Self::Session => "Cookie session for live WebSocket events",
-            Self::Hybrid => "Full access including live WebSocket",
-            Self::Cloud => "Remote console access via api.ui.com",
+            Self::ApiKey => "Create one in Network > Settings > Integrations",
+            Self::Session => "Use a controller login for live events",
+            Self::Hybrid => "API key access plus live events",
+            Self::Cloud => "Need a host ID? Run unifly config cloud-setup",
         }
     }
 
@@ -163,13 +163,6 @@ pub(crate) enum SecretOrigin {
     /// as is; typing a value replaces the keyring entry.
     Keyring,
 }
-
-/// First path segments of the pages a UniFi console serves in a browser.
-/// An address that starts with one was copied from the address bar: the
-/// API lives at the console's root, not under the page.
-const CONSOLE_PAGES: [&str; 8] = [
-    "network", "manage", "login", "protect", "access", "talk", "consoles", "setup",
-];
 
 /// The address shown as an example where a controller URL is asked for.
 pub(crate) const EXAMPLE_URL: &str = "https://192.168.1.1";
@@ -699,35 +692,20 @@ impl ControllerProfileDraft {
             .then(|| SecretString::from(code.to_owned()))
     }
 
-    /// Correct the two common slips in a typed address, and say what was
-    /// done: `https://` goes in front of one typed without a scheme, and
-    /// a page address copied from the browser is cut back to the
-    /// controller it is on. Returns `None` when the address was left
-    /// alone.
+    /// Show a corrected address for review before testing the connection.
     pub(crate) fn tidy_url(&mut self) -> Option<&'static str> {
-        let typed = self.url.text().trim().to_owned();
-        if typed.is_empty() {
+        let typed = self.url.text().trim();
+        let address = crate::config::setup_address(typed).ok()?;
+        if address == typed {
             return None;
         }
-        if !typed.contains("://") {
-            let candidate = format!("https://{typed}");
-            if !is_controller_url(&candidate) {
-                return None;
-            }
-            self.url.set(candidate);
-            return Some("Added https:// to the address.");
-        }
-        let url = typed.parse::<url::Url>().ok()?;
-        let page = url
-            .path_segments()
-            .and_then(|mut segments| segments.next())
-            .is_some_and(|first| CONSOLE_PAGES.contains(&first));
-        if !is_controller_url(&typed) || !page {
-            return None;
-        }
-        let origin = url.origin().ascii_serialization();
-        self.url.set(origin);
-        Some("Kept only the controller's address, without the page it was copied from.")
+        let message = if typed.contains("://") {
+            "Kept only the controller's address, without the page it was copied from."
+        } else {
+            "Added https:// to the address."
+        };
+        self.url.set(address);
+        Some(message)
     }
 
     /// Set the insecure toggle to `insecure`, as a choice made for this
@@ -740,12 +718,14 @@ impl ControllerProfileDraft {
         let trimmed = self.url.text().trim();
         let problem = if trimmed.is_empty() {
             format!("Enter the controller's address, for example {EXAMPLE_URL}")
-        } else if is_controller_url(trimmed) {
-            return Ok(());
-        } else if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        } else if !trimmed.split_once("://").is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+        }) {
             "The address must start with https:// or http://".into()
+        } else if let Err(problem) = crate::config::setup_address(trimmed) {
+            problem.to_owned()
         } else {
-            format!("The address needs a host, for example {EXAMPLE_URL}")
+            return Ok(());
         };
         Err(FieldError::new(DraftField::Url, problem))
     }
@@ -996,13 +976,6 @@ pub(crate) fn keyring_holds(profile_name: &str, store: &dyn SecretStore) -> (boo
         holds(api_key_keyring_key(profile_name)),
         holds(password_keyring_key(profile_name)),
     )
-}
-
-/// Whether `text` is an http(s) URL with a host.
-fn is_controller_url(text: &str) -> bool {
-    text.parse::<url::Url>().is_ok_and(|url| {
-        matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(|h| !h.is_empty())
-    })
 }
 
 /// How a value read from the environment variable `name` is described.

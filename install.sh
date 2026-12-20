@@ -134,7 +134,7 @@ install_skill() {
 }
 
 # Main
-printf "\n${PURPLE}  unifly installer${RESET}\n\n"
+printf "\n%b  unifly installer%b\n\n" "$PURPLE" "$RESET"
 
 detect_platform
 get_latest_version
@@ -143,7 +143,8 @@ install
 verify
 install_skill
 
-printf "\n${CYAN}  Get started:${RESET}\n"
-printf "    unifly config init    # Set up your controller\n"
-printf "    unifly devices list   # List network devices\n"
-printf "    unifly tui            # Launch the dashboard\n\n"
+printf "\n%b  Get started%b\n" "$CYAN" "$RESET"
+printf "    unifly tui --demo-fleet    # Try the dashboard offline\n"
+printf "    unifly tui                 # Connect a local controller on first launch\n"
+printf "    unifly config cloud-setup  # Connect through Site Manager instead\n"
+printf "\n"
