@@ -9,7 +9,8 @@ use tracing::debug;
 use url::Url;
 
 use super::types::{
-    CloudDevice, FleetPage, FleetSite, Host, IspMetric, IspMetricInterval, SdWanConfig, SdWanStatus,
+    CloudDevice, FleetPage, FleetSite, Host, IspMetric, IspMetricInterval, SdWanConfig,
+    SdWanStatus, WhoAmI,
 };
 use crate::Error;
 use crate::error::body_preview;
@@ -88,6 +89,11 @@ impl SiteManagerClient {
         self.base_url
             .join(path)
             .expect("site manager path should be a valid relative URL")
+    }
+
+    /// Inspect the calling key and its effective access without listing any consoles.
+    pub async fn whoami(&self) -> Result<WhoAmI, Error> {
+        Self::decode_single(self.get_envelope("whoami", &[]).await?)
     }
 
     pub async fn list_hosts(&self) -> Result<Vec<Host>, Error> {

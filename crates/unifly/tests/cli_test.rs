@@ -7,6 +7,9 @@
 #[path = "cli/guest_access.rs"]
 mod guest_access;
 
+#[path = "cli/doctor.rs"]
+mod doctor;
+
 #[path = "cli/refresh_warnings.rs"]
 mod refresh_warnings;
 

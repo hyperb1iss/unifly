@@ -136,6 +136,10 @@ pub enum CliError {
     )]
     SiteAmbiguous { name: String, matches: String },
 
+    #[error("No working connection to the selected Network site.")]
+    #[diagnostic(code(unifi::doctor))]
+    DoctorFailed,
+
     // ── API ──────────────────────────────────────────────────────────
     #[error("API error{}: {message}", if code.is_empty() { String::new() } else { format!(" ({code})") })]
     #[diagnostic(code(unifi::api_error))]

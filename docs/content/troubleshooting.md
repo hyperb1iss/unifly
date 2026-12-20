@@ -2,15 +2,27 @@
 title = "Troubleshooting"
 +++
 
-Start with `unifly --demo-fleet devices list`. If you see `ap-dock` and other demo devices, the CLI works offline. Check the connection to your own site next.
+Start with `unifly doctor`. The report shows the selected profile, controller origin, site, authentication mode, TLS policy and timeout. Each failed check includes a next step. If you haven't saved a profile yet, run `unifly config init` for a local console or `unifly config cloud-setup` for Site Manager.
 
 ```bash
-unifly config profiles
-unifly config show
-unifly devices list
+unifly doctor
+unifly -p home --site default doctor
+unifly doctor -o json
 ```
 
-The asterisk in `config profiles` marks the saved default. Check the controller, site, and auth mode in `config show`. A profile selected with `-p` or `UNIFI_PROFILE` overrides the default. To try a different site without changing your saved profile, run `unifly -p home --site default devices list` with your profile name and site reference.
+The asterisk in `unifly config profiles` marks the saved default. A profile selected with `-p` or `UNIFI_PROFILE` overrides the default. Replace `home` and `default` with your profile and site to try a different connection without saving changes.
+
+| Status    | Exit | Meaning                                                                                               |
+| --------- | ---- | ----------------------------------------------------------------------------------------------------- |
+| `ok`      | 0    | All checks for this mode passed.                                                                      |
+| `partial` | 0    | The site is accessible, but another check failed. Read the failed row before relying on that feature. |
+| `failed`  | 1    | No working connection to the selected Network site.                                                   |
+
+The JSON report stays on stdout even on failure. A `null` capability means the probe didn't run. Review profile names, site names and controller addresses before sharing reports.
+
+For a local key, the doctor resolves the Integration site and reads Session HTTP health. A session or hybrid profile makes a fresh login and may need an MFA code. The check leaves the cookie cache alone and reports whether a cookie is available for live events without opening a stream. Cloud checks cover [Site Manager identity and connector access](@/guide/cloud.md) separately. None of these checks test writes.
+
+To try the CLI without contacting a controller, run `unifly --demo-fleet devices list`.
 
 ## Connection Problems
 

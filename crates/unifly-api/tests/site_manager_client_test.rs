@@ -215,3 +215,32 @@ async fn test_timeout_reports_the_configured_duration() {
         "expected Timeout after 1s, got {err:?}"
     );
 }
+
+#[tokio::test]
+async fn whoami_preserves_v2_grants_and_ignores_undocumented_fields() {
+    let (server, client) = setup().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/whoami"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": {
+                "key": {"id": "display-id", "type": "ORG", "secret": "hidden"},
+                "principal": {"orgId": "example"},
+                "grants": {},
+                "keyGrants": [{
+                    "surface": "connector", "apps": ["network"], "access": "read",
+                    "hosts": {"wildcard": false, "count": 2}
+                }],
+                "reach": [{"surface": "connector", "allowed": true, "writes": false}]
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let identity = client.whoami().await.unwrap();
+    assert_eq!(identity.key.id, "display-id");
+    assert_eq!(identity.key_grants[0].apps, ["network"]);
+    assert_eq!(identity.key_grants[0].hosts.as_ref().unwrap().count, 2);
+    assert_eq!(identity.reach[0].writes, Some(false));
+    assert!(!serde_json::to_string(&identity).unwrap().contains("hidden"));
+}

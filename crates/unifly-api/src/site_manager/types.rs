@@ -530,3 +530,75 @@ fn value_to_f64(value: &Value) -> Option<f64> {
         _ => None,
     }
 }
+
+/// Public key metadata and authorization reported by Site Manager.
+/// Only model documented fields so unrecognized data stays out of diagnostics.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhoAmI {
+    pub key: KeyIdentity,
+    pub principal: Option<KeyPrincipal>,
+    pub grants: Option<KeyGrants>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_grants: Vec<SurfaceGrant>,
+    pub reach: Vec<SurfaceAccess>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyIdentity {
+    /// Public display ID, never the credential used for authentication.
+    pub id: String,
+    #[serde(rename = "type")]
+    pub key_type: String,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyPrincipal {
+    pub org_id: Option<String>,
+    pub user_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GrantScope {
+    pub wildcard: bool,
+    pub count: u64,
+}
+
+/// Scopes for a v1 key. Site Manager may return an empty object for v2.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct KeyGrants {
+    pub app_scope: Vec<String>,
+    pub scope: Vec<String>,
+    pub hosts: Option<GrantScope>,
+    pub subscriber_groups: Option<GrantScope>,
+}
+
+/// A v2 key has a separate grant for each API surface.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SurfaceGrant {
+    pub surface: String,
+    pub access: String,
+    #[serde(default)]
+    pub apps: Vec<String>,
+    #[serde(default)]
+    pub scope: Vec<String>,
+    pub hosts: Option<GrantScope>,
+    pub subscriber_groups: Option<GrantScope>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SurfaceAccess {
+    pub surface: String,
+    pub allowed: bool,
+    pub writes: Option<bool>,
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub applications: Vec<String>,
+    #[serde(default)]
+    pub verbs: Vec<String>,
+}

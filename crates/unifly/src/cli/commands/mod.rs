@@ -10,6 +10,7 @@ pub mod config_cmd;
 pub mod countries;
 pub mod devices;
 pub mod dns;
+pub mod doctor;
 pub mod dpi;
 pub mod events;
 pub mod firewall;
@@ -80,6 +81,7 @@ fn route<'a>(cmd: Command, controller: &'a Controller, global: &'a GlobalOpts) -
         Command::Wifi(args) => Box::pin(wifi::handle(controller, args, global)),
         // The binary runs these before it builds a controller.
         Command::Cloud(_) => local_only("cloud"),
+        Command::Doctor => local_only("doctor"),
         Command::Config(_) => local_only("config"),
         Command::Completions(_) => local_only("completions"),
         Command::Skill(_) => local_only("skill"),
@@ -113,6 +115,7 @@ mod tests {
             &["unifly", "completions", "bash"][..],
             &["unifly", "config", "show"][..],
             &["unifly", "cloud", "hosts"][..],
+            &["unifly", "doctor"][..],
         ] {
             let cli = Cli::try_parse_from(argv).expect("valid arguments");
             let err = dispatch(cli.command, &controller, &cli.global)

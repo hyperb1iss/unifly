@@ -97,7 +97,8 @@ pub use wifi::*;
     long_about = "Manage UniFi networks from the command line.\n\n\
         Try it offline     unifly --demo-fleet devices list\n\
         Local controller   unifly config init\n\
-        Site Manager       unifly config cloud-setup",
+        Site Manager       unifly config cloud-setup\n\
+        Check connection   unifly doctor",
     propagate_version = true,
     subcommand_required = true,
     arg_required_else_help = true
@@ -145,6 +146,9 @@ pub enum Command {
     /// Manage adopted and pending devices
     #[command(alias = "dev", alias = "d")]
     Devices(DevicesArgs),
+
+    /// Check the active profile, site and API access without changing settings
+    Doctor,
 
     /// Manage DNS policies (local DNS records)
     Dns(DnsArgs),

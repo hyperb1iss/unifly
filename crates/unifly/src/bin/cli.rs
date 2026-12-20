@@ -107,10 +107,14 @@ async fn run(cli: Cli, command_path: &str) -> Result<(), CliError> {
 #[allow(clippy::future_not_send)]
 async fn run_command(command: Command, global: &GlobalOpts) -> Result<(), CliError> {
     match command {
+        Command::Doctor => commands::doctor::handle(global).await,
+
         Command::Skill(args) => unifly::cli::skill::handle(&args, global.quiet),
 
         Command::Cloud(args) => {
-            init_tracing(global.verbose);
+            if !matches!(args.command, unifly::cli::args::CloudCommand::Whoami) {
+                init_tracing(global.verbose);
+            }
             commands::cloud::handle(args, global).await
         }
 

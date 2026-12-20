@@ -38,6 +38,20 @@ site = "default"
 
 Cloud traffic goes to `api.ui.com` over normal public TLS; the `insecure` and `ca_cert` settings do not apply.
 
+## Check a cloud key
+
+Use your cloud profile name in place of `cloud`. You can check a key's grants before selecting a console.
+
+```bash
+unifly -p cloud cloud whoami
+unifly -p cloud cloud whoami -o json
+unifly -p cloud doctor
+```
+
+The identity report shows the key's public ID, type, expiry and access to each API. Look for `network` under `connector` to use Network commands. The JSON report includes the principal and grants, so review account identifiers before sharing it.
+
+The doctor also tries the selected console and site. If the key works but the connector fails, run `unifly -p cloud cloud hosts` and check that your console is online and in scope. See [Troubleshooting](@/troubleshooting.md) for the status codes.
+
 ## Fleet Queries
 
 The `cloud` command group hits the fleet API directly. No controller connection, no `host_id` needed:
