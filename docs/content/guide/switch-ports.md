@@ -1,18 +1,33 @@
 +++
 title = "Switch Ports"
-description = "Switch port profiles as reviewable JSONC files: export, edit, apply, diff"
+description = "Preview, apply and verify switch port settings with flags or JSONC files"
 weight = 7
 +++
 
-Switch port configuration is a config-as-code surface: export a switch's port overrides to a JSONC file, keep it in git, edit it in review, and apply it back. Three commands make the loop:
+Try a change on the demo switch first. The preview shows the workstation on port 1 and how moving it to the IoT network would change its native VLAN.
 
 ```bash
-unifly devices ports <SWITCH>              # Read current port config
-unifly devices ports-export <SWITCH>       # Export overrides as JSONC
-unifly devices port-set <SWITCH> -F ports.jsonc   # Apply a file
+unifly --demo-fleet devices port-set sw-core 1 --native-vlan IoT --dry-run
 ```
 
-`<SWITCH>` accepts the switch's name, ID, IP, or MAC. Port indices are **1-based** throughout, matching the labels on the hardware and the controller's wire format.
+For your own switch, replace `<SWITCH>` with its name, ID, IP or MAC. Port numbers start at 1. Export the current overrides, edit `ports.jsonc` and check the preview before applying.
+
+```bash
+unifly devices ports-export <SWITCH> > ports.jsonc
+# Edit ports.jsonc
+unifly devices port-set <SWITCH> -F ports.jsonc --dry-run
+unifly devices port-set <SWITCH> -F ports.jsonc
+```
+
+## Preview Changes
+
+Add `--dry-run` to any `port-set` command, including `--reset`. The preview lists only ports that would change. Each row shows the current and proposed settings alongside clients and downstream devices the controller sees on that port. A reset removes the override. The controller supplies the defaults after the reset.
+
+Check any port marked **UPLINK** before applying. A VLAN change there can cut off access to the switch. The controller may omit uplink or client information, so an empty connection list does not prove a port is unused.
+
+Add `-o json` for an array of changes with `before`, `after`, `uplink` and `connections`. A reset has `"after": null`. An unchanged request returns `[]`.
+
+File updates, resets and inline trunks that allow all VLANs show a preview and ask for confirmation unless you pass `-y`. After writing, unifly reads the switch configuration again to verify each changed port. If verification fails, check `unifly devices ports <SWITCH>` before retrying. The controller may already have saved the change.
 
 ## Reading Ports
 
@@ -22,11 +37,11 @@ unifly devices ports <SWITCH> --with-clients    # Annotate with what's plugged i
 unifly devices ports <SWITCH> -o json           # Full structured output
 ```
 
-`--with-clients` adds a connections column counting the end-user clients and adopted devices (APs, downstream switches) observed on each port; JSON output carries a `connections` array with `kind`, `mac`, `name`, and, for clients, `ip` and `vlan_id`.
+`--with-clients` adds a connections column counting the end-user clients and adopted devices (APs, downstream switches) observed on each port. JSON output carries a `connections` array with `kind`, `mac`, `name`, and, for clients, `ip` and `vlan_id`.
 
 ## Quick Single-Port Changes
 
-For one-off tweaks, `port-set` takes the port index and flags directly:
+For a single port, pass the port number and flags directly.
 
 ```bash
 unifly devices port-set <SWITCH> 9 --mode access --native-vlan IoT
@@ -37,14 +52,14 @@ unifly devices port-set <SWITCH> 7 --reset      # Back to controller defaults
 ```
 
 - `--native-vlan` and `--tagged-vlans` accept network **names** or IDs. Names are resolved against the controller's network list, and an ambiguous name errors out rather than picking one.
-- `--mode trunk` without `--tagged-vlans` trunks **all** VLANs; passing an explicit list switches the port to a custom tagged set.
-- `--poe` accepts `off`, `auto`, `pasv24`, and `passthrough`. There is no `on`: `auto` is the on/negotiate mode.
-- `--speed auto` re-enables auto-negotiation; the numeric values pin a link speed.
+- `--mode trunk` without `--tagged-vlans` trunks **all** VLANs. Pass an explicit list to restrict the trunk.
+- `--poe` accepts `off`, `auto`, `pasv24`, and `passthrough`. Use `auto` to negotiate power.
+- `--speed auto` re-enables auto-negotiation. The numeric values pin a link speed.
 - `--reset` removes the port's override entirely, returning it to controller defaults. It prompts for confirmation unless `-y` is passed.
 
 ## The JSONC Payload
 
-`port-set -F` applies a JSONC file (comments and trailing commas are allowed) describing one or more ports on a single device:
+Each file describes ports on one switch. You can include comments and trailing commas.
 
 ```jsonc
 {
@@ -74,18 +89,21 @@ unifly devices port-set <SWITCH> 7 --reset      # Back to controller defaults
 }
 ```
 
-Per-port fields: `name`, `mode` (`access` / `trunk` / `mirror`), `native_network_id` (alias `native_vlan`), `tagged_network_ids` (alias `tagged_vlans`), `tagged_all`, `poe`, `speed`, and `reset`. Unknown fields are rejected with an error, so typos surface instead of silently disappearing.
+Unknown fields, duplicate indices and ports missing from the physical port table stop the entire batch before any write. A file that makes no changes also skips the write.
 
-### Splice Semantics
+### How File Edits Work
 
-The payload is a splice, not a replacement:
+Each entry changes only the fields you supply. Unlisted ports keep their overrides. Use a network name or session ID for `native_vlan` and each item in `tagged_vlans`. The longer names `native_network_id` and `tagged_network_ids` work too.
 
-- Ports **not listed** keep their existing override untouched.
-- A listed port **merges** the given fields into its override; omitted fields are unchanged.
-- An **empty** `tagged_network_ids: []` clears the tagged list (JSON Merge Patch style); omitting the field leaves it alone.
-- `"reset": true` removes that port's override entry entirely.
+| JSONC entry                                       | Result                                                    |
+| ------------------------------------------------- | --------------------------------------------------------- |
+| `{"index": 1, "mode": "trunk", "name": "studio"}` | Rename an existing trunk and keep its tagged VLANs.       |
+| `{"index": 1, "tagged_vlans": ["Studio", "IoT"]}` | Allow only these tagged networks.                         |
+| `{"index": 1, "tagged_vlans": []}`                | Keep only the native network.                             |
+| `{"index": 1, "tagged_all": true}`                | Allow all tagged VLANs.                                   |
+| `{"index": 1, "reset": true}`                     | Remove the override and ignore other fields in the entry. |
 
-This means a payload file can safely describe just the ports you care about, and applying it twice is idempotent.
+When creating a trunk in a file, specify a list or set `"tagged_all": true`. On a restricted trunk, omitting the list preserves the restriction even with `"tagged_all": false`. To restrict a trunk that currently carries all VLANs, supply a list.
 
 ## Export and Drift Detection
 
@@ -124,7 +142,7 @@ The `// last-seen ` prefix (with a single trailing space) is a stable parse anch
 
 ## Authentication
 
-Port configuration lives on Session API routes; the Integration API does not expose port VLAN settings. On UniFi OS consoles an Integration API key satisfies these routes, so no username or password is needed. Classic standalone controllers require `auth_mode = "session"` or `"hybrid"`.
+Port configuration lives on Session API routes. The Integration API does not expose port VLAN settings. On UniFi OS consoles an Integration API key satisfies these routes, so no username or password is needed. Classic standalone controllers require `auth_mode = "session"` or `"hybrid"`.
 
 ## Next Steps
 

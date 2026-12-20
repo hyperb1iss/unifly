@@ -1,6 +1,5 @@
 use unifly_api::{
-    ApplyPortEntry, ApplyPortsRequest, Command as CoreCommand, Controller, MacAddress, PoeMode,
-    PortMode, PortProfileUpdate, PortSpeedSetting,
+    ApplyPortEntry, ApplyPortsRequest, Command as CoreCommand, Controller, MacAddress,
 };
 
 use crate::cli::args::{DevicesArgs, DevicesCommand, GlobalOpts, PoeArg, PortModeArg, SpeedArg};
@@ -198,6 +197,7 @@ pub(super) async fn handle(
             speed,
             from_file,
             reset,
+            dry_run,
         } => {
             dispatch_port_set(
                 controller,
@@ -212,6 +212,7 @@ pub(super) async fn handle(
                 speed,
                 from_file,
                 reset,
+                dry_run,
             )
             .await
         }
@@ -232,97 +233,105 @@ async fn dispatch_port_set(
     speed: Option<SpeedArg>,
     from_file: Option<std::path::PathBuf>,
     reset: bool,
+    dry_run: bool,
 ) -> Result<(), CliError> {
-    if let Some(path) = from_file {
-        handle_port_set_from_file(controller, global, &device, &path).await
-    } else if reset {
-        let port = port.ok_or_else(|| CliError::Validation {
-            field: "port-set".into(),
-            reason: "PORT_IDX is required for --reset".into(),
-        })?;
-        handle_port_reset(controller, global, &device, port).await
+    util::ensure_session_access(controller, "devices port-set").await?;
+    let mac = util::resolve_device_mac(controller, &device)?;
+    let confirm = from_file.is_some()
+        || reset
+        || (matches!(mode, Some(PortModeArg::Trunk)) && tagged_vlans.is_none());
+    let request: ApplyPortsRequest = if let Some(path) = from_file {
+        serde_json::from_value(util::read_json_file(&path)?)?
     } else {
-        let port = port.ok_or_else(|| CliError::Validation {
+        let index = port.ok_or_else(|| CliError::Validation {
             field: "port-set".into(),
             reason: "PORT_IDX is required (or pass --from-file)".into(),
         })?;
-        handle_port_set(
-            controller,
-            global,
-            &device,
-            port,
-            mode,
-            native_vlan,
-            tagged_vlans,
-            name,
-            poe,
-            speed,
-        )
-        .await
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn handle_port_set(
-    controller: &Controller,
-    global: &GlobalOpts,
-    device: &str,
-    port: u32,
-    mode: Option<PortModeArg>,
-    native_vlan: Option<String>,
-    tagged_vlans: Option<Vec<String>>,
-    name: Option<String>,
-    poe: Option<PoeArg>,
-    speed: Option<SpeedArg>,
-) -> Result<(), CliError> {
-    util::ensure_session_access(controller, "devices port-set").await?;
-    let mac = util::resolve_device_mac(controller, device)?;
-
-    if mode.is_none()
-        && native_vlan.is_none()
-        && tagged_vlans.is_none()
-        && name.is_none()
-        && poe.is_none()
-        && speed.is_none()
-    {
+        if !reset
+            && mode.is_none()
+            && native_vlan.is_none()
+            && tagged_vlans.is_none()
+            && name.is_none()
+            && poe.is_none()
+            && speed.is_none()
+        {
+            return Err(CliError::Validation {
+                field: "port-set".into(),
+                reason: "specify --mode, --native-vlan, --tagged-vlans, --name, --poe, --speed or --reset".into(),
+            });
+        }
+        let tagged_all =
+            (matches!(mode, Some(PortModeArg::Trunk)) && tagged_vlans.is_none()).then_some(true);
+        ApplyPortsRequest {
+            ports: vec![ApplyPortEntry {
+                index,
+                name,
+                reset,
+                tagged_all,
+                mode: mode.map(port_token),
+                native_network_id: native_vlan,
+                tagged_network_ids: tagged_vlans.map(|tags| {
+                    tags.iter()
+                        .map(|tag| tag.trim())
+                        .filter(|tag| !tag.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                }),
+                poe: poe.map(port_token),
+                speed: speed.map(port_token),
+            }],
+        }
+    };
+    if request.ports.is_empty() {
         return Err(CliError::Validation {
-            field: "port-set".into(),
-            reason:
-                "at least one of --mode / --native-vlan / --tagged-vlans / --name / --poe / --speed is required"
-                    .into(),
+            field: "ports".into(),
+            reason: "ports array is empty, nothing to apply".into(),
         });
     }
 
-    if matches!(mode, Some(PortModeArg::Access))
-        && tagged_vlans.as_ref().is_some_and(|v| !v.is_empty())
-    {
-        return Err(CliError::Validation {
-            field: "tagged-vlans".into(),
-            reason: "access mode cannot carry tagged VLANs; use --mode trunk with --tagged-vlans"
-                .into(),
-        });
-    }
-
-    let native_network_id = match native_vlan {
-        Some(name) => Some(controller.resolve_network_session_id(&name).await?.0),
-        None => None,
+    let preview = if dry_run || (confirm && !global.yes) {
+        let changes = controller.preview_device_ports(&mac, &request).await?;
+        let resets = changes
+            .iter()
+            .filter(|change| change.after.is_none())
+            .count();
+        let count = changes.len();
+        super::preview::show_port_preview(controller, &mac, &changes, global);
+        if dry_run
+            || count == 0
+            || !util::confirm(
+                &format!("Apply {count} port change(s), including {resets} reset(s), on {device}?"),
+                global.yes,
+            )?
+        {
+            return Ok(());
+        }
+        Some(changes)
+    } else {
+        None
     };
-    let tagged_network_ids = resolve_tagged_networks(controller, tagged_vlans).await?;
-
-    let update = PortProfileUpdate {
-        name,
-        mode: mode.map(map_port_mode),
-        native_network_id,
-        tagged_network_ids,
-        poe_mode: poe.map(map_poe),
-        speed_setting: speed.map(map_speed),
-    };
-
-    controller.update_device_port(&mac, port, &update).await?;
+    let summary = controller
+        .apply_device_ports_with_preview(&mac, &request, preview.as_deref())
+        .await?;
     if !global.quiet {
-        eprintln!("Port {port} updated on device {device}");
+        if summary.applied + summary.reset == 0 {
+            eprintln!("No port changes on {device}");
+        } else {
+            eprintln!(
+                "Verified {} updated and {} reset on {device}",
+                summary.applied, summary.reset
+            );
+        }
     }
     Ok(())
+}
+
+fn port_token(value: impl clap::ValueEnum + Copy) -> String {
+    value
+        .to_possible_value()
+        .expect("port options have CLI names")
+        .get_name()
+        .to_owned()
 }
 
 async fn handle_ports(
@@ -398,137 +407,6 @@ async fn render_ports_export(
     let devices = controller.devices_snapshot();
     let markers = build_last_seen_markers(&clients, &devices, mac, &timestamp);
     Ok(inject_last_seen_markers(&json, &markers))
-}
-
-async fn handle_port_reset(
-    controller: &Controller,
-    global: &GlobalOpts,
-    device: &str,
-    port: u32,
-) -> Result<(), CliError> {
-    util::ensure_session_access(controller, "devices port-set --reset").await?;
-    let mac = util::resolve_device_mac(controller, device)?;
-    if !util::confirm(
-        &format!("Reset port {port} on {device} to controller defaults?"),
-        global.yes,
-    )? {
-        return Ok(());
-    }
-    let request = ApplyPortsRequest {
-        ports: vec![ApplyPortEntry {
-            index: port,
-            reset: true,
-            ..ApplyPortEntry::default()
-        }],
-    };
-    let summary = controller.apply_device_ports(&mac, &request).await?;
-    if !global.quiet {
-        if summary.reset > 0 {
-            eprintln!("Port {port} override removed on device {device}");
-        } else {
-            eprintln!("Port {port} had no override on device {device} (no change)");
-        }
-    }
-    Ok(())
-}
-
-async fn handle_port_set_from_file(
-    controller: &Controller,
-    global: &GlobalOpts,
-    device: &str,
-    path: &std::path::Path,
-) -> Result<(), CliError> {
-    util::ensure_session_access(controller, "devices port-set --from-file").await?;
-    let mac = util::resolve_device_mac(controller, device)?;
-
-    let request: ApplyPortsRequest = serde_json::from_value(util::read_json_file(path)?)?;
-    if request.ports.is_empty() {
-        return Err(CliError::Validation {
-            field: "ports".into(),
-            reason: "ports array is empty; nothing to apply".into(),
-        });
-    }
-
-    // Mirror the confirmation guard the single-port `--reset` path uses
-    // (see `handle_port_reset`). A from-file batch can wipe overrides on
-    // many ports at once via `"reset": true` entries; without this
-    // prompt a misapplied JSONC silently rewrites a production switch.
-    let n_ports = request.ports.len();
-    let n_resets = request.ports.iter().filter(|p| p.reset).count();
-    let summary_label = if n_resets > 0 {
-        format!("{n_ports} port override(s), including {n_resets} reset(s)")
-    } else {
-        format!("{n_ports} port override(s)")
-    };
-    if !util::confirm(
-        &format!("Apply {summary_label} to device {device}?"),
-        global.yes,
-    )? {
-        return Ok(());
-    }
-
-    let summary = controller.apply_device_ports(&mac, &request).await?;
-    if !global.quiet {
-        let plural_applied = if summary.applied == 1 { "" } else { "s" };
-        let plural_reset = if summary.reset == 1 { "" } else { "s" };
-        eprintln!(
-            "Applied {applied} port override{plural_applied}{maybe_reset} on device {device}",
-            applied = summary.applied,
-            maybe_reset = if summary.reset > 0 {
-                format!(", reset {} port{plural_reset}", summary.reset)
-            } else {
-                String::new()
-            },
-        );
-    }
-    Ok(())
-}
-
-async fn resolve_tagged_networks(
-    controller: &Controller,
-    tagged_vlans: Option<Vec<String>>,
-) -> Result<Option<Vec<String>>, CliError> {
-    let Some(names) = tagged_vlans else {
-        return Ok(None);
-    };
-    let mut ids = Vec::with_capacity(names.len());
-    for n in names {
-        let trimmed = n.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        ids.push(controller.resolve_network_session_id(trimmed).await?.0);
-    }
-    Ok(Some(ids))
-}
-
-fn map_port_mode(mode: PortModeArg) -> PortMode {
-    match mode {
-        PortModeArg::Access => PortMode::Access,
-        PortModeArg::Trunk => PortMode::Trunk,
-        PortModeArg::Mirror => PortMode::Mirror,
-    }
-}
-
-fn map_poe(arg: PoeArg) -> PoeMode {
-    match arg {
-        PoeArg::Auto => PoeMode::Auto,
-        PoeArg::Off => PoeMode::Off,
-        PoeArg::Pasv24 => PoeMode::Passive24V,
-        PoeArg::Passthrough => PoeMode::Passthrough,
-    }
-}
-
-fn map_speed(arg: SpeedArg) -> PortSpeedSetting {
-    match arg {
-        SpeedArg::Auto => PortSpeedSetting::Auto,
-        SpeedArg::Mbps10 => PortSpeedSetting::Mbps10,
-        SpeedArg::Mbps100 => PortSpeedSetting::Mbps100,
-        SpeedArg::Mbps1000 => PortSpeedSetting::Mbps1000,
-        SpeedArg::Mbps2500 => PortSpeedSetting::Mbps2500,
-        SpeedArg::Mbps5000 => PortSpeedSetting::Mbps5000,
-        SpeedArg::Mbps10000 => PortSpeedSetting::Mbps10000,
-    }
 }
 
 async fn remove_device(

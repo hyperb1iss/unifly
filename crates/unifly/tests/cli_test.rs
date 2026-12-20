@@ -10,6 +10,9 @@ mod guest_access;
 #[path = "cli/doctor.rs"]
 mod doctor;
 
+#[path = "cli/port_preview.rs"]
+mod port_preview;
+
 #[path = "cli/refresh_warnings.rs"]
 mod refresh_warnings;
 

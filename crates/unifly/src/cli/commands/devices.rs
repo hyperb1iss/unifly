@@ -1,6 +1,7 @@
 //! Device command handlers.
 
 mod handler;
+mod preview;
 mod render;
 mod switching;
 

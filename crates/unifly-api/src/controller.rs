@@ -36,7 +36,7 @@ mod support;
 #[cfg(feature = "demo")]
 pub(crate) use commands::fixed_ip;
 pub use event_history::EventHistoryQuery;
-pub use ports::{ApplyPortsSummary, PortProfileUpdate};
+pub use ports::{ApplyPortsSummary, PortChange, PortProfileUpdate};
 
 use self::support::{
     client_mac, device_mac, integration_client_context, integration_site_context,

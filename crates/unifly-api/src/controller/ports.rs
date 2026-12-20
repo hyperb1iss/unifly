@@ -6,6 +6,10 @@
 //! provides a helper for merging a single port's overrides while preserving
 //! every other override on the device.
 
+mod plan;
+
+pub use plan::PortChange;
+
 use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
@@ -48,6 +52,11 @@ impl Controller {
         &self,
         device_mac: &MacAddress,
     ) -> Result<Vec<PortProfile>, CoreError> {
+        let (device, networks) = self.port_state(device_mac).await?;
+        Ok(port_profiles(&device, &networks))
+    }
+
+    async fn port_state(&self, device_mac: &MacAddress) -> Result<(Value, Vec<Value>), CoreError> {
         #[cfg(feature = "demo")]
         if let Some(demo) = self.demo_runtime() {
             let (device, networks) =
@@ -55,7 +64,7 @@ impl Controller {
             let device = device.ok_or_else(|| CoreError::DeviceNotFound {
                 identifier: device_mac.to_string(),
             })?;
-            return Ok(port_profiles(&device, &networks));
+            return Ok((device, networks));
         }
 
         let session = self.inner.session_client.lock().await.clone();
@@ -68,8 +77,7 @@ impl Controller {
                 identifier: device_mac.to_string(),
             })?;
 
-        let networks = session.list_network_conf().await?;
-        Ok(port_profiles(&device, &networks))
+        Ok((device, session.list_network_conf().await?))
     }
 
     /// Resolve a network by name or session `_id` to its session identifier
@@ -160,29 +168,8 @@ impl Controller {
                 identifier: device_mac.to_string(),
             })?;
 
-        // Refuse to write a phantom override for a port the device doesn't
-        // physically have. The controller silently accepts entries for any
-        // index, so without this check `port-set <8-port-switch> 99 ...`
-        // reports success and persists a dangling override forever.
-        let known_ports: Vec<u32> = device
-            .get("port_table")
-            .and_then(Value::as_array)
-            .map(|table| table.iter().filter_map(port_idx).collect())
-            .unwrap_or_default();
-        if !known_ports.is_empty() && !known_ports.contains(&port_idx_target) {
-            let max = known_ports.iter().max().copied().unwrap_or(0);
-            return Err(CoreError::ValidationFailed {
-                message: format!(
-                    "port {port_idx_target} does not exist on this device (valid range 1..={max})"
-                ),
-            });
-        }
-
-        let mut overrides: Vec<Value> = device
-            .get("port_overrides")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        plan::physical_port(&device, port_idx_target)?;
+        let mut overrides = plan::overrides(&device)?;
 
         let slot = overrides
             .iter_mut()
@@ -197,6 +184,7 @@ impl Controller {
         apply_update(&mut next, update);
 
         match slot {
+            Some(entry) if entry.as_object() == Some(&next) => return Ok(()),
             Some(entry) => *entry = Value::Object(next),
             None => overrides.push(Value::Object(next)),
         }
@@ -206,103 +194,6 @@ impl Controller {
             .update_device_port_overrides(raw_device_id(&device, device_mac)?, overrides)
             .await?;
         Ok(())
-    }
-
-    /// Apply a batch of port overrides to a device in a single round-trip.
-    ///
-    /// Splice semantics: ports not listed in `request.ports` keep their
-    /// existing override entry untouched. Per-port `reset: true` removes
-    /// that port's entry from `port_overrides` entirely (back to controller
-    /// defaults). Network names in the request are resolved to Session
-    /// `_id`s up-front so the device PUT only happens after every entry
-    /// validates.
-    ///
-    /// Requires Session API access.
-    pub async fn apply_device_ports(
-        &self,
-        device_mac: &MacAddress,
-        request: &ApplyPortsRequest,
-    ) -> Result<ApplyPortsSummary, CoreError> {
-        let _write = self.inner.port_writes.acquire(device_mac).await;
-        let session = self.inner.session_client.lock().await.clone();
-        let session = require_session(session.as_ref())?;
-
-        // Fetch device + network list once. resolve_network_session_id
-        // would re-fetch the network list per call.
-        let device = session
-            .get_device_raw(device_mac.as_str())
-            .await?
-            .ok_or_else(|| CoreError::DeviceNotFound {
-                identifier: device_mac.to_string(),
-            })?;
-        let networks = session.list_network_conf().await?;
-
-        // Validate every entry and convert to (port_idx, op) before any
-        // mutation — bail out cleanly on the first invalid entry. A bare
-        // `{"index": N}` entry is the empty JSON Merge Patch — no
-        // fields, no `reset` — and is documented as a no-op. Skip it
-        // here so it doesn't materialize as a `{"port_idx": N}`
-        // override, which the controller would then fill with defaults
-        // (creating exactly the partial-override mess `--reset` exists
-        // to clean up).
-        let mut ops: Vec<(u32, EntryOp)> = Vec::with_capacity(request.ports.len());
-        for entry in &request.ports {
-            let op = if entry.reset {
-                EntryOp::Reset
-            } else if entry_is_empty_patch(entry) {
-                continue;
-            } else {
-                EntryOp::Update(entry_to_update(entry, &networks)?)
-            };
-            ops.push((entry.index, op));
-        }
-
-        let mut overrides: Vec<Value> = device
-            .get("port_overrides")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-
-        let mut summary = ApplyPortsSummary::default();
-        for (port_idx_target, op) in ops {
-            match op {
-                EntryOp::Reset => {
-                    let before = overrides.len();
-                    overrides.retain(|entry| port_idx(entry) != Some(port_idx_target));
-                    if overrides.len() != before {
-                        summary.reset += 1;
-                    }
-                }
-                EntryOp::Update(update) => {
-                    let slot = overrides
-                        .iter_mut()
-                        .find(|entry| port_idx(entry) == Some(port_idx_target));
-                    let existing = slot.as_ref().map(|value| match value {
-                        Value::Object(map) => map.clone(),
-                        _ => Map::new(),
-                    });
-                    let mut next = existing.unwrap_or_default();
-                    next.insert("port_idx".into(), json!(port_idx_target));
-                    apply_update(&mut next, &update);
-                    match slot {
-                        Some(entry) => *entry = Value::Object(next),
-                        None => overrides.push(Value::Object(next)),
-                    }
-                    summary.applied += 1;
-                }
-            }
-        }
-
-        debug!(
-            device = %device_mac,
-            applied = summary.applied,
-            reset = summary.reset,
-            "applying batch port_overrides",
-        );
-        session
-            .update_device_port_overrides(raw_device_id(&device, device_mac)?, overrides)
-            .await?;
-        Ok(summary)
     }
 }
 
@@ -477,17 +368,12 @@ fn override_to_entry(index: u32, raw: &Value) -> ApplyPortEntry {
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect()
         });
-    // For custom trunks, preserve the explicit list — including
-    // `Some(vec![])`, which is how a "trunk that carries only its
-    // native VLAN" round-trips. Dropping it to None makes the file
-    // re-apply as `mode: trunk` with no list, which `apply_update`
-    // treats as `tagged_vlan_mgmt=auto` — silently broadening the
-    // port to all VLANs. For non-custom modes (auto/block_all) the
-    // list is irrelevant, so drop empties to keep the file compact.
-    let tagged_network_ids = if tagged_mgmt == Some("custom") {
-        tagged_list
-    } else {
-        tagged_list.filter(|list| !list.is_empty())
+    // An explicit empty custom list carries only the native network.
+    // Controllers can retain stale lists even when the policy ignores them.
+    let tagged_network_ids = match (op_mode, tagged_mgmt) {
+        (Some("mirror"), _) | (_, Some("block_all" | "auto")) => None,
+        (_, Some("custom")) => Some(tagged_list.unwrap_or_default()),
+        _ => tagged_list.filter(|list| !list.is_empty()),
     };
 
     let tagged_all = if mode.as_deref() == Some("trunk") && tagged_mgmt == Some("auto") {
@@ -526,11 +412,6 @@ fn override_to_entry(index: u32, raw: &Value) -> ApplyPortEntry {
     }
 }
 
-enum EntryOp {
-    Reset,
-    Update(PortProfileUpdate),
-}
-
 /// True iff the entry has no mergeable fields and no `reset` flag —
 /// a bare `{"index": N}` entry is the empty JSON Merge Patch.
 fn entry_is_empty_patch(entry: &ApplyPortEntry) -> bool {
@@ -565,6 +446,18 @@ fn entry_to_update(
         .map(parse_apply_mode)
         .transpose()
         .map_err(|e| context_err(entry.index, e))?;
+
+    if matches!(mode, Some(PortMode::Access | PortMode::Mirror))
+        && (entry.tagged_all == Some(true)
+            || entry
+                .tagged_network_ids
+                .as_ref()
+                .is_some_and(|ids| !ids.is_empty()))
+    {
+        return Err(CoreError::ValidationFailed {
+            message: format!("port {}: tagged VLANs require trunk mode", entry.index),
+        });
+    }
 
     // tagged_all=true forces mode=Trunk and clears tagged_network_ids
     // (apply_update will then write tagged_vlan_mgmt=auto).
@@ -722,11 +615,7 @@ fn raw_device_id<'a>(device: &'a Value, mac: &MacAddress) -> Result<&'a str, Cor
 }
 
 fn port_idx(value: &Value) -> Option<u32> {
-    #[allow(clippy::as_conversions, clippy::cast_possible_truncation)]
-    value
-        .get("port_idx")
-        .and_then(Value::as_u64)
-        .map(|v| v as u32)
+    u32::try_from(value.get("port_idx")?.as_u64()?).ok()
 }
 
 fn parse_vlan_id(rec: &Value) -> Option<u16> {
@@ -791,7 +680,7 @@ fn build_profile(
 
     let native_network_id =
         first_string(&[override_, row], "native_networkconf_id").filter(|s| !s.is_empty());
-    let tagged_network_ids = first_array(&[override_, row], "tagged_networkconf_ids")
+    let mut tagged_network_ids = first_array(&[override_, row], "tagged_networkconf_ids")
         .cloned()
         .unwrap_or_default()
         .iter()
@@ -807,6 +696,10 @@ fn build_profile(
         tagged_vlan_mgmt.as_deref(),
         &tagged_network_ids,
     );
+
+    if tagged_all || matches!(mode, PortMode::Access | PortMode::Mirror) {
+        tagged_network_ids.clear();
+    }
 
     let native_vlan_id = native_network_id
         .as_deref()
@@ -967,6 +860,7 @@ fn apply_update(target: &mut Map<String, Value>, update: &PortProfileUpdate) {
                     target.insert("tagged_vlan_mgmt".into(), json!("custom"));
                 } else {
                     target.insert("tagged_vlan_mgmt".into(), json!("auto"));
+                    target.remove("tagged_networkconf_ids");
                 }
             }
             PortMode::Mirror => {

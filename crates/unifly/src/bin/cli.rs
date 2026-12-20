@@ -3,7 +3,9 @@
 use clap::{CommandFactory, FromArgMatches};
 use tracing_subscriber::EnvFilter;
 
-use unifly::cli::args::{Cli, Command, ConfigCommand, EventsCommand, GlobalOpts};
+use unifly::cli::args::{
+    Cli, Command, ConfigCommand, DevicesArgs, DevicesCommand, EventsCommand, GlobalOpts,
+};
 use unifly::cli::commands;
 use unifly::cli::demo_fleet::{self, DemoSwitch};
 use unifly::cli::error::{CliError, CredentialSource};
@@ -79,7 +81,16 @@ fn init_tracing(verbosity: u8) {
 #[allow(clippy::future_not_send)]
 async fn run(cli: Cli, command_path: &str) -> Result<(), CliError> {
     // Refuse before anything reads config, the keyring, or the network.
-    if cli.global.demo_fleet && !demo_fleet::supports(command_path) {
+    if cli.global.demo_fleet
+        && !demo_fleet::supports(command_path)
+        && !matches!(
+            &cli.command,
+            Command::Devices(DevicesArgs {
+                command: DevicesCommand::PortSet { dry_run: true, .. },
+                ..
+            })
+        )
+    {
         return Err(demo_fleet::refuse(command_path));
     }
     // Demo mode comes from the flag, UNIFI_DEMO, or `[demo] enabled` in the

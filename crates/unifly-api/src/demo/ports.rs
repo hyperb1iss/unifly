@@ -265,6 +265,10 @@ fn table_row(profile: &Profile, port: &Port, mut config: Map<String, Value>) -> 
     config.insert("port_idx".into(), json!(port.index));
     config.insert("name".into(), json!(name));
     config.insert("up".into(), json!(up));
+    config.insert(
+        "is_uplink".into(),
+        json!(port.name.as_deref() == Some(UPLINK)),
+    );
     if let Some(speed) = port.speed_mbps.filter(|_| up) {
         config.insert("speed".into(), json!(speed));
     }
