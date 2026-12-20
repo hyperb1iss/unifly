@@ -90,8 +90,8 @@ pub enum NetworksCommand {
         /// Network ID (UUID) or name
         id: String,
 
-        /// Load full update payload from JSON file
-        #[arg(long, short = 'F')]
+        /// Load changes from JSON instead of individual flags
+        #[arg(long, short = 'F', conflicts_with_all = &["name", "enabled", "vlan", "ipv6", "ipv6_wan"])]
         from_file: Option<PathBuf>,
 
         /// Network name
@@ -106,11 +106,13 @@ pub enum NetworksCommand {
         #[arg(long, value_parser = clap::value_parser!(u16).range(1..=4009))]
         vlan: Option<u16>,
 
-        /// Turn IPv6 on or off. On takes a prefix delegated from the WAN
-        /// the site's other networks use (else the primary), handed out by
-        /// SLAAC; off deletes the network's IPv6 settings.
+        /// Enable delegated IPv6 with SLAAC or remove all IPv6 settings
         #[arg(long, action = clap::ArgAction::Set)]
         ipv6: Option<bool>,
+
+        /// Choose the WAN for new IPv6 delegation (UUID from unifly wans list)
+        #[arg(long, requires = "ipv6", value_name = "UUID")]
+        ipv6_wan: Option<String>,
     },
 
     /// Delete a network

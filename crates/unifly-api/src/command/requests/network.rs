@@ -34,7 +34,8 @@ pub struct CreateNetworkRequest {
 }
 
 /// Optional DHCP overrides for network updates (from JSON files).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DhcpUpdate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range_start: Option<String>,
@@ -44,7 +45,8 @@ pub struct DhcpUpdate {
     pub dns_servers: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct UpdateNetworkRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,6 +67,9 @@ pub struct UpdateNetworkRequest {
     pub mdns_forwarding_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ipv6_enabled: Option<bool>,
+    /// Explicit delegating WAN when enabling IPv6 on an unconfigured network.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ipv6_wan_id: Option<uuid::Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dhcp: Option<DhcpUpdate>,
 }

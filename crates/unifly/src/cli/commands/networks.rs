@@ -237,34 +237,54 @@ pub async fn handle(
             enabled,
             vlan,
             ipv6,
+            ipv6_wan,
         } => {
-            if from_file.is_none()
-                && name.is_none()
-                && enabled.is_none()
-                && vlan.is_none()
-                && ipv6.is_none()
-            {
-                return Err(CliError::Validation {
-                    field: "update".into(),
-                    reason: "at least one update flag or --from-file is required".into(),
-                });
-            }
             let update = if let Some(ref path) = from_file {
-                serde_json::from_value(util::read_json_file(path)?)?
+                let changes = util::read_json_file(path)?;
+                if !changes.is_object() {
+                    return Err(CliError::Validation {
+                        field: "from-file".into(),
+                        reason: "expected a JSON object of network changes".into(),
+                    });
+                }
+                serde_json::from_value(changes).map_err(|err| CliError::Validation {
+                    field: "from-file".into(),
+                    reason: err.to_string(),
+                })?
             } else {
                 UpdateNetworkRequest {
                     name,
                     vlan_id: vlan,
-                    subnet: None,
-                    dhcp_enabled: None,
                     enabled,
-                    isolation_enabled: None,
-                    internet_access_enabled: None,
-                    mdns_forwarding_enabled: None,
                     ipv6_enabled: ipv6,
-                    dhcp: None,
+                    ipv6_wan_id: ipv6_wan
+                        .map(|id| {
+                            id.parse().map_err(|_| CliError::Validation {
+                                field: "ipv6-wan".into(),
+                                reason: "expected a WAN UUID from unifly wans list".into(),
+                            })
+                        })
+                        .transpose()?,
+                    ..Default::default()
                 }
             };
+            if update == UpdateNetworkRequest::default()
+                || update
+                    .dhcp
+                    .as_ref()
+                    .is_some_and(|dhcp| *dhcp == unifly_api::DhcpUpdate::default())
+            {
+                return Err(CliError::Validation {
+                    field: "update".into(),
+                    reason: "provide at least one change and omit empty DHCP settings".into(),
+                });
+            }
+            if update.vlan_id.is_some_and(|id| !(1..=4009).contains(&id)) {
+                return Err(CliError::Validation {
+                    field: "vlan_id".into(),
+                    reason: "expected a VLAN ID from 1 to 4009".into(),
+                });
+            }
 
             let snap = controller.networks_snapshot();
             let eid = util::lookup::resolve(&snap, &id)?.id.clone();
