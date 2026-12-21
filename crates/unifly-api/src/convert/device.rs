@@ -1,4 +1,4 @@
-use chrono::Utc;
+use jiff::Timestamp;
 
 use crate::integration_types;
 use crate::model::common::{Bandwidth, DataSource};
@@ -138,7 +138,7 @@ impl From<SessionDevice> for Device {
             client_count: d.num_sta.and_then(|n| n.try_into().ok()),
             origin: None,
             source: DataSource::SessionApi,
-            updated_at: Utc::now(),
+            updated_at: Timestamp::now(),
         }
     }
 }
@@ -217,7 +217,7 @@ impl From<integration_types::DeviceResponse> for Device {
             client_count: None,
             origin: None,
             source: DataSource::IntegrationApi,
-            updated_at: Utc::now(),
+            updated_at: Timestamp::now(),
         }
     }
 }
@@ -293,7 +293,7 @@ pub(crate) fn pending_device_from_integration(
         client_count: None,
         origin: None,
         source: DataSource::IntegrationApi,
-        updated_at: Utc::now(),
+        updated_at: Timestamp::now(),
         mac,
     })
 }

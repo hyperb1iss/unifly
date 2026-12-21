@@ -10,9 +10,10 @@ const END: i64 = START + 3_600_000;
 const PREFIX: &str = "/proxy/network/v2/api/stats";
 
 fn millis(value: &str) -> i64 {
-    chrono::DateTime::parse_from_rfc3339(value)
+    value
+        .parse::<jiff::Timestamp>()
         .expect("fixture timestamp")
-        .timestamp_millis()
+        .as_millisecond()
 }
 
 async fn setup() -> (MockServer, SessionClient) {

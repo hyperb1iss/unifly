@@ -28,7 +28,7 @@ struct EventRow {
 fn event_row(e: &Event, p: &output::Painter) -> EventRow {
     EventRow {
         id: p.id(&e.id.as_ref().map(ToString::to_string).unwrap_or_default()),
-        time: p.muted(&e.timestamp.format("%Y-%m-%d %H:%M:%S").to_string()),
+        time: p.muted(&e.timestamp.strftime("%Y-%m-%d %H:%M:%S").to_string()),
         category: p.muted(&format!("{:?}", e.category)),
         message: e.message.clone(),
     }
@@ -148,7 +148,7 @@ fn watch_line(event: &Event, format: &OutputFormat) -> String {
             format!("---\n{}", yaml.strip_suffix('\n').unwrap_or(&yaml))
         }
         _ => {
-            let time = event.timestamp.format("%H:%M:%S");
+            let time = event.timestamp.strftime("%H:%M:%S");
             let cat = format!("{:?}", event.category);
             format!("{time}  [{cat}]  {}", event.message)
         }

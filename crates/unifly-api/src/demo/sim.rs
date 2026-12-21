@@ -9,7 +9,7 @@
 mod happenings;
 mod telemetry;
 
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::fleet::{AP_BASE, Fleet};
 use super::rng::DemoRng;
@@ -90,7 +90,7 @@ pub(crate) struct PortEdit {
 /// result replaces these fields of the `www` health subsystem.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SpeedTest {
-    pub(crate) ran_at: DateTime<Utc>,
+    pub(crate) ran_at: Timestamp,
     pub(crate) down_mbps: f64,
     pub(crate) up_mbps: f64,
     pub(crate) ping_ms: u64,
@@ -175,7 +175,7 @@ impl Simulation {
             wifi_passphrases: std::collections::HashMap::new(),
             archived_alarms: std::collections::HashSet::new(),
             speed_test: SpeedTest {
-                ran_at: fleet_anchor - chrono::Duration::hours(5),
+                ran_at: fleet_anchor - SignedDuration::from_hours(5),
                 down_mbps: 2_317.2,
                 up_mbps: 1_941.6,
                 ping_ms: 6,
@@ -188,7 +188,7 @@ impl Simulation {
     }
 
     /// Advance one tick.
-    pub(crate) fn step(&mut self, now: DateTime<Utc>) -> Delta {
+    pub(crate) fn step(&mut self, now: Timestamp) -> Delta {
         self.tick += 1;
         let mut delta = Delta::default();
 

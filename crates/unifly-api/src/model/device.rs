@@ -1,6 +1,6 @@
 // ── Device domain types ──
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv6Addr};
 
@@ -229,8 +229,10 @@ pub struct DeviceStats {
     pub load_average_5m: Option<f64>,
     pub load_average_15m: Option<f64>,
     pub uplink_bandwidth: Option<Bandwidth>,
-    pub last_heartbeat: Option<DateTime<Utc>>,
-    pub next_heartbeat: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "super::timestamp::optional")]
+    pub last_heartbeat: Option<Timestamp>,
+    #[serde(serialize_with = "super::timestamp::optional")]
+    pub next_heartbeat: Option<Timestamp>,
 }
 
 /// The canonical Device type. Merges data from Integration + Session API.
@@ -256,9 +258,12 @@ pub struct Device {
     pub firmware_updatable: bool,
 
     // Lifecycle
-    pub adopted_at: Option<DateTime<Utc>>,
-    pub provisioned_at: Option<DateTime<Utc>>,
-    pub last_seen: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "super::timestamp::optional")]
+    pub adopted_at: Option<Timestamp>,
+    #[serde(serialize_with = "super::timestamp::optional")]
+    pub provisioned_at: Option<Timestamp>,
+    #[serde(serialize_with = "super::timestamp::optional")]
+    pub last_seen: Option<Timestamp>,
 
     // Hardware
     pub serial: Option<String>,
@@ -297,7 +302,7 @@ pub struct Device {
     pub(crate) source: DataSource,
     #[serde(skip)]
     #[allow(dead_code)]
-    pub(crate) updated_at: DateTime<Utc>,
+    pub(crate) updated_at: Timestamp,
 }
 
 impl Device {

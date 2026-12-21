@@ -1,4 +1,4 @@
-use chrono::Utc;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::integration_types;
 use crate::model::client::{Client, ClientType, GuestAuth, WirelessInfo};
@@ -70,8 +70,9 @@ impl From<SessionClientEntry> for Client {
         };
 
         let connected_at = c.uptime.and_then(|secs| {
-            let duration = chrono::Duration::seconds(secs);
-            Utc::now().checked_sub_signed(duration)
+            Timestamp::now()
+                .checked_sub(SignedDuration::from_secs(secs))
+                .ok()
         });
 
         Client {
@@ -103,7 +104,7 @@ impl From<SessionClientEntry> for Client {
             fixed_ip: c.fixed_ip.as_deref().and_then(|ip| ip.parse().ok()),
             blocked: c.blocked.unwrap_or(false),
             source: DataSource::SessionApi,
-            updated_at: Utc::now(),
+            updated_at: Timestamp::now(),
         }
     }
 }
@@ -145,7 +146,7 @@ impl From<SessionUserEntry> for Client {
             fixed_ip: user.fixed_ip.as_deref().and_then(|ip| ip.parse().ok()),
             blocked: user.blocked.unwrap_or(false),
             source: DataSource::SessionApi,
-            updated_at: Utc::now(),
+            updated_at: Timestamp::now(),
         }
     }
 }
@@ -215,7 +216,7 @@ impl From<integration_types::ClientResponse> for Client {
             fixed_ip: None,
             blocked: false,
             source: DataSource::IntegrationApi,
-            updated_at: Utc::now(),
+            updated_at: Timestamp::now(),
         }
     }
 }
@@ -287,6 +288,19 @@ mod tests {
         assert!(client.blocked);
         assert!(client.ip.is_none() && client.connected_at.is_none());
         assert_eq!(client.fixed_ip, "10.0.0.9".parse().ok());
+    }
+
+    #[test]
+    fn unrepresentable_uptime_leaves_connection_time_unknown() {
+        for uptime in [i64::MIN, i64::MAX] {
+            let entry: SessionClientEntry = serde_json::from_value(serde_json::json!({
+                "_id": "abc",
+                "mac": "aa:bb:cc:dd:ee:ff",
+                "uptime": uptime
+            }))
+            .expect("session client");
+            assert_eq!(Client::from(entry).connected_at, None);
+        }
     }
 
     #[test]

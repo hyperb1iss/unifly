@@ -9,7 +9,7 @@
 // and VPN CRUD, site admin) is refused with a clear error instead of
 // pretending.
 
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::catalog::{self, AP_FIRMWARE};
 use super::ports::session_network_id;
@@ -81,7 +81,7 @@ impl Simulation {
     pub(crate) fn apply_command(
         &mut self,
         command: Command,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(CommandResult, Delta), CoreError> {
         let mut delta = Delta::default();
         match command {
@@ -185,7 +185,7 @@ impl Simulation {
         &mut self,
         mac: &MacAddress,
         enable: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self.require_device(mac)?;
@@ -198,7 +198,7 @@ impl Simulation {
     fn provision(
         &mut self,
         mac: &MacAddress,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self.require_device(mac)?;
@@ -212,7 +212,7 @@ impl Simulation {
     fn remove_device(
         &mut self,
         id: &EntityId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self.require_device_id(id)?;
@@ -257,7 +257,7 @@ impl Simulation {
     fn adopt(
         &mut self,
         mac: &MacAddress,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self.require_device(mac)?;
@@ -277,7 +277,7 @@ impl Simulation {
 
     /// A speed test reports through site health, never as an event, so
     /// the result lands in the next health snapshot.
-    fn speedtest(&mut self, now: DateTime<Utc>) {
+    fn speedtest(&mut self, now: Timestamp) {
         self.speed_test = super::sim::SpeedTest {
             ran_at: now,
             down_mbps: (self.rng.between(2_180.0, 2_390.0) * 10.0).round() / 10.0,
@@ -291,7 +291,7 @@ impl Simulation {
     fn kick(
         &mut self,
         mac: &MacAddress,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self.require_client(mac)?;
@@ -357,7 +357,7 @@ impl Simulation {
     fn push_device_event(
         &mut self,
         index: usize,
-        now: DateTime<Utc>,
+        now: Timestamp,
         key: &str,
         message: String,
         delta: &mut Delta,
@@ -375,7 +375,7 @@ impl Simulation {
     fn restart(
         &mut self,
         id: &EntityId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self.require_device_id(id)?;
@@ -396,7 +396,7 @@ impl Simulation {
     fn upgrade(
         &mut self,
         mac: &MacAddress,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self.require_device(mac)?;
@@ -419,7 +419,7 @@ impl Simulation {
         &mut self,
         device_id: &EntityId,
         port_index: u32,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self.require_device_id(device_id)?;
@@ -466,7 +466,7 @@ impl Simulation {
         &mut self,
         mac: &MacAddress,
         blocked: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let barred = self.blocked.iter().position(|demo| &demo.client.mac == mac);
@@ -549,7 +549,7 @@ impl Simulation {
         &mut self,
         id: &EntityId,
         update: &UpdateWifiBroadcastRequest,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let wifi = self
@@ -637,7 +637,7 @@ impl Simulation {
     fn delete_wifi(
         &mut self,
         id: &EntityId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self
@@ -679,7 +679,7 @@ impl Simulation {
     fn forget_client(
         &mut self,
         mac: &MacAddress,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let barred = self.blocked.iter().position(|demo| &demo.client.mac == mac);
@@ -709,7 +709,7 @@ impl Simulation {
         &mut self,
         id: &EntityId,
         access: GuestAccess,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let client = self
@@ -731,7 +731,12 @@ impl Simulation {
             GuestAccess::Granted { minutes } => (
                 "EVT_AD_GuestAuthorized",
                 "authorized",
-                minutes.map(|minutes| now + chrono::Duration::minutes(i64::from(minutes))),
+                minutes
+                    .map(|minutes| now.checked_add(SignedDuration::from_mins(i64::from(minutes))))
+                    .transpose()
+                    .map_err(|_| CoreError::Rejected {
+                        message: "Guest time limit exceeds the supported date range".into(),
+                    })?,
             ),
             GuestAccess::Revoked => ("EVT_AD_GuestUnauthorized", "unauthorized", None),
         };
@@ -760,7 +765,7 @@ impl Simulation {
         mac: &MacAddress,
         ip: std::net::Ipv4Addr,
         network: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self.require_client(mac)?;
@@ -790,7 +795,7 @@ impl Simulation {
         &mut self,
         mac: &MacAddress,
         network: Option<&str>,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self.require_client(mac)?;
@@ -811,7 +816,7 @@ impl Simulation {
         &mut self,
         index: usize,
         ip: Option<std::net::Ipv4Addr>,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) {
         let client = &mut self.fleet.clients[index].client;
@@ -836,7 +841,7 @@ impl Simulation {
         mac: &MacAddress,
         port_index: u32,
         update: &PortProfileUpdate,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Delta, CoreError> {
         if update.mode.is_some()
             || update.native_network_id.is_some()
@@ -897,7 +902,7 @@ impl Simulation {
         enabled: Option<bool>,
         logging: Option<bool>,
         report_flow_enabled: Option<bool>,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let policy = self
@@ -949,7 +954,7 @@ impl Simulation {
         &mut self,
         id: &EntityId,
         update: UpdateFirewallPolicyRequest,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         if let Some(name) = update.name

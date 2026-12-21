@@ -1,6 +1,6 @@
 // ── Event and alarm domain types ──
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::common::DataSource;
@@ -32,7 +32,8 @@ pub enum EventSeverity {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Event {
     pub id: Option<EntityId>,
-    pub timestamp: DateTime<Utc>,
+    #[serde(serialize_with = "super::timestamp::serialize")]
+    pub timestamp: Timestamp,
     pub category: EventCategory,
     pub severity: EventSeverity,
     pub event_type: String,
@@ -58,7 +59,8 @@ pub struct Event {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Alarm {
     pub id: EntityId,
-    pub timestamp: DateTime<Utc>,
+    #[serde(serialize_with = "super::timestamp::serialize")]
+    pub timestamp: Timestamp,
     pub category: EventCategory,
     pub severity: EventSeverity,
     pub message: String,

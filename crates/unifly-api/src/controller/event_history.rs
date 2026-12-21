@@ -1,8 +1,9 @@
 use std::collections::HashSet;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::convert::system_log::{invalid_history, legacy_history_event};
+use crate::model::timestamp::unix_millis;
 use crate::model::{EntityId, Event};
 use crate::session::system_log::{SystemLogPage, SystemLogQuery};
 use crate::{CoreError, Error, SessionClient};
@@ -30,7 +31,7 @@ pub struct EventHistoryQuery {
     /// time of the oldest event already held asks for the ones before it,
     /// which is how a caller pages past its `limit`. The bound is
     /// inclusive, so events of that exact instant come back again.
-    pub until: Option<DateTime<Utc>>,
+    pub until: Option<Timestamp>,
 }
 
 impl Default for EventHistoryQuery {
@@ -211,10 +212,8 @@ struct History {
 
 impl History {
     fn new(query: EventHistoryQuery) -> Self {
-        let now = Utc::now().timestamp_millis();
-        let end = query
-            .until
-            .map_or(now, |until| until.timestamp_millis().min(now));
+        let now = Timestamp::now().as_millisecond();
+        let end = query.until.map_or(now, |until| unix_millis(until).min(now));
         let start = end
             .saturating_sub(i64::from(query.within_hours) * 3_600_000)
             .max(0);
@@ -235,7 +234,7 @@ impl History {
     }
 
     fn push(&mut self, event: Event, firewall: bool) {
-        let timestamp = event.timestamp.timestamp_millis();
+        let timestamp = unix_millis(event.timestamp);
         if timestamp < self.start
             || timestamp > self.end
             || (firewall && !self.query.include_firewall)

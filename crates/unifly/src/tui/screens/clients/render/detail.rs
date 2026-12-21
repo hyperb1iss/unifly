@@ -126,10 +126,10 @@ fn network(screen: &ClientsScreen, client: &Client) -> Option<String> {
 }
 
 /// How long the client has been connected.
-fn connected_for(since: chrono::DateTime<chrono::Utc>) -> String {
-    let secs = chrono::Utc::now()
-        .signed_duration_since(since)
-        .num_seconds()
+fn connected_for(since: jiff::Timestamp) -> String {
+    let secs = jiff::Timestamp::now()
+        .duration_since(since)
+        .as_secs()
         .max(0);
     bytes_fmt::fmt_uptime(u64::try_from(secs).unwrap_or_default())
 }

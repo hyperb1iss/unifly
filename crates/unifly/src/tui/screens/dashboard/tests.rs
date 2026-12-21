@@ -263,7 +263,7 @@ fn the_gateway_panel_shows_the_last_speed_test_from_site_health() {
         .expect("devices");
     assert!(!draw(&screen, 120, 40).contains(" Speed "));
 
-    let ran = chrono::Utc::now().timestamp() - 2 * 3600;
+    let ran = jiff::Timestamp::now().as_second() - 2 * 3600;
     screen
         .update(&Action::HealthUpdated(Arc::new(vec![
             health("wan", &json!({})),

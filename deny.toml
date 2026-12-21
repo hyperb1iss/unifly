@@ -1,10 +1,6 @@
 [advisories]
 unmaintained = "workspace"
 yanked = "warn"
-ignore = [
-    # Remove when both crates have migrated off Chrono.
-    { id = "RUSTSEC-2026-0543", reason = "Chrono has no maintained release. Replacing DateTime<Utc> breaks the public Rust API." },
-]
 
 [licenses]
 allow = [

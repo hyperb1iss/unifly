@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -19,9 +19,8 @@ impl TryFrom<SystemLogEntry> for Event {
     type Error = Error;
 
     fn try_from(entry: SystemLogEntry) -> Result<Self, Self::Error> {
-        let timestamp = DateTime::from_timestamp_millis(entry.timestamp).ok_or_else(|| {
-            invalid_history("system-log timestamp is outside the supported range")
-        })?;
+        let timestamp = Timestamp::from_millisecond(entry.timestamp)
+            .map_err(|_| invalid_history("system-log timestamp is outside the supported range"))?;
         let id = match entry.id.as_ref().filter(|id| !id.is_empty()) {
             Some(id) => EntityId::from(id.clone()),
             None => EntityId::from(format!("syslog:{}", content_identity(&entry)?)),
@@ -95,7 +94,7 @@ pub(crate) fn legacy_history_event(entry: SessionEvent) -> Result<Event, Error> 
                 .extra
                 .get("time")
                 .and_then(Value::as_i64)
-                .and_then(DateTime::<Utc>::from_timestamp_millis)
+                .and_then(|ms| Timestamp::from_millisecond(ms).ok())
         })
         .ok_or_else(|| invalid_history("legacy event has no valid timestamp"))?;
     let category = match entry.subsystem.as_deref() {

@@ -25,6 +25,18 @@ Both clients share a common `TransportConfig` for reqwest-based HTTP transport w
 - Comprehensive error types with context
 - Support for UniFi OS and standalone controller platforms
 
+## Migrating timestamps from 0.16
+
+Import `Timestamp` and `SignedDuration` from `unifly_api`. Model fields and
+the event history cursor now use Jiff's `Timestamp` in place of Chrono's
+`DateTime<Utc>`. Use `Timestamp::now()` for the current instant and
+`Timestamp::from_millisecond(ms)?` for Unix milliseconds. The constructor
+returns a `Result`. Jiff supports years from -9999 to 9999.
+
+The store reports data age as `Option<SignedDuration>`. To get a nonnegative
+`std::time::Duration`, use
+`store.data_age().and_then(|age| std::time::Duration::try_from(age).ok())`.
+
 ## Quick Example
 
 ```rust

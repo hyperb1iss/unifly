@@ -266,7 +266,7 @@ mod tests {
         let mut first = [integration_client("WIRELESS")];
         session_client_fields(&mut first, true, false, |_| Some(Arc::clone(&stored)));
         assert_eq!(first[0].link_last_observed_at, Some(stored.updated_at));
-        first[0].updated_at = stored.updated_at + chrono::Duration::minutes(5);
+        first[0].updated_at = stored.updated_at + jiff::SignedDuration::from_mins(5);
         let mut second = [integration_client("WIRELESS")];
         session_client_fields(&mut second, true, false, |_| {
             Some(Arc::new(first[0].clone()))

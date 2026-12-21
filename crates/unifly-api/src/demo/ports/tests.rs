@@ -1,19 +1,16 @@
-use chrono::{TimeZone, Utc};
+use jiff::SignedDuration;
 
 use super::*;
 use crate::Controller;
 use crate::command::Command;
 use crate::controller::ports::{export_ports, port_profiles};
 use crate::core_error::CoreError;
+use crate::demo::tests::anchor;
 use crate::demo::{DEFAULT_DEMO_SEED, DemoFleetOptions};
 use crate::model::{DeviceState, PoeMode, PortMode, PortProfile, PortSpeedSetting, StpState};
 
 fn sim(seed: u64) -> Simulation {
-    let anchor = Utc
-        .with_ymd_and_hms(2026, 3, 18, 15, 30, 0)
-        .single()
-        .expect("valid anchor");
-    Simulation::new(Fleet::generate(seed, anchor))
+    Simulation::new(Fleet::generate(seed, anchor()))
 }
 
 fn device_index(sim: &Simulation, name: &str) -> usize {
@@ -303,7 +300,7 @@ fn ports_follow_the_simulation() {
     .expect("power cycle");
     let mut now = sim.fleet.anchor;
     for _ in 0..12 {
-        now += chrono::Duration::seconds(1);
+        now += SignedDuration::from_secs(1);
         sim.step(now);
     }
     let revived = profiles(&sim, "sw-core");
@@ -771,7 +768,7 @@ fn poe_power_only_returns_where_an_admin_left_it_on() {
     sim.apply_port_update(&mac, camera_port, &poe_mode(PoeMode::Off), now)
         .expect("PoE off");
     for _ in 0..12 {
-        now += chrono::Duration::seconds(1);
+        now += SignedDuration::from_secs(1);
         sim.step(now);
     }
     assert!(!poe_of(&sim, camera_port).enabled);

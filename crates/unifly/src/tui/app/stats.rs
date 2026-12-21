@@ -85,7 +85,7 @@ impl App {
         let generation = self.stats_generation.fetch_add(1, Ordering::Relaxed) + 1;
         let generation_ref = self.stats_generation.clone();
 
-        let now_ms = chrono::Utc::now().timestamp_millis();
+        let now_ms = jiff::Timestamp::now().as_millisecond();
         let start = Some(now_ms - period.duration_secs() * 1000);
         let end = Some(now_ms);
         let cached_dpi = self

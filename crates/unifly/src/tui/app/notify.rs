@@ -73,7 +73,7 @@ impl Toast {
 #[derive(Debug)]
 struct Past {
     notification: Notification,
-    at: chrono::DateTime<chrono::Local>,
+    at: jiff::civil::Time,
 }
 
 /// The toasts on screen and the history of everything shown.
@@ -100,7 +100,7 @@ impl Notices {
         }
         self.history.push_front(Past {
             notification: notification.clone(),
-            at: chrono::Local::now(),
+            at: jiff::ZonedDateTime::now().time(),
         });
         self.history.truncate(HISTORY);
     }
@@ -441,7 +441,7 @@ impl App {
             let (color, icon) = level_style(past.notification.level, false);
             let stamp = Line::from(vec![
                 Span::styled(
-                    format!(" {} ", past.at.format("%H:%M:%S")),
+                    format!(" {} ", past.at.strftime("%H:%M:%S")),
                     theme::key_hint(),
                 ),
                 Span::styled(format!("{icon} "), Style::default().fg(color)),

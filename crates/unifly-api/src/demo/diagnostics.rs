@@ -10,7 +10,7 @@
 
 use std::net::IpAddr;
 
-use chrono::Duration;
+use jiff::SignedDuration;
 
 use super::catalog::{
     NAMESERVERS, NETWORK_VERSION, OFFLINE_AP, OFFLINE_CAMERA, STALE_FIRMWARE_AP, WAN_GATEWAY,
@@ -101,7 +101,7 @@ impl Simulation {
                 .filter(|port| port.name.as_deref() != Some("WAN"))
                 .map(|port| Alarm {
                     id: EntityId::Legacy(wan_id.clone()),
-                    timestamp: fleet.anchor - Duration::hours(WAN2_DOWN_HOURS),
+                    timestamp: fleet.anchor - SignedDuration::from_hours(WAN2_DOWN_HOURS),
                     category: EventCategory::Network,
                     severity: EventSeverity::Warning,
                     message: format!(
@@ -163,19 +163,14 @@ impl Simulation {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
-
     use super::*;
     use crate::command::Command;
     use crate::demo::DEFAULT_DEMO_SEED;
     use crate::demo::fleet::Fleet;
+    use crate::demo::tests::anchor;
 
     fn sim(seed: u64) -> Simulation {
-        let anchor = Utc
-            .with_ymd_and_hms(2026, 3, 18, 15, 30, 0)
-            .single()
-            .expect("valid anchor");
-        Simulation::new(Fleet::generate(seed, anchor))
+        Simulation::new(Fleet::generate(seed, anchor()))
     }
 
     #[test]

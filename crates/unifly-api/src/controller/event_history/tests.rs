@@ -1,3 +1,4 @@
+use jiff::SignedDuration;
 use serde_json::{Value, json};
 use url::Url;
 use wiremock::matchers::{body_partial_json, method, path};
@@ -29,7 +30,7 @@ async fn setup() -> (MockServer, SessionClient) {
 fn event(id: &str, subcategory: &str) -> Value {
     json!({
         "id": id,
-        "timestamp": Utc::now().timestamp_millis() - 1000,
+        "timestamp": Timestamp::now().as_millisecond() - 1000,
         "category": "SECURITY",
         "subcategory": subcategory,
         "key": "shared-type-key",
@@ -198,7 +199,7 @@ async fn only_initial_not_found_selects_bounded_legacy_post() {
     Mock::given(method("POST")).and(path(LEGACY))
         .and(body_partial_json(json!({"_start": 0, "_limit": 1000, "within": 168, "_sort": "-time", "type": null})))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"meta": {"rc": "ok"}, "data": [
-            {"_id": "legacy", "time": Utc::now().timestamp_millis() - 1000, "msg": "{user} joined", "user": "laptop"},
+            {"_id": "legacy", "time": Timestamp::now().as_millisecond() - 1000, "msg": "{user} joined", "user": "laptop"},
             {"_id": "old", "time": 0, "msg": "outside window"}
         ]}))).expect(1).mount(&server).await;
     let events = fetch_events(
@@ -320,7 +321,7 @@ async fn legacy_pagination_counts_filtered_raw_rows_and_keeps_ips() {
         .expect(1)
         .mount(&server)
         .await;
-    let timestamp = Utc::now().timestamp_millis() - 1000;
+    let timestamp = Timestamp::now().as_millisecond() - 1000;
     let blocks: Vec<_> = (0..1000)
         .map(|index| json!({"_id": format!("block-{index}"), "time": timestamp, "key": "EVT_GW_FirewallBlock"}))
         .collect();
@@ -352,8 +353,8 @@ async fn legacy_pagination_counts_filtered_raw_rows_and_keeps_ips() {
 async fn an_end_bound_pages_the_system_log_from_that_moment_back() {
     let (server, client) = setup().await;
     // The oldest event a caller holds: it asks for the 72 hours before.
-    let until = Utc::now() - chrono::Duration::days(5);
-    let until_ms = until.timestamp_millis();
+    let until = Timestamp::now() - SignedDuration::from_hours(5 * 24);
+    let until_ms = until.as_millisecond();
     let mut older = event("older", "CLIENT_CONNECTION");
     older["timestamp"] = json!(until_ms - 60_000);
     let mut at_bound = event("at-bound", "CLIENT_CONNECTION");
@@ -408,12 +409,12 @@ async fn an_end_bound_on_a_legacy_controller_asks_back_from_now_and_filters() {
     // `stat/event` only counts back from now: a 24-hour window that ended
     // 47.5 hours ago starts 71.5 hours back, so the last 72 hours are
     // asked for and the newest 47.5 left out.
-    let now = Utc::now();
-    let until = now - chrono::Duration::minutes(47 * 60 + 30);
+    let now = Timestamp::now();
+    let until = now - SignedDuration::from_mins(47 * 60 + 30);
     let row = |id: &str, hours_ago: i64| {
         json!({
             "_id": id,
-            "time": (now - chrono::Duration::hours(hours_ago)).timestamp_millis(),
+            "time": (now - SignedDuration::from_hours(hours_ago)).as_millisecond(),
             "msg": id
         })
     };
@@ -446,12 +447,12 @@ async fn an_end_bound_on_a_legacy_controller_asks_back_from_now_and_filters() {
 
 #[test]
 fn an_end_bound_in_the_future_is_now() {
-    let ahead = Utc::now() + chrono::Duration::hours(3);
+    let ahead = Timestamp::now() + SignedDuration::from_hours(3);
     let history = History::new(EventHistoryQuery {
         until: Some(ahead),
         ..Default::default()
     });
-    assert!(history.end <= Utc::now().timestamp_millis());
+    assert!(history.end <= Timestamp::now().as_millisecond());
     assert_eq!(history.end - history.start, 24 * 3_600_000);
 }
 
@@ -466,7 +467,7 @@ fn huge_history_window_clamps_to_epoch() {
 
 #[test]
 fn equal_timestamps_have_stable_selection_before_truncation() {
-    let timestamp = Utc::now().timestamp_millis() - 1000;
+    let timestamp = Timestamp::now().as_millisecond() - 1000;
     for order in [
         ["z-last", "a-first", "m-middle"],
         ["m-middle", "a-first", "z-last"],

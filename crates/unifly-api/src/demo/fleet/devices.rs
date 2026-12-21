@@ -2,7 +2,7 @@
 
 use std::net::{IpAddr, Ipv6Addr};
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::{
     AP_BASE, DemoClient, Fleet, GATEWAY, SWITCH_BASE, lan_ip, lan_ipv6, lan_ipv6_subnets,
@@ -133,7 +133,7 @@ pub(crate) fn refresh_device_load(device: &mut Device, clients: &[DemoClient]) {
 
 fn base_device(
     rng: &mut DemoRng,
-    anchor: DateTime<Utc>,
+    anchor: Timestamp,
     name: &str,
     model: &str,
     device_type: DeviceType,
@@ -152,8 +152,8 @@ fn base_device(
         state: DeviceState::Online,
         firmware_version: None,
         firmware_updatable: false,
-        adopted_at: Some(anchor - Duration::days(adopted_days)),
-        provisioned_at: Some(anchor - Duration::days(provisioned_days)),
+        adopted_at: Some(anchor - SignedDuration::from_hours(adopted_days * 24)),
+        provisioned_at: Some(anchor - SignedDuration::from_hours(provisioned_days * 24)),
         last_seen: Some(anchor),
         serial: Some(format!("{:012X}", rng.next_u64() & 0xFFFF_FFFF_FFFF)),
         supported: true,
@@ -167,7 +167,7 @@ fn base_device(
         has_access_point: false,
         stats: DeviceStats {
             last_heartbeat: Some(anchor),
-            next_heartbeat: Some(anchor + Duration::seconds(10)),
+            next_heartbeat: Some(anchor + SignedDuration::from_secs(10)),
             ..DeviceStats::default()
         },
         client_count: Some(0),
@@ -187,7 +187,7 @@ fn mgmt_ipv6(mac: &MacAddress) -> Vec<Ipv6Addr> {
     }
 }
 
-fn gateway(rng: &mut DemoRng, anchor: DateTime<Utc>) -> Device {
+fn gateway(rng: &mut DemoRng, anchor: Timestamp) -> Device {
     let mut device = base_device(rng, anchor, "gw-harbor", "UDM Pro Max", DeviceType::Gateway);
     device.ip = catalog::WAN_IP.parse().ok();
     device.wan_ipv6 = Some(catalog::WAN_IPV6.into());
@@ -232,7 +232,7 @@ fn gateway(rng: &mut DemoRng, anchor: DateTime<Utc>) -> Device {
 
 fn switch(
     rng: &mut DemoRng,
-    anchor: DateTime<Utc>,
+    anchor: Timestamp,
     name: &str,
     model: &str,
     host: u8,
@@ -279,7 +279,7 @@ fn switch(
 
 fn access_point(
     rng: &mut DemoRng,
-    anchor: DateTime<Utc>,
+    anchor: Timestamp,
     index: usize,
     spec: &catalog::ApSpec,
 ) -> Device {
@@ -301,7 +301,7 @@ fn access_point(
     match index {
         OFFLINE_AP => {
             device.state = DeviceState::Offline;
-            device.last_seen = Some(anchor - Duration::minutes(192));
+            device.last_seen = Some(anchor - SignedDuration::from_mins(192));
             device.stats = DeviceStats::default();
             for radio in &mut device.radios {
                 radio.channel_utilization_pct = None;

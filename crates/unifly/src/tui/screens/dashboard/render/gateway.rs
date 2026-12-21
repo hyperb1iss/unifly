@@ -124,7 +124,7 @@ impl DashboardScreen {
             .flatten()
             .find_map(|health| SpeedTest::read(&health.extra));
         if let Some(speed) = speed {
-            let text = speed.fitted(chrono::Utc::now().timestamp(), room);
+            let text = speed.fitted(jiff::Timestamp::now().as_second(), room);
             lines.push(Line::from(vec![
                 field_label("Speed"),
                 styled(text, theme::accent_secondary()),

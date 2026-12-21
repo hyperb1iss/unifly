@@ -11,7 +11,7 @@ mod policy;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use super::catalog::{self, NETWORKS, NetworkSpec, SITE_NAME};
 use super::rng::DemoRng;
@@ -52,7 +52,7 @@ pub(crate) struct DemoClient {
 #[derive(Debug, Clone)]
 pub(crate) struct Fleet {
     pub seed: u64,
-    pub anchor: DateTime<Utc>,
+    pub anchor: Timestamp,
     pub site: Site,
     pub networks: Vec<Network>,
     pub wifi: Vec<WifiBroadcast>,
@@ -70,7 +70,7 @@ pub(crate) struct Fleet {
 
 impl Fleet {
     /// Generate the fleet for `seed`, with timestamps relative to `anchor`.
-    pub(crate) fn generate(seed: u64, anchor: DateTime<Utc>) -> Self {
+    pub(crate) fn generate(seed: u64, anchor: Timestamp) -> Self {
         let rng = DemoRng::new(seed);
         let site = Site {
             id: EntityId::Uuid(uuid_from(&mut rng.fork(1))),

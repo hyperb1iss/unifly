@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and interactive CLI also check GitHub in the background. Set
   `UNIFLY_NO_UPDATE_CHECK=1` to opt out. Neither check installs updates.
 
+### Changed
+
+- **Breaking for Rust callers.** In `unifly-api`, timestamps now use Jiff's
+  `Timestamp` and `DataStore::data_age()` returns `Option<SignedDuration>`.
+  Import both types from `unifly_api`. JSON timestamps still use UTC and
+  retain the same fractional precision.
+
 ## [0.16.0] - 2026-12-20
 
 ### Added

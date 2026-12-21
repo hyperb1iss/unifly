@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use chrono::Local;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use jiff::tz::TimeZone;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::Style;
@@ -317,12 +317,12 @@ impl EventsScreen {
             false,
         )];
         let mut hits = self.hits.borrow_mut();
+        let timezone = TimeZone::system();
         for (row, alarm) in (first..).zip(shown) {
             let selected = row == cursor;
-            let time = alarm
-                .timestamp
-                .with_timezone(&Local)
-                .format("%m-%d %H:%M:%S")
+            let time = timezone
+                .to_datetime(alarm.timestamp)
+                .strftime("%m-%d %H:%M:%S")
                 .to_string();
             let severity = Style::default().fg(severity_color(alarm.severity));
             let line = columns.line(

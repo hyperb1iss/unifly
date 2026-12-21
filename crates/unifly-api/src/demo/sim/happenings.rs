@@ -2,7 +2,7 @@
 
 use std::net::IpAddr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::json;
 
 use super::{Delta, Pending, Simulation, client_label};
@@ -24,7 +24,7 @@ const ROAM_LOG_CAP: usize = 400;
 
 impl Simulation {
     /// Complete upgrades, restarts, and other transitions that are due.
-    pub(super) fn finish_pending(&mut self, now: DateTime<Utc>, delta: &mut Delta) {
+    pub(super) fn finish_pending(&mut self, now: Timestamp, delta: &mut Delta) {
         let tick = self.tick;
         let due: Vec<Pending> = self
             .pending
@@ -79,7 +79,7 @@ impl Simulation {
     }
 
     /// Fire whichever periodic happenings are due this tick.
-    pub(super) fn schedule_happenings(&mut self, now: DateTime<Utc>, delta: &mut Delta) {
+    pub(super) fn schedule_happenings(&mut self, now: Timestamp, delta: &mut Delta) {
         let tick = self.tick;
 
         let returning: Vec<MacAddress> = self
@@ -122,7 +122,7 @@ impl Simulation {
 
     pub(crate) fn event(
         &mut self,
-        at: DateTime<Utc>,
+        at: Timestamp,
         kind: (EventCategory, EventSeverity),
         key: &str,
         message: String,
@@ -131,7 +131,7 @@ impl Simulation {
     }
 
     /// Move a mobile wireless client to a different AP.
-    fn roam(&mut self, now: DateTime<Utc>, delta: &mut Delta) {
+    fn roam(&mut self, now: Timestamp, delta: &mut Delta) {
         let candidates: Vec<usize> = self
             .fleet
             .clients
@@ -180,7 +180,7 @@ impl Simulation {
         delta.events.push(event);
     }
 
-    fn log_roam(&mut self, client: &Client, from: &str, to: &str, now: DateTime<Utc>) {
+    fn log_roam(&mut self, client: &Client, from: &str, to: &str, now: Timestamp) {
         let wireless = client.wireless.as_ref();
         let band = wireless
             .and_then(|wireless| wireless.frequency_ghz)
@@ -196,7 +196,7 @@ impl Simulation {
         let entry = json!({
             "key": "CLIENT_ROAMED",
             "event_type": "Roamed",
-            "timestamp": now.timestamp_millis(),
+            "timestamp": now.as_millisecond(),
             "parameters": {
                 "DEVICE_FROM": { "name": from },
                 "DEVICE_TO": { "name": to },
@@ -214,7 +214,7 @@ impl Simulation {
 
     /// Someone leaves or someone arrives, steering the population back
     /// toward its launch size so the fleet neither drains nor floods.
-    fn churn(&mut self, now: DateTime<Utc>, delta: &mut Delta) {
+    fn churn(&mut self, now: Timestamp, delta: &mut Delta) {
         let connected = self.fleet.clients.len();
         let target = self.initial_clients();
         let arrive = if self.fleet.away.is_empty() {
@@ -235,7 +235,7 @@ impl Simulation {
         }
     }
 
-    fn depart(&mut self, now: DateTime<Utc>, delta: &mut Delta) {
+    fn depart(&mut self, now: Timestamp, delta: &mut Delta) {
         let candidates: Vec<usize> = self
             .fleet
             .clients
@@ -254,7 +254,7 @@ impl Simulation {
     pub(crate) fn disconnect(
         &mut self,
         index: usize,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
         key: &str,
     ) -> Option<MacAddress> {
@@ -288,7 +288,7 @@ impl Simulation {
     }
 
     /// Bring an away client back on a fresh AP.
-    fn reconnect(&mut self, away_index: usize, now: DateTime<Utc>, delta: &mut Delta) {
+    fn reconnect(&mut self, away_index: usize, now: Timestamp, delta: &mut Delta) {
         let Some(ap_index) = pick_ap(&self.fleet.devices, &mut self.rng) else {
             return;
         };
@@ -323,7 +323,7 @@ impl Simulation {
         self.fleet.clients.push(demo);
     }
 
-    fn ambient_event(&mut self, now: DateTime<Utc>) -> Event {
+    fn ambient_event(&mut self, now: Timestamp) -> Event {
         let roll = self.rng.unit();
         if roll < 0.35 {
             let peer = self.rng.range(1, 4);
@@ -365,7 +365,7 @@ impl Simulation {
     }
 
     /// The dark camera comes back after its PoE port is power cycled.
-    fn revive_camera(&mut self, now: DateTime<Utc>, delta: &mut Delta) {
+    fn revive_camera(&mut self, now: Timestamp, delta: &mut Delta) {
         let (name, port_index) = catalog::OFFLINE_CAMERA;
         if self
             .fleet
