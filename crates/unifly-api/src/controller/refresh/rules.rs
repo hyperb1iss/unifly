@@ -34,4 +34,6 @@ impl Controller {
     );
     refresh_rules!(refresh_acl_rules, fetch_acl_rules, sync_acls);
     refresh_rules!(refresh_nat_policies, fetch_nat_policies, sync_nat);
+    refresh_rules!(refresh_dns_policies, fetch_dns_policies, sync_dns);
+    refresh_rules!(refresh_vouchers, fetch_vouchers, sync_vouchers);
 }

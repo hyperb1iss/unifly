@@ -167,6 +167,18 @@ impl DataStore {
         });
     }
 
+    pub(crate) fn sync_dns(&self, dns: Option<Vec<DnsPolicy>>) {
+        sync_collection(&self.dns_policies, dns, |d| {
+            (format!("dns:{}", d.id), d.id.clone())
+        });
+    }
+
+    pub(crate) fn sync_vouchers(&self, vouchers: Option<Vec<Voucher>>) {
+        sync_collection(&self.vouchers, vouchers, |v| {
+            (format!("vch:{}", v.id), v.id.clone())
+        });
+    }
+
     /// Apply a full refresh snapshot.
     ///
     /// Uses upsert-then-prune: incoming entities are upserted first, then
@@ -192,12 +204,8 @@ impl DataStore {
         });
         self.sync_acls(snap.acls);
         self.sync_nat(snap.nat);
-        sync_collection(&self.dns_policies, snap.dns, |d| {
-            (format!("dns:{}", d.id), d.id.clone())
-        });
-        sync_collection(&self.vouchers, snap.vouchers, |v| {
-            (format!("vch:{}", v.id), v.id.clone())
-        });
+        self.sync_dns(snap.dns);
+        self.sync_vouchers(snap.vouchers);
         sync_collection(&self.sites, Some(snap.sites), |s| {
             (format!("site:{}", s.id), s.id.clone())
         });

@@ -97,16 +97,30 @@ pub(crate) fn dns_policy_from_integration(
         return None;
     };
 
+    let text = |key: &str| d.extra.get(key).and_then(Value::as_str).map(str::to_owned);
+    let number = |key: &str| {
+        d.extra
+            .get(key)
+            .and_then(Value::as_u64)
+            .and_then(|value| u16::try_from(value).ok())
+    };
     Some(DnsPolicy {
         id: EntityId::Uuid(d.id),
         policy_type,
-        domain: d.domain.unwrap_or_default(),
+        enabled: d.enabled,
         value: dns_value_from_extra(policy_type, &d.extra),
         ttl_seconds: d
             .extra
             .get("ttlSeconds")
-            .and_then(serde_json::Value::as_u64)
+            .and_then(Value::as_u64)
             .and_then(|t| u32::try_from(t).ok()),
+        priority: number("priority"),
+        server_domain: text("serverDomain"),
+        service: text("service"),
+        protocol: text("protocol"),
+        port: number("port"),
+        weight: number("weight"),
+        domain: d.domain.unwrap_or_default(),
         origin: origin_from_metadata(&d.metadata),
         source: DataSource::IntegrationApi,
     })
@@ -147,6 +161,32 @@ mod tests {
         assert_eq!(dns.policy_type, DnsPolicyType::ARecord);
         assert_eq!(dns.value, "192.168.1.10");
         assert_eq!(dns.ttl_seconds, Some(600));
+    }
+
+    #[test]
+    fn a_disabled_srv_record_keeps_its_state_and_every_field() {
+        let mut record = response(
+            "SRV_RECORD",
+            HashMap::from([
+                ("serverDomain".into(), json!("dc.example.com")),
+                ("service".into(), json!("_ldap")),
+                ("protocol".into(), json!("_tcp")),
+                ("port".into(), json!(389)),
+                ("priority".into(), json!(10)),
+                ("weight".into(), json!(5)),
+            ]),
+        );
+        record.enabled = false;
+        let dns = dns_policy_from_integration(record).expect("known record type");
+
+        assert!(!dns.enabled);
+        assert_eq!(dns.server_domain.as_deref(), Some("dc.example.com"));
+        assert_eq!(dns.service.as_deref(), Some("_ldap"));
+        assert_eq!(dns.protocol.as_deref(), Some("_tcp"));
+        assert_eq!(
+            (dns.port, dns.priority, dns.weight),
+            (Some(389), Some(10), Some(5))
+        );
     }
 
     #[test]

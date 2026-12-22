@@ -83,9 +83,29 @@ impl fmt::Display for DnsPolicyType {
 pub struct DnsPolicy {
     pub id: EntityId,
     pub policy_type: DnsPolicyType,
+    pub enabled: bool,
     pub domain: String,
+    /// What the record answers with. An SRV record packs its server and
+    /// the fields below into one line here.
     pub value: String,
+    /// Set on A, AAAA, and CNAME records, the types that carry one.
     pub ttl_seconds: Option<u32>,
+    /// Set on MX and SRV records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u16>,
+    /// The host an SRV record points at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_domain: Option<String>,
+    /// An SRV record's service, such as `_ldap`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    /// An SRV record's transport, such as `_tcp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u16>,
 
     pub origin: Option<EntityOrigin>,
 

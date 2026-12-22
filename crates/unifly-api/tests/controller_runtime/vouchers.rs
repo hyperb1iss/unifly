@@ -58,3 +58,25 @@ async fn created_vouchers_come_back_and_unset_limits_are_not_sent() {
     assert_eq!(codes, ["4861409510", "7305518264"]);
     controller.disconnect().await;
 }
+
+#[tokio::test]
+async fn a_voucher_refresh_reads_the_list_again() {
+    let server = MockServer::start().await;
+    let controller = connected(&server).await;
+    assert!(controller.vouchers_snapshot().is_empty());
+    Mock::given(method("GET"))
+        .and(path(integration_route("hotspot/vouchers")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(integration_page(&voucher(1, "4861409510"))),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    controller.refresh_vouchers().await.unwrap();
+
+    let vouchers = controller.vouchers_snapshot();
+    assert_eq!(vouchers.len(), 1);
+    assert_eq!(vouchers[0].code, "4861409510");
+    controller.disconnect().await;
+}
