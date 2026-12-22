@@ -31,7 +31,7 @@ The installer downloads the latest release binary for your platform and installs
 | Windows x86_64        | Yes             |                        |
 | macOS (Intel)         | No              | `cargo install unifly` |
 
-glibc 2.28 covers Ubuntu 20.04, Debian 10, RHEL 8, and anything newer; `ldd --version` prints yours. Releases up to 0.17.0 were built on a newer system: their x86_64 binary needs glibc 2.43 and stops with `GLIBC_2.43' not found` on Ubuntu 24.04 and Debian 13, and their arm64 binary needs 2.39. Use a later release or [Cargo](#package-managers) there. Alpine and other musl systems need Cargo too.
+glibc 2.28 covers Ubuntu 20.04, Debian 10, RHEL 8, and anything newer; `ldd --version` prints yours. Releases from 0.13.0 to 0.17.0 were built on a newer system: their x86_64 binary needs glibc 2.43 and stops with `GLIBC_2.43' not found` on Ubuntu 24.04 and Debian 13, and their arm64 binary needs 2.39. Use a later release or [Cargo](#package-managers) there. Alpine and other musl systems need Cargo too.
 
 ## Package Managers
 

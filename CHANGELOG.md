@@ -7,6 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Firewall policy commands and `firewall policies reorder` accept zone names
+  as well as UUIDs, in flags and in files.
+- `events list` and `alarms list` accept `--all`. `vpn servers` and
+  `vpn tunnels` accept `list`, like the other groups.
+- The demo fleet previews `firewall policies create --dry-run`, so a policy
+  can be tried without a controller.
+- `/unifly:unifly-diagnose` in the Claude Code plugin traces why a client or
+  device is slow, dropping or offline.
+
+### Changed
+
+- **Breaking for scripts.** These commands now ask first and need `--yes`
+  without a terminal: `devices restart`, `upgrade`, `provision` and
+  `port-cycle`, `vpn connections restart`, and `delete` for `vpn
+  site-to-site`, `remote-access`, `clients` and `peers`.
+- **Breaking for scripts.** `--from-file` refuses the flags it used to ignore
+  for DNS, NAT, networks, WiFi, traffic lists, zones and groups. `stats site`
+  and `stats gateway` no longer accept `--macs`, which had no effect.
+- **Breaking for request files and Rust callers.** Create and update requests
+  for networks, WiFi, DNS, NAT, traffic lists, zones and groups refuse unknown
+  keys. A misspelled key used to be dropped.
+- The agent guide answers most questions from one page. `unifly skill` maps
+  questions to commands and lists JSON field names and exit codes.
+- `--help` describes every argument and groups the global options.
+
+### Fixed
+
+- The Linux binaries run on glibc 2.28 and newer, which covers Ubuntu 20.04,
+  Debian 10 and RHEL 8. The x86_64 binaries from 0.13.0 to 0.17.0 need glibc
+  2.43 and do not start on Ubuntu 24.04 or Debian 13.
+- The install script checks the binary it installed and reports one that
+  cannot run. It used to report success.
+- `[defaults] output` and `color` in the config file take effect.
+- Vouchers show whether they expired. The table had it backwards.
+- `events watch --types` refuses an unknown category instead of showing
+  nothing.
+- Piping `topology` or `devices ports-export` into `head` no longer panics.
+- `dpi status` honors `-o`, and port writes accept `passive24v`, the name port
+  reads use.
+- Errors for MFA logins, refused connections and missing files say what to do
+  next.
+
+### Security
+
+- A masked secret can no longer overwrite the real one. `settings set`, VPN
+  writes and `vpn settings` refuse a value that still reads `***` or
+  `***REDACTED***` and name the field.
+
 ## [0.17.0] - 2026-12-22
 
 ### Added
