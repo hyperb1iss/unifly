@@ -22,9 +22,9 @@ tokio = { version = "1", features = ["full"] }
 
 The crate needs Rust 1.94 or newer. Its one optional feature, `demo`, adds the [offline demo fleet](#develop-without-a-controller).
 
-{% warning(title="TLS verification is off by default") %}
+{% <warning title="TLS verification is off by default"> %}
 `TransportConfig::default()` and `ControllerConfig::default()` accept any certificate, because most consoles ship a self-signed one. The CLI turns verification on for its own connections; in your code, set `TlsMode::System` or `TlsMode::CustomCa(path)` (`TlsVerification` for the `Controller`) whenever the console has a certificate you can verify.
-{% end %}
+{% </warning> %}
 
 ## Integration API Client
 
@@ -204,7 +204,7 @@ Set `refresh_interval_secs: 0` and `websocket_enabled: false` to turn the backgr
 
 ## Architecture
 
-{% mermaid() %}
+{% <mermaid> %}
 graph TD
 subgraph "unifly-api"
 IC["IntegrationClient<br/><i>REST + API key</i>"]
@@ -222,7 +222,7 @@ end
     WS --> DS
     DS --> ES["EntityStream<br/><i>Reactive subscriptions</i>"]
 
-{% end %}
+{% </mermaid> %}
 
 | Type              | Purpose                                                                                                                                        |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |

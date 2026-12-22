@@ -29,7 +29,7 @@ Running `unifly tui` with no config opens a setup wizard too. You can also edit 
 
 Profiles let you manage multiple controllers from a single config. Each profile stores a controller URL, site, auth mode, and associated settings.
 
-{% mermaid() %}
+{% <mermaid> %}
 graph TD
 CONFIG["config.toml"] --> DEFAULT["default_profile = 'home'"]
 CONFIG --> P1["[profiles.home]<br/>UDM Pro, Hybrid"]
@@ -40,7 +40,7 @@ CONFIG --> P3["[profiles.warehouse]<br/>Self-hosted, Session"]
     style P2 fill:#80ffea,color:#0a0a0f
     style P3 fill:#f1fa8c,color:#0a0a0f
 
-{% end %}
+{% </mermaid> %}
 
 ### Managing Profiles
 
@@ -103,9 +103,9 @@ timeout = 45
 | `ca_cert`      | path                                        | Custom CA certificate PEM file                                                                                                                      |
 | `timeout`      | seconds                                     | Request timeout (default: 30)                                                                                                                       |
 
-{% tip() %}
+{% <tip> %}
 Use `api_key_env` instead of `api_key` to avoid putting secrets in the config file. The API key is read from the named environment variable at runtime.
-{% end %}
+{% </tip> %}
 
 ### Defaults Reference
 
@@ -134,9 +134,9 @@ unifly config set insecure true
 unifly config set timeout 60
 ```
 
-{% tip() %}
+{% <tip> %}
 `password` must be set directly in `config.toml` or via the setup wizard, and `totp_env` and `totp_command` directly in `config.toml`. None of them is supported by `config set` yet.
-{% end %}
+{% </tip> %}
 
 ## Environment Variables
 
@@ -181,7 +181,7 @@ unifly devices list --all -o json | jq '.[] | select(.state != "Online")'
 
 Settings are resolved in this order (highest priority first):
 
-{% mermaid() %}
+{% <mermaid> %}
 graph LR
 A["1. CLI Flags"] --> B["2. Environment Vars"] --> C["3. Profile Config"] --> D["4. [defaults] Section"]
 
@@ -190,7 +190,7 @@ A["1. CLI Flags"] --> B["2. Environment Vars"] --> C["3. Profile Config"] --> D[
     style C fill:#80ffea,color:#0a0a0f
     style D fill:#50fa7b,color:#0a0a0f
 
-{% end %}
+{% </mermaid> %}
 
 1. **CLI flags** (`--controller`, `--site`, `-o json`, etc.)
 2. **Environment variables** (`UNIFI_URL`, `UNIFI_API_KEY`, etc.)
@@ -244,9 +244,9 @@ export UNIFI_INSECURE=true
 unifly config set insecure true
 ```
 
-{% warning() %}
+{% <warning> %}
 Only use `--insecure` with controllers you trust. It disables TLS certificate verification entirely. For production, prefer a custom CA certificate.
-{% end %}
+{% </warning> %}
 
 ## Session Cache
 

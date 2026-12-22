@@ -1,20 +1,21 @@
 +++
 title = "Architecture"
 description = "Unifly is a two-crate Rust workspace with a clean dependency chain."
+weight = 3
 sort_by = "weight"
 template = "section.html"
 +++
 
 ## Crate Map
 
-{% mermaid() %}
+{% <mermaid> %}
 graph TD
 UNIFLY["unifly<br/><i>CLI + TUI (single binary)</i>"]
 API["unifly-api<br/><i>Library: transport, controller,<br/>data store, domain models</i>"]
 
     UNIFLY --> API
 
-{% end %}
+{% </mermaid> %}
 
 ## Design Principles
 

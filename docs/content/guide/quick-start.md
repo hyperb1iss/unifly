@@ -84,14 +84,14 @@ unifly devices list -o yaml          # YAML
 unifly devices list -o plain         # IDs only, one per line (for xargs)
 ```
 
-{% tip() %}
+{% <tip> %}
 Use `-o json` for automation and `-o plain | xargs` for batch operations:
 
 ```bash
 unifly clients list --all -o plain | xargs -n1 unifly clients get
 ```
 
-{% end %}
+{% </tip> %}
 
 For examples that create or change a network, see the [CLI reference](@/reference/cli.md#networks).
 
@@ -104,7 +104,7 @@ unifly tui                   # Default profile
 unifly tui -p office         # Specific profile
 ```
 
-{% mermaid() %}
+{% <mermaid> %}
 graph LR
 1["1 Dashboard<br/><i>Health overview</i>"] --> 2["2 Devices<br/><i>Hardware status</i>"]
 2 --> 3["3 Clients<br/><i>Connected users</i>"]
@@ -114,7 +114,7 @@ graph LR
 6 --> 7["7 Events<br/><i>Live feed</i>"]
 7 --> 8["8 Stats<br/><i>Historical data</i>"]
 8 --> 9["9 WiFi<br/><i>RF health & roaming</i>"]
-{% end %}
+{% </mermaid> %}
 
 Press a number from `1` to `9` or tap a tab to switch screens. Press `,` for Settings, `F1` for help, or `q` to quit when you're outside a form.
 

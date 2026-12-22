@@ -6,7 +6,7 @@ weight = 5
 
 Use [Site Manager](https://unifi.ui.com) to reach UniFi consoles from outside their local networks. **Fleet queries** show the consoles your key can see. The **cloud connector** sends Integration API commands to one console and site.
 
-{% mermaid() %}
+{% <mermaid> %}
 graph LR
 UNIFLY["unifly"] --> FLEET["Fleet API<br/><i>api.ui.com/v1</i>"]
 UNIFLY --> CONN["Cloud Connector<br/><i>/v1/connector/consoles/{host_id}</i>"]
@@ -16,7 +16,7 @@ CONN --> ONE["One console:<br/>Integration API commands"]
     style FLEET fill:#80ffea,color:#0a0a0f
     style CONN fill:#ff6ac1,color:#0a0a0f
 
-{% end %}
+{% </mermaid> %}
 
 ## Setup
 

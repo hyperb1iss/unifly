@@ -170,7 +170,8 @@
 .doc pre {
   margin: $sp-6 0;
   padding: $sp-4 $sp-5;
-  background: var(--code-bg);
+  // The highlighter writes its theme's background inline.
+  background: var(--code-bg) !important;
   border: 1px solid var(--code-border);
   border-radius: $radius-lg;
   overflow-x: auto;

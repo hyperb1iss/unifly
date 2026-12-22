@@ -79,7 +79,7 @@ unifly picks the route by asking the controller. Event history and alarms try th
 
 ### CSRF Token Flow
 
-{% mermaid() %}
+{% <mermaid> %}
 sequenceDiagram
 participant Client
 participant Controller
@@ -90,13 +90,13 @@ participant Controller
     Controller-->>Client: Response + X-Updated-CSRF-Token
     Note over Client: Use the new token from here on
 
-{% end %}
+{% </mermaid> %}
 
 A standalone controller logs in at `/api/login`.
 
-{% warning() %}
+{% <warning> %}
 With a cookie session on UniFi OS, reads work without a CSRF token, but writes under `/proxy/network/` fail with 403.
-{% end %}
+{% </warning> %}
 
 ## Hybrid Mode
 

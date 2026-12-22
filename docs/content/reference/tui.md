@@ -385,7 +385,7 @@ The WAN and Stats charts draw as pixel images on terminals with a graphics proto
 
 ## Data Refresh
 
-{% mermaid() %}
+{% <mermaid> %}
 graph LR
 API["Integration + Session APIs"] -->|"Every 10s"| DS["DataStore"]
 WS["WebSocket"] -->|"Real-time push"| DS
@@ -394,7 +394,7 @@ DS -->|"watch channels"| TUI["TUI Screens"]
     style WS fill:#50fa7b,color:#0a0a0f
     style DS fill:#80ffea,color:#0a0a0f
 
-{% end %}
+{% </mermaid> %}
 
 - **Devices and clients**: polled every 10 seconds from both APIs (every 60 seconds through the cloud connector)
 - **Health and system info**: polled on the same cycle
@@ -422,9 +422,9 @@ The TUI works with every authentication mode. What a screen can read and change 
 
 On a cloud profile's Devices screen, `R` restart, `L` locate, `A` adopt, `F` remove, and the port power cycle work, since they go through the Integration API the connector proxies. `U` upgrade, `P` provision, the speed test, and port profiles with their PoE and rename keys need a controller session: the Ports tab says so in place of the profile columns, and each of those keys says so and sends nothing. On the Clients screen the same goes for `I` fixed IP, `A` guest authorization, and `F` forget, and the Blocked filter lists only the blocked clients that are connected.
 
-{% tip() %}
+{% <tip> %}
 **API Key mode** works for most of the TUI on UniFi OS. Use **Hybrid mode** when you want events pushed live over the WebSocket instead of picked up by polling.
-{% end %}
+{% </tip> %}
 
 ## Demo Mode
 

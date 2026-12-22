@@ -44,9 +44,9 @@ Every command supports `--help` for exhaustive flag listings. This page document
 | `api`           |            | Mixed | Raw API passthrough (GET/POST/PUT/PATCH/DELETE any endpoint)                                              |
 | `tui`           |            | H     | Launch the real-time terminal dashboard                                                                   |
 
-{% tip() %}
+{% <tip> %}
 Try `unifly --demo-fleet devices list` without a controller. Device and client lists default to 25 rows. Pass `--all` for complete results or `--limit 200` for a larger page.
-{% end %}
+{% </tip> %}
 
 `ls` works wherever a command has a `list` subcommand. A few longer names have short forms too: `clients search` (`find`), `clients res` (`reservations`), `clients reserve` and `unreserve` (`set-ip` and `remove-ip`), `wifi rogueap` (`neighbors`), and `vpn s2s`, `ra`, `peer`, and `magic-s2s` (`site-to-site`, `remote-access`, `peers`, and `magic-site-to-site`).
 
@@ -414,9 +414,9 @@ The TUI uses the same history source and default filtering.
 
 The `--types` flag accepts `EventCategory` values (case-insensitive): `Device`, `Client`, `Network`, `System`, `Admin`, `Firewall`, `Vpn`, `Unknown`.
 
-{% warning() %}
+{% <warning> %}
 `--types` takes category names, not `EVT_*` glob patterns. Use `Device` not `EVT_SW_*`.
-{% end %}
+{% </warning> %}
 
 ## Statistics
 
@@ -525,9 +525,9 @@ unifly system reboot                            # Reboot hardware (UDM only)
 unifly system poweroff                          # Power off hardware (UDM only)
 ```
 
-{% warning() %}
+{% <warning> %}
 `reboot` and `poweroff` are destructive and require confirmation (`-y` to skip).
-{% end %}
+{% </warning> %}
 
 ## VPN
 
@@ -572,7 +572,7 @@ unifly vpn settings set teleport --enabled true # Toggle a VPN setting
 unifly vpn settings patch peer-to-peer -F peer.json   # Apply a JSON payload
 ```
 
-Gotchas: `servers` and `tunnels` are read-only Integration API inventory; everything else is Session-backed and works with an API key on UniFi OS. Create and update for `site-to-site`, `remote-access`, `clients`, and `peers` are payload-driven: build the JSON with `--from-file` (see the [examples/](https://github.com/hyperb1iss/unifly/tree/main/crates/unifly/skill/examples) templates). Sensitive material such as WireGuard private keys and IPsec pre-shared keys is **redacted** in both `get` and `create` output; reconstruct those fields explicitly in update payloads if the controller requires them unchanged. VPN deletes and `connections restart` run without asking for confirmation. The full walkthrough lives on the [VPN page](@/guide/vpn.md).
+Gotchas: `servers` and `tunnels` are read-only Integration API inventory; everything else is Session-backed and works with an API key on UniFi OS. Create and update for `site-to-site`, `remote-access`, `clients`, and `peers` are payload-driven: build the JSON with `--from-file` (see the [examples/](https://github.com/hyperb1iss/unifly/tree/main/crates/unifly/skill/examples) templates). Sensitive material such as WireGuard private keys and IPsec pre-shared keys is **redacted** in both `get` and `create` output; reconstruct those fields explicitly in update payloads if the controller requires them unchanged. VPN deletes and `connections restart` ask for confirmation. The full walkthrough lives on the [VPN page](@/guide/vpn.md).
 
 ## Settings
 
@@ -821,7 +821,7 @@ Errors go to stderr, so check the exit code before you trust an empty stdout. `d
 
 Deletes and other hard-to-undo commands ask first. In a script or a pipe there is no terminal to ask, so they exit 2 without `--yes` (`-y`).
 
-These commands act at once, with no prompt: `clients block`, `unblock`, `forget`, and `unauthorize`; `settings set`; and `vpn connections restart`.
+These commands act at once, with no prompt: `clients block`, `unblock`, `forget`, and `unauthorize`, and `settings set`.
 
 ## Next Steps
 

@@ -24,9 +24,9 @@ unifly settings get dpi
 unifly settings get ips -o json
 ```
 
-{% tip() %}
+{% <tip> %}
 Fields prefixed with `x_` hold credentials and internal secrets. The table from `settings get` shows them as `***`; `settings list`, JSON, and YAML leave them out. Add `--with-secrets` when you need the real values.
-{% end %}
+{% </tip> %}
 
 ## Writing a Field
 
@@ -45,9 +45,9 @@ unifly settings set usg --data '{"mss_clamp": "auto", "broadcast_ping": false}'
 
 The merge covers top-level fields only. A nested object or an array in `--data` replaces the current one whole, so start from the `settings get <KEY> -o json` output when you edit one. `--data` also accepts that output as is: unifly drops the `_id`, `site_id`, and `key` fields before sending.
 
-{% warning() %}
+{% <warning> %}
 Settings sections control site-wide behavior such as IPS modes, management access, and guest portals. A wrong value can lock you out of a surface or disrupt clients. Read the section with `get` first, and prefer patching single fields over replaying large `--data` blobs.
-{% end %}
+{% </warning> %}
 
 ## Exporting Everything
 

@@ -18,8 +18,11 @@ bottom_footnotes = true
 insert_anchor_links = "left"
 
 [markdown.highlighting]
-enabled = true
-theme = "one-dark-pro"
+extra_themes = ["syntax/silkcircuit-neon.json", "syntax/silkcircuit-dawn.json"]
+dark_theme = "SilkCircuit Neon"
+light_theme = "SilkCircuit Dawn"
+add_color_scheme = false
+error_on_missing_language = true
 
 [extra]
 github_url = "https://github.com/hyperb1iss/unifly"

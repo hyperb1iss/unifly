@@ -1,6 +1,7 @@
 +++
 title = "Introduction"
 description = "Stop context-switching to the UniFi web dashboard. Unifly puts your entire network at your fingertips from the terminal you're already in."
+weight = 1
 sort_by = "weight"
 template = "section.html"
 +++
@@ -14,7 +15,7 @@ Both are powered by a shared async engine that speaks every UniFi API dialect, s
 
 UniFi infrastructure speaks three completely different APIs:
 
-{% mermaid() %}
+{% <mermaid> %}
 graph LR
 subgraph "Integration API"
 I["REST + API Key"]
@@ -44,7 +45,7 @@ end
     U --> CLI["CLI Output"]
     U --> TUI["TUI Dashboard"]
 
-{% end %}
+{% </mermaid> %}
 
 - **Integration API**: RESTful, API-key authenticated, covers CRUD for most resources
 - **Session API**: the API behind the web UI, needed for events, statistics, firmware upgrades, and switch ports. UniFi OS accepts your API key here too. Live events still need a login
@@ -73,7 +74,7 @@ Most tools speak one dialect, maybe two. The web dashboard is slow and can't be 
 
 ## Architecture at a Glance
 
-{% mermaid() %}
+{% <mermaid> %}
 graph TD
 UNIFLY["unifly<br/><i>CLI + TUI (single binary)</i>"]
 API["unifly-api<br/><i>Library crate on crates.io</i>"]
@@ -85,7 +86,7 @@ API["unifly-api<br/><i>Library crate on crates.io</i>"]
     API --> WS["WebSocket<br/>Live Events"]
     API --> DS["DataStore<br/>DashMap + watch channels"]
 
-{% end %}
+{% </mermaid> %}
 
 Two crates with a clean dependency chain. The library is published independently for Rust developers building custom integrations. See the [Architecture](@/architecture/_index.md) section for the full picture.
 

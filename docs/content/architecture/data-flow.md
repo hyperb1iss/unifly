@@ -8,7 +8,7 @@ weight = 2
 
 This is a hybrid profile (API key plus login) in the TUI:
 
-{% mermaid() %}
+{% <mermaid> %}
 sequenceDiagram
 participant App
 participant Controller
@@ -39,7 +39,7 @@ participant DataStore
         WebSocket-->>DataStore: Device statistics, applied once a second
     end
 
-{% end %}
+{% </mermaid> %}
 
 The auth mode decides which parts run:
 
@@ -58,7 +58,7 @@ When a refresh fails, the store keeps the data it has. After two failed refreshe
 
 Each collection pairs a `DashMap` with a `tokio::watch` channel:
 
-{% mermaid() %}
+{% <mermaid> %}
 graph LR
 subgraph EntityCollection
 DM["DashMap<br/><i>Lookup by key</i>"]
@@ -70,7 +70,7 @@ end
     WS --> CLI["CLI (read once)"]
     WS --> TUI["TUI (subscribe)"]
 
-{% end %}
+{% </mermaid> %}
 
 - **Writes** update the map, then publish a new snapshot. A refresh batches its writes, so subscribers see one change per collection.
 - **CLI reads** call `devices_snapshot()` and its siblings for the latest data.

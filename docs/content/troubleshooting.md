@@ -260,9 +260,9 @@ UNIFI_TOTP=$(op read "op://Vault/UniFi/one-time password?attribute=otp") unifly 
 # totp_command = ["op", "item", "get", "UniFi", "--otp"]
 ```
 
-{% tip() %}
+{% <tip> %}
 `totp_env` and `totp_command` must be set directly in `config.toml`. Neither is supported by `unifly config set` yet.
-{% end %}
+{% </tip> %}
 
 ### TUI loses events and client details after about an hour
 

@@ -6,7 +6,7 @@ weight = 6
 
 Unifly manages the full UniFi VPN surface: site-to-site tunnels, remote-access servers, WireGuard peers, client VPN profiles, live connections, and the site-level VPN feature toggles. The read-only inventory rides the Integration API; everything else is Session-backed, so an API key on UniFi OS covers the whole surface.
 
-{% mermaid() %}
+{% <mermaid> %}
 graph LR
 subgraph "Integration API"
 SRV["vpn servers"]
@@ -31,7 +31,7 @@ end
     style S2S fill:#50fa7b,color:#0a0a0f
     style RA fill:#50fa7b,color:#0a0a0f
 
-{% end %}
+{% </mermaid> %}
 
 ## Inventory and Health
 
@@ -78,9 +78,9 @@ The [examples/](https://github.com/hyperb1iss/unifly/tree/main/crates/unifly/ski
 unifly skill examples vpn-site-to-site-ipsec.json > ipsec.json
 ```
 
-{% warning(title="Deletes Run at Once") %}
-`unifly vpn` deletes a record without asking, and `connections restart` drops the connection without asking. Check the ID with `get` first.
-{% end %}
+{% <warning title="Check the ID First"> %}
+Deletes and `connections restart` ask before they run, but with `--yes` they act on whatever ID you give them. Read the record with `get` first.
+{% </warning> %}
 
 ## Remote Access
 
@@ -160,9 +160,9 @@ The setting keys are `teleport`, `magic-site-to-site-vpn`, `openvpn`, and `peer-
 
 `settings patch` accepts a raw setting body or the shape `settings get -o json` prints (`{"key": ..., "enabled": ..., "fields": {...}}`), so you can edit that output and send it back. From the second shape it sends only what is inside `fields`, so change `enabled` there. Delete any field that reads `***REDACTED***` first, or the update is refused.
 
-{% warning(title="Secrets Are Redacted") %}
+{% <warning title="Secrets Are Redacted"> %}
 WireGuard private keys, IPsec pre-shared keys, and similar sensitive material are redacted in both `get` and `create` output. When you build an update from a `get`, replace each `***REDACTED***` with the real value or delete the field. A payload that still holds a placeholder is refused, and the error names the field.
-{% end %}
+{% </warning> %}
 
 ## Authentication
 

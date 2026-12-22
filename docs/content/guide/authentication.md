@@ -8,7 +8,7 @@ Start with how you reach your controller and whether you need live events. You c
 
 ## Which Mode Do I Need?
 
-{% mermaid() %}
+{% <mermaid> %}
 flowchart TD
 START["What do you need?"] --> Q0{"Direct connection<br/>to the controller?"}
 Q0 -->|"No, via Ubiquiti cloud"| CLOUD["Cloud Mode"]
@@ -22,11 +22,11 @@ Q1 -->|"No API key<br/>available"| SESSION["Username/Password Mode"]
     style SESSION fill:#f1fa8c,color:#0a0a0f
     style CLOUD fill:#ff6ac1,color:#0a0a0f
 
-{% end %}
+{% </mermaid> %}
 
-{% tip(title="Recommended") %}
+{% <tip title="Recommended"> %}
 **API Key mode** is the right default on UniFi OS controllers. A single Integration API key reaches both the Integration API and the Session API HTTP endpoints, covering almost every CLI command without a username or password. The dashboard refreshes by polling. For live WebSocket events, use Hybrid or Username/Password.
-{% end %}
+{% </tip> %}
 
 ## API Key
 
@@ -135,7 +135,7 @@ unifly devices list
 
 Those variables work with no config file. `UNIFI_USERNAME` and `UNIFI_PASSWORD` do not: they fill in a saved Username/Password or Hybrid profile. When you pass both an API key and a controller address, unifly connects in API Key mode and ignores any saved login.
 
-{% mermaid() %}
+{% <mermaid> %}
 graph LR
 A["CLI Flags"] -->|highest| RESULT["Final Value"]
 B["Environment Variables"] -->|medium| RESULT
@@ -145,7 +145,7 @@ C["Config File"] -->|lowest| RESULT
     style B fill:#f1fa8c,color:#0a0a0f
     style C fill:#80ffea,color:#0a0a0f
 
-{% end %}
+{% </mermaid> %}
 
 CLI flags override environment variables, which generally override profile values. For session logins, the saved username takes precedence over `UNIFI_USERNAME`, while `UNIFI_PASSWORD` overrides the saved password.
 
@@ -175,9 +175,9 @@ UNIFI_TOTP=$(op read "op://Personal/UniFi/one-time password?attribute=otp") \
 
 A one-off code (`--totp`, `UNIFI_TOTP`, or `totp_env`) serves a single login. When a profile has both, the one-off code is used for the first login and `totp_command` for every later one. A session with only a one-off code cannot renew itself, so the TUI loses session-backed features (events, health, client details) once its cookie expires.
 
-{% tip() %}
+{% <tip> %}
 `totp_env` and `totp_command` must be edited directly in `config.toml`. Neither is supported by `unifly config set` yet.
-{% end %}
+{% </tip> %}
 
 ## Next Steps
 

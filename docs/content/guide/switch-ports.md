@@ -137,9 +137,9 @@ unifly devices ports-export <SWITCH> --with-clients \
 git diff ports/<SWITCH>.jsonc
 ```
 
-{% tip() %}
+{% <tip> %}
 If you script against the export, match on the `// last-seen ` prefix, which always ends in a single space.
-{% end %}
+{% </tip> %}
 
 ## Authentication
 
