@@ -644,12 +644,24 @@ pub struct VoucherResponse {
 #[serde(rename_all = "camelCase")]
 pub struct VoucherCreateRequest {
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub count: Option<i32>,
     pub time_limit_minutes: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub authorized_guest_limit: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub data_usage_limit_m_bytes: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rx_rate_limit_kbps: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tx_rate_limit_kbps: Option<i64>,
+}
+
+/// What creating vouchers returns: the new ones, under one key.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoucherCreationResult {
+    pub vouchers: Vec<VoucherResponse>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
