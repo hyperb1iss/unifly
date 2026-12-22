@@ -65,7 +65,7 @@ pub struct ApplyPortEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tagged_all: Option<bool>,
 
-    /// PoE mode. Accepts `"on"`, `"off"`, `"auto"`, `"pasv24"`,
+    /// PoE mode. Accepts `"on"`, `"off"`, `"auto"`, `"pasv24"` (or `"passive24v"`),
     /// `"passthrough"`. (`"on"` maps to `PoeMode::Auto` — same as the
     /// `--poe` CLI flag.)
     #[serde(default, skip_serializing_if = "Option::is_none")]

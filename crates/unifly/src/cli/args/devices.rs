@@ -230,6 +230,8 @@ pub enum PortModeArg {
 pub enum PoeArg {
     Off,
     Auto,
+    /// `devices ports` shows this one as `passive24v`.
+    #[value(alias = "passive24v")]
     Pasv24,
     Passthrough,
 }

@@ -58,7 +58,7 @@ is true or `connections` lists something they did not mention.
   omitted tag list keeps an existing trunk's list; a new trunk needs a list or
   `"tagged_all": true`. An empty array clears the list.
 - PoE is `auto`, `off`, `pasv24`, or `passthrough`; `auto` is the "on" setting.
-  Output spells passive PoE `passive24v`.
+  Output spells passive PoE `passive24v`, which writes accept too.
 - A file changes only the ports it lists, each by `index`. `"reset": true` (or
   `--reset`) removes a port's override.
 
