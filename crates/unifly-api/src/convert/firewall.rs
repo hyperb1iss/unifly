@@ -225,17 +225,21 @@ fn convert_source_traffic_filter(f: &integration_types::SourceTrafficFilter) -> 
                 ports: port_filter.as_ref().map(convert_port_filter),
             }
         }
-        S::VpnServer { .. } => TrafficFilter::Other {
+        S::VpnServer { port_filter, .. } => TrafficFilter::Other {
             raw_type: "VPN_SERVER".into(),
+            ports: port_filter.as_ref().map(convert_port_filter),
         },
-        S::SiteToSiteVpnTunnel { .. } => TrafficFilter::Other {
+        S::SiteToSiteVpnTunnel { port_filter, .. } => TrafficFilter::Other {
             raw_type: "SITE_TO_SITE_VPN_TUNNEL".into(),
+            ports: port_filter.as_ref().map(convert_port_filter),
         },
-        S::Ipv6Iid { .. } => TrafficFilter::Other {
+        S::Ipv6Iid { port_filter, .. } => TrafficFilter::Other {
             raw_type: "IPV6_IID".into(),
+            ports: port_filter.as_ref().map(convert_port_filter),
         },
         S::Unknown => TrafficFilter::Other {
             raw_type: "UNKNOWN".into(),
+            ports: None,
         },
     }
 }
@@ -303,17 +307,21 @@ fn convert_dest_traffic_filter(f: &integration_types::DestTrafficFilter) -> Traf
                 ports: port_filter.as_ref().map(convert_port_filter),
             }
         }
-        D::VpnServer { .. } => TrafficFilter::Other {
+        D::VpnServer { port_filter, .. } => TrafficFilter::Other {
             raw_type: "VPN_SERVER".into(),
+            ports: port_filter.as_ref().map(convert_port_filter),
         },
-        D::SiteToSiteVpnTunnel { .. } => TrafficFilter::Other {
+        D::SiteToSiteVpnTunnel { port_filter, .. } => TrafficFilter::Other {
             raw_type: "SITE_TO_SITE_VPN_TUNNEL".into(),
+            ports: port_filter.as_ref().map(convert_port_filter),
         },
-        D::Ipv6Iid { .. } => TrafficFilter::Other {
+        D::Ipv6Iid { port_filter, .. } => TrafficFilter::Other {
             raw_type: "IPV6_IID".into(),
+            ports: port_filter.as_ref().map(convert_port_filter),
         },
         D::Unknown => TrafficFilter::Other {
             raw_type: "UNKNOWN".into(),
+            ports: None,
         },
     }
 }
@@ -405,6 +413,40 @@ impl From<integration_types::FirewallZoneResponse> for FirewallZone {
 
 // ── ACL Rule ─────────────────────────────────────────────────────
 
+fn acl_endpoint_summary(endpoint: &serde_json::Value) -> String {
+    fn values(items: &serde_json::Value) -> String {
+        let Some(items) = items.as_array() else {
+            return "unknown".into();
+        };
+        items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .map_or_else(|| item.to_string(), str::to_owned)
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+    let selector = match endpoint["type"].as_str() {
+        Some("NETWORKS") => format!("Networks {}", values(&endpoint["networkIds"])),
+        Some("IP_ADDRESSES_OR_SUBNETS") => values(&endpoint["ipAddressesOrSubnets"]),
+        Some("MAC_ADDRESSES") => {
+            let addresses = values(&endpoint["macAddresses"]);
+            return endpoint["prefixLength"].as_u64().map_or_else(
+                || addresses.clone(),
+                |prefix| format!("{addresses} (prefix {prefix})"),
+            );
+        }
+        Some("PORTS") => return format!("Ports {}", values(&endpoint["portFilter"])),
+        _ => return "Unknown filter".into(),
+    };
+    if endpoint["portFilter"].is_array() {
+        format!("{selector} ports {}", values(&endpoint["portFilter"]))
+    } else {
+        selector
+    }
+}
+
 impl From<integration_types::AclRuleResponse> for AclRule {
     fn from(r: integration_types::AclRuleResponse) -> Self {
         let rule_type = match r.rule_type.as_str() {
@@ -424,8 +466,13 @@ impl From<integration_types::AclRuleResponse> for AclRule {
             index: Some(r.index),
             rule_type,
             action,
-            source_summary: None,
-            destination_summary: None,
+            source_summary: r.source_filter.as_ref().map(acl_endpoint_summary),
+            destination_summary: r.destination_filter.as_ref().map(acl_endpoint_summary),
+            source_filter: r.source_filter,
+            destination_filter: r.destination_filter,
+            enforcing_device_filter: r.enforcing_device_filter,
+            protocol_filter: r.extra.get("protocolFilter").cloned(),
+            network_id_filter: r.extra.get("networkIdFilter").cloned(),
             origin: origin_from_metadata(&r.metadata),
             source: DataSource::IntegrationApi,
         }

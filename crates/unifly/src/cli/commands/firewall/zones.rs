@@ -77,6 +77,13 @@ pub(super) async fn handle(
             Ok(())
         }
 
+        FirewallZonesCommand::Refs { id } => {
+            use super::super::policy_refs::{self, Target};
+            let records = controller.fetch_firewall_zones().await?;
+            let target = util::lookup::resolve(&records, &id)?;
+            policy_refs::show(controller, Target::Zone(&target.id), global).await
+        }
+
         FirewallZonesCommand::Create {
             name,
             networks,

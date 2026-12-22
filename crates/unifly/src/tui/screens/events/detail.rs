@@ -3,7 +3,7 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
-use chrono::{Local, Utc};
+use jiff::{Timestamp, tz::TimeZone};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -47,13 +47,13 @@ impl EventsScreen {
         let plain = Style::default().fg(theme::text_primary());
         let muted = Style::default().fg(theme::text_muted());
 
-        let local = event.timestamp.with_timezone(&Local);
-        let elapsed = Utc::now().signed_duration_since(event.timestamp);
+        let local = TimeZone::system().to_datetime(event.timestamp);
+        let elapsed = Timestamp::now().duration_since(event.timestamp);
         let mut lines = vec![
             Line::from(vec![
                 label("Time"),
-                Span::styled(local.format("%Y-%m-%d %H:%M:%S").to_string(), plain),
-                Span::styled(format!("  {}", age(elapsed.num_seconds())), muted),
+                Span::styled(local.strftime("%Y-%m-%d %H:%M:%S").to_string(), plain),
+                Span::styled(format!("  {}", age(elapsed.as_secs())), muted),
             ]),
             Line::from(vec![
                 label("Category"),

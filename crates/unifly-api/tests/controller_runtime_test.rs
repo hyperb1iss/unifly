@@ -285,7 +285,7 @@ fn api_key_event_envelope() -> serde_json::Value {
         "_id": "evt-api-key-1",
         "key": "EVT_GW_Connected",
         "msg": "Gateway connected",
-        "datetime": chrono::Utc::now().to_rfc3339(),
+        "datetime": jiff::Timestamp::now().to_string(),
         "subsystem": "device",
         "site_id": LEGACY_SITE_ID,
     }]))
@@ -1079,7 +1079,7 @@ async fn full_refresh_does_not_rebroadcast_duplicate_legacy_events() {
             "_id": "evt-1",
             "key": "EVT_TEST",
             "msg": "Switch lost contact",
-            "datetime": chrono::Utc::now().to_rfc3339(),
+            "datetime": jiff::Timestamp::now().to_string(),
             "subsystem": "device",
             "site_id": LEGACY_SITE_ID,
         }])),

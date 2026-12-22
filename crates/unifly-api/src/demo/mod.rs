@@ -29,7 +29,7 @@ mod tests;
 
 use std::sync::{Mutex, PoisonError};
 
-use chrono::Utc;
+use jiff::Timestamp;
 
 use fleet::Fleet;
 use sim::Simulation;
@@ -67,7 +67,7 @@ pub(crate) struct DemoRuntime {
 
 impl DemoRuntime {
     pub(crate) fn new(options: DemoFleetOptions) -> Self {
-        let fleet = Fleet::generate(options.seed, Utc::now());
+        let fleet = Fleet::generate(options.seed, Timestamp::now());
         Self {
             seed: options.seed,
             sim: Mutex::new(Simulation::new(fleet)),

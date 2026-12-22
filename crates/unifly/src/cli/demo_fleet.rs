@@ -10,8 +10,8 @@
 //! than print real data under a setting that promises otherwise. The demo
 //! fleet is synthetic already and needs no sanitizing.
 
-use chrono::{DateTime, Utc};
 use clap::ArgMatches;
+use jiff::Timestamp;
 use unifly_api::{Controller, DEFAULT_DEMO_SEED, DemoFleetOptions};
 
 use crate::cli::args::GlobalOpts;
@@ -46,6 +46,7 @@ pub const SUPPORTED: &[&str] = &[
     "firewall policies get",
     "firewall zones list",
     "firewall zones get",
+    "firewall zones refs",
     "nat policies list",
     "nat policies get",
     "acl list",
@@ -68,8 +69,8 @@ const OBSERVED_AT_SECS: i64 = 1_773_847_800;
 /// records, such as the `// last-seen` markers of `ports-export
 /// --with-clients`. The fleet's own clock starts at launch, so a fixed
 /// stamp is what lets the same seed export the same bytes on every run.
-pub fn observed_at() -> DateTime<Utc> {
-    DateTime::from_timestamp(OBSERVED_AT_SECS, 0).unwrap_or_default()
+pub fn observed_at() -> Timestamp {
+    Timestamp::from_second(OBSERVED_AT_SECS).unwrap_or_default()
 }
 
 /// The subcommand path a parse resolved to, with aliases canonicalized
@@ -200,7 +201,7 @@ mod tests {
     #[test]
     fn observed_at_is_the_fixed_reference_instant() {
         assert_eq!(
-            observed_at().format("%Y-%m-%dT%H:%MZ").to_string(),
+            observed_at().strftime("%Y-%m-%dT%H:%MZ").to_string(),
             "2026-03-18T15:30Z"
         );
     }

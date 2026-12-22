@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::Value;
 use unifly_api::model::WirelessInfo;
@@ -20,8 +20,10 @@ const ROAM_LIMIT: u32 = 1_000;
 pub(crate) struct Diagnosis {
     site: String,
     pub mac: MacAddress,
-    since: DateTime<Utc>,
-    observed_at: DateTime<Utc>,
+    #[serde(serialize_with = "unifly_api::model::timestamp::serialize")]
+    since: Timestamp,
+    #[serde(serialize_with = "unifly_api::model::timestamp::serialize")]
+    observed_at: Timestamp,
     current: Option<Current>,
     timeline: Vec<Observation>,
     unavailable_sources: Vec<String>,
@@ -33,7 +35,8 @@ pub(crate) struct Diagnosis {
 struct Current {
     name: Option<String>,
     addresses: Vec<IpAddr>,
-    connected_at: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "unifly_api::model::timestamp::optional")]
+    connected_at: Option<Timestamp>,
     #[serde(flatten)]
     link: Link,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -43,7 +46,8 @@ struct Current {
 #[derive(Debug, Default, Serialize)]
 struct Link {
     #[serde(skip_serializing_if = "Option::is_none")]
-    observed_at: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "unifly_api::model::timestamp::optional")]
+    observed_at: Option<Timestamp>,
     uplink: Option<String>,
     via: Option<String>,
     switch_port: Option<u32>,
@@ -52,7 +56,8 @@ struct Link {
 
 #[derive(Debug, Serialize)]
 struct Observation {
-    timestamp: DateTime<Utc>,
+    #[serde(serialize_with = "unifly_api::model::timestamp::serialize")]
+    timestamp: Timestamp,
     source: &'static str,
     event_type: String,
     client_mac: Option<MacAddress>,
@@ -179,7 +184,7 @@ pub(crate) async fn collect(
     hours: u32,
     sanitizer: Option<&Sanitizer>,
 ) -> Diagnosis {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let clients = controller.clients_snapshot();
     let devices = controller.devices_snapshot();
     let client = clients.iter().find(|c| c.mac == mac);
@@ -213,9 +218,9 @@ pub(crate) async fn collect(
         mac,
         observed_at: now,
         since: now
-            .checked_sub_signed(Duration::hours(i64::from(hours)))
-            .unwrap_or(DateTime::UNIX_EPOCH)
-            .max(DateTime::UNIX_EPOCH),
+            .checked_sub(SignedDuration::from_hours(i64::from(hours)))
+            .unwrap_or(Timestamp::UNIX_EPOCH)
+            .max(Timestamp::UNIX_EPOCH),
         current,
         timeline: Vec::new(),
         unavailable_sources: Vec::new(),
@@ -242,7 +247,7 @@ pub(crate) async fn collect(
     {
         let mut parts = vec![format!(
             "Link last observed {} UTC",
-            at.format("%Y-%m-%d %H:%M:%S")
+            at.strftime("%Y-%m-%d %H:%M:%S")
         )];
         last.append_fields(&mut parts);
         report.gaps.push(parts.join(" · "));
@@ -340,7 +345,9 @@ impl Diagnosis {
         let mut missing = 0;
         let mut oldest = self.observed_at;
         for row in rows {
-            let Some(timestamp) = roam_millis(row).and_then(DateTime::from_timestamp_millis) else {
+            let Some(timestamp) =
+                roam_millis(row).and_then(|ms| Timestamp::from_millisecond(ms).ok())
+            else {
                 missing += 1;
                 continue;
             };
@@ -403,8 +410,8 @@ impl Diagnosis {
             ),
             format!(
                 "History · {} to {} UTC",
-                self.since.format("%Y-%m-%d %H:%M"),
-                self.observed_at.format("%Y-%m-%d %H:%M")
+                self.since.strftime("%Y-%m-%d %H:%M"),
+                self.observed_at.strftime("%Y-%m-%d %H:%M")
             ),
         ];
         lines.extend(self.gaps.iter().cloned());
@@ -426,7 +433,7 @@ impl Diagnosis {
                 .map_or_else(String::new, |mac| format!(" [{mac}]"));
             lines.push(format!(
                 "{} · {} · {}{peer} {}{device}",
-                item.timestamp.format("%m-%d %H:%M:%S"),
+                item.timestamp.strftime("%m-%d %H:%M:%S"),
                 item.source,
                 item.event_type,
                 item.message
@@ -444,11 +451,11 @@ impl Diagnosis {
     }
 }
 
-fn prior_window(event: &Event) -> std::ops::RangeInclusive<DateTime<Utc>> {
+fn prior_window(event: &Event) -> std::ops::RangeInclusive<Timestamp> {
     event
         .timestamp
-        .checked_sub_signed(Duration::seconds(30))
-        .unwrap_or(DateTime::<Utc>::MIN_UTC)..=event.timestamp
+        .checked_sub(SignedDuration::from_secs(30))
+        .unwrap_or(Timestamp::MIN)..=event.timestamp
 }
 
 fn same_device(a: &Event, b: &Event) -> bool {
@@ -518,11 +525,11 @@ mod tests {
     use serde_json::json;
 
     fn fixture() -> Diagnosis {
-        let observed_at = DateTime::from_timestamp(1_800_000_000, 0).expect("fixture timestamp");
+        let observed_at = Timestamp::from_second(1_800_000_000).expect("fixture timestamp");
         Diagnosis {
             site: "studio".into(),
             mac: MacAddress::new("02:00:00:00:00:01"),
-            since: observed_at - Duration::hours(24),
+            since: observed_at - SignedDuration::from_hours(24),
             observed_at,
             current: None,
             timeline: vec![],
@@ -542,7 +549,7 @@ mod tests {
                 "CLIENT_DISCONNECTED_WIRELESS"
             };
             serde_json::from_value(json!({
-                "timestamp":report.observed_at - Duration::seconds(60-offset),
+                "timestamp":report.observed_at - SignedDuration::from_secs(60-offset),
                 "category":"Device","severity":"Warning","event_type":key,
                 "message":"link changed", "device_mac":format!("02:00:00:00:10:{ap:02}"),
                 "site_id":site, "client_mac":(client!=0).then(||format!("02:00:00:00:00:{client:02}"))
@@ -580,9 +587,9 @@ mod tests {
             },
         );
         report.roams(&[
-            json!({"timestamp":report.since.timestamp()-1}),
-            json!({"timestamp":report.observed_at.timestamp_millis()+1}),
-            json!({"time":report.since.timestamp(),"key":"CLIENT_ROAMED","from_ap":"east","to_ap":"west"})
+            json!({"timestamp":report.since.as_second()-1}),
+            json!({"timestamp":report.observed_at.as_millisecond()+1}),
+            json!({"time":report.since.as_second(),"key":"CLIENT_ROAMED","from_ap":"east","to_ap":"west"})
         ],None);
         let json = serde_json::to_value(&report).expect("serialize");
         assert!(json["current"].is_null());
@@ -621,7 +628,7 @@ mod tests {
         assert_eq!(moved.link.uplink.as_deref(), Some("ap-beacon"));
         assert!(moved.link.wireless.is_none());
         client.uplink_device_mac = Some(ap("ap-beacon").mac.clone());
-        client.link_last_observed_at = Some(Utc::now() - Duration::minutes(7));
+        client.link_last_observed_at = Some(Timestamp::now() - SignedDuration::from_mins(7));
         let retained = Current::new(&client, &devices);
         let json = serde_json::to_value(&retained).expect("report");
         assert_eq!(json["uplink"], "ap-beacon");

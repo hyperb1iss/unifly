@@ -2,7 +2,7 @@
 
 use std::f64::consts::TAU;
 
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
 
 use super::{Burst, Simulation};
@@ -110,7 +110,7 @@ impl Simulation {
 
     /// CPU, memory, load, uptime, client counts, uplink throughput, and
     /// radio utilization for every device.
-    pub(super) fn update_devices(&mut self, now: DateTime<Utc>) {
+    pub(super) fn update_devices(&mut self, now: Timestamp) {
         let t = from_u64(self.tick);
         let clients = &self.fleet.clients;
         let count = self.fleet.devices.len();
@@ -221,7 +221,7 @@ impl Simulation {
                     "xput_down": self.speed_test.down_mbps,
                     "speedtest_status": "Success",
                     "speedtest_ping": self.speed_test.ping_ms,
-                    "speedtest_lastrun": self.speed_test.ran_at.timestamp(),
+                    "speedtest_lastrun": self.speed_test.ran_at.as_second(),
                 }),
                 ..summary("www", "ok", None, None, (wan_tx, wan_rx))
             },
@@ -258,7 +258,7 @@ impl Simulation {
 
 /// Fold one tick into a device's stats: CPU, a slow memory drift, load
 /// averages eased toward the CPU level, uptime, and heartbeat.
-fn tick_stats(stats: &mut DeviceStats, cpu: f64, cores: f64, t: f64, now: DateTime<Utc>) {
+fn tick_stats(stats: &mut DeviceStats, cpu: f64, cores: f64, t: f64, now: Timestamp) {
     stats.cpu_utilization_pct = Some(cpu);
     let memory = stats.memory_utilization_pct.unwrap_or(50.0);
     stats.memory_utilization_pct = Some((memory + 0.04 * (t / 90.0).sin()).clamp(20.0, 90.0));
@@ -273,7 +273,7 @@ fn tick_stats(stats: &mut DeviceStats, cpu: f64, cores: f64, t: f64, now: DateTi
     }
     stats.uptime_secs = Some(stats.uptime_secs.unwrap_or(0) + 1);
     stats.last_heartbeat = Some(now);
-    stats.next_heartbeat = Some(now + chrono::Duration::seconds(10));
+    stats.next_heartbeat = Some(now + SignedDuration::from_secs(10));
 }
 
 fn summary(

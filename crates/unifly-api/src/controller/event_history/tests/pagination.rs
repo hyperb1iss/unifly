@@ -150,7 +150,7 @@ async fn repeated_legacy_firewall_pages_stop_after_two_reads() {
         .expect(1)
         .mount(&server)
         .await;
-    let timestamp = Utc::now().timestamp_millis() - 1000;
+    let timestamp = Timestamp::now().as_millisecond() - 1000;
     let rows: Vec<_> = (0..1000)
         .map(|index| json!({"_id": format!("block-{index}"), "time": timestamp, "key": "EVT_GW_FirewallBlock"}))
         .collect();
@@ -275,7 +275,7 @@ async fn http_200_not_found_envelope_selects_legacy() {
         .and(path(LEGACY))
         .respond_with(ResponseTemplate::new(200).set_body_json(
             json!({"meta": {"rc": "ok"}, "data": [
-                {"_id": "legacy", "time": Utc::now().timestamp_millis() - 1000}
+                {"_id": "legacy", "time": Timestamp::now().as_millisecond() - 1000}
             ]}),
         ))
         .expect(1)

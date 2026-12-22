@@ -58,6 +58,7 @@ pub use auth::{AuthStrategy, ControllerPlatform, Credentials};
 pub use error::Error;
 pub use integration::IntegrationClient;
 pub use integration::types as integration_types;
+pub use jiff::{SignedDuration, Timestamp};
 pub use session::models as session_models;
 pub use session::{SessionClient, TotpProvider};
 pub use site_manager::SiteManagerClient;
@@ -66,7 +67,7 @@ pub use transport::{TlsMode, TransportConfig};
 
 // ── Domain re-exports ────────────────────────────────────────────
 pub use command::requests::*;
-pub use command::{Command, CommandResult};
+pub use command::{ChangePreview, Command, CommandResult};
 pub use config::{AuthCredentials, ControllerConfig, TlsVerification};
 pub use controller::{
     ApplyPortsSummary, ConnectionState, Controller, EventHistoryQuery, PortProfileUpdate,

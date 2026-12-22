@@ -5,6 +5,7 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use unifly_api::Event;
+use unifly_api::model::timestamp::unix_millis;
 
 /// What makes two deliveries the same event. The controller replays its
 /// backlog on every connect, and a history load overlaps the live feed,
@@ -28,7 +29,7 @@ impl EventKey {
         match &event.id {
             Some(id) => Self::Id(id.to_string()),
             None => Self::Content {
-                at: event.timestamp.timestamp_millis(),
+                at: unix_millis(event.timestamp),
                 event_type: event.event_type.clone(),
                 message: event.message.clone(),
                 device: event.device_mac.as_ref().map(ToString::to_string),
@@ -161,6 +162,13 @@ pub(in crate::tui::screens) mod tests {
             }))
             .expect("event fixture should deserialize"),
         )
+    }
+
+    /// Identical events without a controller id, distinguished only by time.
+    pub(in crate::tui::screens::events) fn idless_at(timestamp: &str) -> Arc<Event> {
+        let mut event = event_at(0, None);
+        Arc::make_mut(&mut event).timestamp = timestamp.parse().expect("timestamp");
+        event
     }
 
     pub(in crate::tui::screens) fn event(minute: u32) -> Arc<Event> {

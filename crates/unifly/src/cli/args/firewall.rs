@@ -135,15 +135,24 @@ pub enum FirewallPoliciesCommand {
         #[arg(long, value_delimiter = ',')]
         states: Option<Vec<String>>,
 
-        /// IP version: IPV4_ONLY, IPV6_ONLY, IPV4_AND_IPV6
+        /// IP version: IPV4, IPV6, IPV4_AND_IPV6
         #[arg(long)]
         ip_version: Option<String>,
 
         /// Create from JSON file (complex policies)
-        #[arg(long, short = 'F', conflicts_with_all = &["name", "action", "source_zone", "dest_zone"])]
+        #[arg(long, short = 'F', conflicts_with_all = &[
+            "name", "action", "source_zone", "dest_zone", "enabled", "logging", "description",
+            "allow_return_traffic", "src_network", "src_ip", "src_port", "dst_network", "dst_ip",
+            "dst_port", "src_port_group", "dst_port_group", "src_address_group", "dst_address_group",
+            "states", "ip_version",
+        ])]
         from_file: Option<PathBuf>,
 
-        /// Place policy after system-defined rules (index ~40000 instead of ~10000)
+        /// Preview the policy without creating or reordering it
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Move the new policy after system-defined rules in a separate request
         #[arg(long)]
         after_system: bool,
     },
@@ -205,13 +214,21 @@ pub enum FirewallPoliciesCommand {
         #[arg(long, value_delimiter = ',')]
         states: Option<Vec<String>>,
 
-        /// IP version: IPV4_ONLY, IPV6_ONLY, IPV4_AND_IPV6
+        /// IP version: IPV4, IPV6, IPV4_AND_IPV6
         #[arg(long)]
         ip_version: Option<String>,
 
-        /// Load full payload from JSON file
-        #[arg(long, short = 'F')]
+        /// Load changes from a JSON file
+        #[arg(long, short = 'F', conflicts_with_all = &[
+            "allow_return_traffic", "src_network", "src_ip", "src_port", "dst_network", "dst_ip",
+            "dst_port", "src_port_group", "dst_port_group", "src_address_group", "dst_address_group",
+            "states", "ip_version",
+        ])]
         from_file: Option<PathBuf>,
+
+        /// Read the current policy and preview the replacement without writing it
+        #[arg(long)]
+        dry_run: bool,
     },
 
     /// Patch a firewall policy (enabled, logging, or flow reporting)
@@ -286,6 +303,12 @@ pub enum FirewallZonesCommand {
 
     /// Get a specific firewall zone
     Get {
+        /// Zone ID (UUID) or name
+        id: String,
+    },
+
+    /// Show firewall policies that reference this zone
+    Refs {
         /// Zone ID (UUID) or name
         id: String,
     },

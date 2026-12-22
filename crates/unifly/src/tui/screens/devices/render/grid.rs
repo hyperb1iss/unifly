@@ -244,18 +244,16 @@ pub fn note(frame: &mut Frame, area: Rect, text: &str) {
 }
 
 /// A timestamp in the terminal's own time zone.
-pub fn local_time(time: chrono::DateTime<chrono::Utc>) -> String {
-    time.with_timezone(&chrono::Local)
-        .format("%Y-%m-%d %H:%M")
+pub fn local_time(time: jiff::Timestamp) -> String {
+    jiff::tz::TimeZone::system()
+        .to_datetime(time)
+        .strftime("%Y-%m-%d %H:%M")
         .to_string()
 }
 
 /// How long ago `time` was, such as `4h 23m ago`.
-pub fn ago(time: chrono::DateTime<chrono::Utc>) -> String {
-    let secs = chrono::Utc::now()
-        .signed_duration_since(time)
-        .num_seconds()
-        .max(0);
+pub fn ago(time: jiff::Timestamp) -> String {
+    let secs = jiff::Timestamp::now().duration_since(time).as_secs().max(0);
     let secs = u64::try_from(secs).unwrap_or_default();
     if secs < 60 {
         return "just now".into();

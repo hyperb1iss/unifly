@@ -16,6 +16,12 @@ pub(super) struct AclRow {
     rule_type: String,
     #[tabled(rename = "Action")]
     action: String,
+    #[tabled(rename = "Source")]
+    source: String,
+    #[tabled(rename = "Destination")]
+    destination: String,
+    #[tabled(rename = "Scope")]
+    scope: String,
     #[tabled(rename = "Enabled")]
     enabled: String,
 }
@@ -26,6 +32,9 @@ pub(super) fn acl_row(rule: &Arc<AclRule>, painter: &output::Painter) -> AclRow 
         name: painter.name(&rule.name),
         rule_type: painter.muted(&format!("{:?}", rule.rule_type)),
         action: painter.action(&format!("{:?}", rule.action)),
+        source: rule.source_summary.as_deref().unwrap_or("Any").into(),
+        destination: rule.destination_summary.as_deref().unwrap_or("Any").into(),
+        scope: rule.scope_summary(),
         enabled: painter.enabled(rule.enabled),
     }
 }
@@ -37,10 +46,14 @@ pub(super) fn detail(rule: &Arc<AclRule>) -> String {
         format!("Enabled: {}", rule.enabled),
         format!("Type:    {:?}", rule.rule_type),
         format!("Action:  {:?}", rule.action),
-        format!("Source:  {}", rule.source_summary.as_deref().unwrap_or("-")),
+        format!("Scope:   {}", rule.scope_summary()),
+        format!(
+            "Source:  {}",
+            rule.source_summary.as_deref().unwrap_or("Any")
+        ),
         format!(
             "Dest:    {}",
-            rule.destination_summary.as_deref().unwrap_or("-")
+            rule.destination_summary.as_deref().unwrap_or("Any")
         ),
     ]
     .join("\n")

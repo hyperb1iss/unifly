@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info};
@@ -111,7 +111,7 @@ impl Controller {
             return Err(CoreError::ControllerDisconnected);
         }
         let (result, delta, config) = runtime.with(|sim| {
-            sim.apply_command(command, Utc::now())
+            sim.apply_command(command, Timestamp::now())
                 .map(|(result, delta)| {
                     let config = delta.config_changed.then(|| sim.config_snapshot());
                     (result, delta, config)
@@ -137,8 +137,8 @@ impl Controller {
         if self.inner.task_handles.lock().await.is_empty() {
             return Err(CoreError::ControllerDisconnected);
         }
-        let delta =
-            runtime.with(|sim| sim.apply_port_update(device_mac, port_idx, update, Utc::now()))?;
+        let delta = runtime
+            .with(|sim| sim.apply_port_update(device_mac, port_idx, update, Timestamp::now()))?;
         apply_delta(&self.inner.store, &self.inner.event_tx, delta);
         Ok(())
     }
@@ -159,7 +159,7 @@ async fn simulation_task(
             biased;
             () = cancel.cancelled() => break,
             _ = ticker.tick() => {
-                let delta = runtime.with(|sim| sim.step(Utc::now()));
+                let delta = runtime.with(|sim| sim.step(Timestamp::now()));
                 apply_delta(&store, &events, delta);
             }
         }
@@ -213,7 +213,7 @@ fn apply_delta(store: &DataStore, events: &broadcast::Sender<Arc<Event>>, delta:
     }
 
     if !delta.events.is_empty() {
-        store.mark_ws_event(Utc::now());
+        store.mark_ws_event(Timestamp::now());
         for event in delta.events {
             let _ = events.send(Arc::new(event));
         }

@@ -6,7 +6,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use tokio::sync::watch;
 
 use super::collection::EntityCollection;
@@ -40,8 +40,8 @@ pub struct DataStore {
     // These senders are created without a receiver, and `send` discards
     // the value when nobody is subscribed. Publish with `send_replace`.
     pub(crate) site_health: watch::Sender<Arc<Vec<HealthSummary>>>,
-    pub(crate) last_full_refresh: watch::Sender<Option<DateTime<Utc>>>,
-    pub(crate) last_ws_event: watch::Sender<Option<DateTime<Utc>>>,
+    pub(crate) last_full_refresh: watch::Sender<Option<Timestamp>>,
+    pub(crate) last_ws_event: watch::Sender<Option<Timestamp>>,
     /// Events handed to subscribers straight off the live stream, which no
     /// refresh has stored yet.
     live_events: Mutex<RecentKeys>,
@@ -270,15 +270,15 @@ impl DataStore {
 
     // ── Metadata ─────────────────────────────────────────────────────
 
-    pub fn last_full_refresh(&self) -> Option<DateTime<Utc>> {
+    pub fn last_full_refresh(&self) -> Option<Timestamp> {
         *self.last_full_refresh.borrow()
     }
 
-    pub fn last_ws_event(&self) -> Option<DateTime<Utc>> {
+    pub fn last_ws_event(&self) -> Option<Timestamp> {
         *self.last_ws_event.borrow()
     }
 
-    pub(crate) fn mark_ws_event(&self, timestamp: DateTime<Utc>) {
+    pub(crate) fn mark_ws_event(&self, timestamp: Timestamp) {
         self.last_ws_event.send_replace(Some(timestamp));
     }
 
@@ -307,8 +307,8 @@ impl DataStore {
     }
 
     /// How long ago the last full refresh occurred, or `None` if never refreshed.
-    pub fn data_age(&self) -> Option<chrono::Duration> {
-        self.last_full_refresh().map(|t| Utc::now() - t)
+    pub fn data_age(&self) -> Option<SignedDuration> {
+        self.last_full_refresh().map(|t| Timestamp::now() - t)
     }
 }
 
@@ -320,14 +320,14 @@ impl Default for DataStore {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     use super::DataStore;
 
     #[test]
     fn ws_event_mark_is_kept_without_subscribers() {
         let store = DataStore::new();
-        let seen = Utc::now();
+        let seen = Timestamp::now();
 
         store.mark_ws_event(seen);
 

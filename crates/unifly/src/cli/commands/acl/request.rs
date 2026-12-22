@@ -1,185 +1,144 @@
-use unifly_api::{CreateAclRuleRequest, EntityId, UpdateAclRuleRequest, model::FirewallAction};
+use unifly_api::model::{AclAction as Action, AclRuleType as Kind};
+use unifly_api::{
+    AclDeviceFilter, AclEndpoint, AclProtocol, CreateAclRuleRequest, UpdateAclRuleRequest,
+};
+use uuid::Uuid;
 
-use crate::cli::args::{AclAction, AclRuleType};
+use crate::cli::args::{AclAction, AclCreateArgs, AclRuleType, AclScope, AclUpdateArgs};
+use crate::cli::commands::util;
 use crate::cli::error::CliError;
 
-fn acl_rule_type_name(rule_type: &AclRuleType) -> &'static str {
-    match rule_type {
-        AclRuleType::Ipv4 => "IP",
-        AclRuleType::Mac => "MAC",
-    }
-}
-
-fn map_acl_action(action: &AclAction) -> FirewallAction {
+fn action(action: AclAction) -> Action {
     match action {
-        AclAction::Allow => FirewallAction::Allow,
-        AclAction::Block => FirewallAction::Block,
+        AclAction::Allow => Action::Allow,
+        AclAction::Block => Action::Block,
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn build_acl_create_request(
-    name: Option<String>,
-    rule_type: Option<AclRuleType>,
-    action: Option<AclAction>,
-    source_zone: Option<String>,
-    dest_zone: Option<String>,
-    protocol: Option<String>,
-    source_port: Option<String>,
-    destination_port: Option<String>,
-) -> Result<CreateAclRuleRequest, CliError> {
-    let name = name.ok_or_else(|| CliError::Validation {
-        field: "name".into(),
-        reason: "ACL create requires --name".into(),
-    })?;
-    let rule_type = rule_type.ok_or_else(|| CliError::Validation {
-        field: "rule_type".into(),
-        reason: "ACL create requires --rule-type".into(),
-    })?;
-    let action = action.ok_or_else(|| CliError::Validation {
-        field: "action".into(),
-        reason: "ACL create requires --action".into(),
-    })?;
-    let source_zone_id = EntityId::from(source_zone.ok_or_else(|| CliError::Validation {
-        field: "source_zone".into(),
-        reason: "ACL create requires --source-zone".into(),
-    })?);
-    let destination_zone_id = EntityId::from(dest_zone.ok_or_else(|| CliError::Validation {
-        field: "dest_zone".into(),
-        reason: "ACL create requires --dest-zone".into(),
-    })?);
+// On update a port alone changes the constraint, keeping the address selector.
+// On create a port alone is the entire selector.
+fn endpoint(
+    networks: Option<Vec<Uuid>>,
+    ips: Option<Vec<String>>,
+    macs: Option<Vec<String>>,
+    ports: Option<Vec<u16>>,
+    create: bool,
+) -> (Option<AclEndpoint>, Option<Vec<u16>>) {
+    let filter = if let Some(network_ids) = networks {
+        AclEndpoint::Networks {
+            network_ids,
+            port_filter: ports,
+        }
+    } else if let Some(ip_addresses_or_subnets) = ips {
+        AclEndpoint::IpAddressesOrSubnets {
+            ip_addresses_or_subnets,
+            port_filter: ports,
+        }
+    } else if let Some(mac_addresses) = macs {
+        AclEndpoint::MacAddresses {
+            mac_addresses,
+            prefix_length: None,
+        }
+    } else if create {
+        return (
+            ports.map(|port_filter| AclEndpoint::Ports { port_filter }),
+            None,
+        );
+    } else {
+        return (None, ports);
+    };
+    (Some(filter), None)
+}
 
+fn scope(args: AclScope, create: bool) -> UpdateAclRuleRequest {
+    let (source_filter, source_ports) = endpoint(
+        args.source_network,
+        args.source_ip,
+        args.source_mac,
+        args.source_port,
+        create,
+    );
+    let (destination_filter, destination_ports) = endpoint(
+        args.destination_network,
+        args.destination_ip,
+        args.destination_mac,
+        args.destination_port,
+        create,
+    );
+    UpdateAclRuleRequest {
+        source_filter,
+        destination_filter,
+        source_ports,
+        destination_ports,
+        protocol_filter: args.protocol.map(|values| {
+            values
+                .iter()
+                .map(|protocol| {
+                    if protocol.eq_ignore_ascii_case("TCP") {
+                        AclProtocol::Tcp
+                    } else {
+                        AclProtocol::Udp
+                    }
+                })
+                .collect()
+        }),
+        network_id_filter: args.network,
+        enforcing_device_filter: args
+            .device
+            .map(|device_ids| AclDeviceFilter::Devices { device_ids }),
+        ..Default::default()
+    }
+}
+
+pub(super) fn build_acl_create_request(
+    args: AclCreateArgs,
+) -> Result<CreateAclRuleRequest, CliError> {
+    if let Some(path) = args.from_file {
+        return Ok(serde_json::from_value(util::read_json_file(&path)?)?);
+    }
+    let (Some(name), Some(kind), Some(acl_action)) = (args.name, args.rule_type, args.action)
+    else {
+        return Err(CliError::Validation {
+            field: "acl".into(),
+            reason: "ACL create requires --name, --rule-type and --action".into(),
+        });
+    };
+    let filters = scope(args.scope, true);
     Ok(CreateAclRuleRequest {
         name,
-        rule_type: acl_rule_type_name(&rule_type).into(),
-        action: map_acl_action(&action),
-        source_zone_id,
-        destination_zone_id,
+        rule_type: match kind {
+            AclRuleType::Ipv4 => Kind::Ipv4,
+            AclRuleType::Mac => Kind::Mac,
+        },
+        action: action(acl_action),
         description: None,
-        protocol,
-        source_port,
-        destination_port,
-        source_filter: None,
-        destination_filter: None,
-        enforcing_device_filter: None,
         enabled: true,
+        source_filter: filters.source_filter,
+        destination_filter: filters.destination_filter,
+        enforcing_device_filter: filters.enforcing_device_filter,
+        protocol_filter: filters.protocol_filter,
+        network_id_filter: filters.network_id_filter,
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_acl_update_request(
-    name: Option<String>,
-    rule_type: Option<AclRuleType>,
-    action: Option<&AclAction>,
-    source_zone: Option<String>,
-    dest_zone: Option<String>,
-    protocol: Option<String>,
-    source_port: Option<String>,
-    destination_port: Option<String>,
-    enabled: Option<bool>,
+    args: AclUpdateArgs,
 ) -> Result<UpdateAclRuleRequest, CliError> {
-    let update = UpdateAclRuleRequest {
-        name,
-        rule_type: rule_type.map(|kind| acl_rule_type_name(&kind).to_owned()),
-        action: action.map(map_acl_action),
-        enabled,
-        description: None,
-        source_zone_id: source_zone.map(EntityId::from),
-        destination_zone_id: dest_zone.map(EntityId::from),
-        protocol,
-        source_port,
-        destination_port,
-        source_filter: None,
-        destination_filter: None,
-        enforcing_device_filter: None,
-    };
-
-    let has_changes = update.name.is_some()
-        || update.rule_type.is_some()
-        || update.action.is_some()
-        || update.enabled.is_some()
-        || update.source_zone_id.is_some()
-        || update.destination_zone_id.is_some()
-        || update.protocol.is_some()
-        || update.source_port.is_some()
-        || update.destination_port.is_some();
-
-    if has_changes {
-        Ok(update)
+    let update = if let Some(path) = args.from_file {
+        serde_json::from_value(util::read_json_file(&path)?)?
     } else {
-        Err(CliError::Validation {
-            field: "update".into(),
-            reason: "ACL update requires at least one change or --from-file".into(),
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{build_acl_create_request, build_acl_update_request};
-
-    #[test]
-    fn build_acl_create_request_uses_api_rule_type_names() {
-        let create = build_acl_create_request(
-            Some("Block cameras".into()),
-            Some(crate::cli::args::AclRuleType::Mac),
-            Some(crate::cli::args::AclAction::Block),
-            Some("src-zone".into()),
-            Some("dst-zone".into()),
-            Some("TCP".into()),
-            Some("1234".into()),
-            Some("443".into()),
-        )
-        .expect("create request should build");
-
-        assert_eq!(create.rule_type, "MAC");
-        assert_eq!(create.source_zone_id.to_string(), "src-zone");
-        assert_eq!(create.destination_zone_id.to_string(), "dst-zone");
-    }
-
-    #[test]
-    fn build_acl_update_request_accepts_inline_fields() {
-        let update = build_acl_update_request(
-            Some("Updated".into()),
-            Some(crate::cli::args::AclRuleType::Ipv4),
-            Some(&crate::cli::args::AclAction::Allow),
-            Some("src-zone".into()),
-            Some("dst-zone".into()),
-            Some("UDP".into()),
-            Some("53".into()),
-            Some("5353".into()),
-            Some(false),
-        )
-        .expect("update request should build");
-
-        assert_eq!(update.rule_type.as_deref(), Some("IP"));
-        assert_eq!(update.protocol.as_deref(), Some("UDP"));
-        assert_eq!(
-            update
-                .source_zone_id
-                .as_ref()
-                .map(ToString::to_string)
-                .as_deref(),
-            Some("src-zone")
-        );
-        assert_eq!(
-            update
-                .destination_zone_id
-                .as_ref()
-                .map(ToString::to_string)
-                .as_deref(),
-            Some("dst-zone")
-        );
-        assert_eq!(update.enabled, Some(false));
-    }
-
-    #[test]
-    fn build_acl_update_request_rejects_empty_inline_update() {
-        let err = build_acl_update_request(None, None, None, None, None, None, None, None, None)
-            .expect_err("empty update should fail");
-        match err {
-            crate::cli::error::CliError::Validation { field, .. } => assert_eq!(field, "update"),
-            other => panic!("expected validation error, got {other:?}"),
+        UpdateAclRuleRequest {
+            name: args.name,
+            action: args.action.map(action),
+            enabled: args.enabled,
+            ..scope(args.scope, false)
         }
+    };
+    if update == UpdateAclRuleRequest::default() {
+        return Err(CliError::Validation {
+            field: "acl".into(),
+            reason: "ACL update requires at least one change".into(),
+        });
     }
+    Ok(update)
 }

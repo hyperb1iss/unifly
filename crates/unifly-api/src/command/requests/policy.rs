@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::model::{EntityId, FirewallAction};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateFirewallPolicyRequest {
     pub name: String,
     pub action: FirewallAction,
@@ -38,7 +38,14 @@ fn default_true() -> bool {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateFirewallPolicyRequest {
+    /// Edit only the specified parts of the source filter instead of replacing it.
+    #[serde(default)]
+    pub merge_source_filter: bool,
+    /// Edit only the specified parts of the destination filter instead of replacing it.
+    #[serde(default)]
+    pub merge_destination_filter: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -68,7 +75,7 @@ pub struct UpdateFirewallPolicyRequest {
 /// firewall port-group by its `external_id`. Mirrors the controller's
 /// portFilter wire shape.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PortSpec {
     /// Inline port values (single ports or ranges like `"8000-9000"`).
     Values {
@@ -130,7 +137,7 @@ pub enum TrafficFilterSpec {
 /// legacy `port_matching_list` top-level variant carried a port-group
 /// reference; it lowers to `Port { ports: PortSpec::MatchingList { ... } }`.
 #[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum TrafficFilterSpecWire {
     Network {
         network_ids: Vec<String>,
@@ -308,68 +315,6 @@ pub struct UpdateFirewallZoneRequest {
     pub network_ids: Option<Vec<EntityId>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateAclRuleRequest {
-    pub name: String,
-    #[serde(default = "default_acl_rule_type")]
-    pub rule_type: String,
-    pub action: FirewallAction,
-    #[serde(alias = "source_zone")]
-    pub source_zone_id: EntityId,
-    #[serde(alias = "dest_zone")]
-    pub destination_zone_id: EntityId,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub protocol: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", alias = "src_port")]
-    pub source_port: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", alias = "dst_port")]
-    pub destination_port: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_filter: Option<TrafficFilterSpec>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub destination_filter: Option<TrafficFilterSpec>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enforcing_device_filter: Option<Value>,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-}
-
-fn default_acl_rule_type() -> String {
-    "IP".into()
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct UpdateAclRuleRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    pub rule_type: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub action: Option<FirewallAction>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enabled: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", alias = "source_zone")]
-    pub source_zone_id: Option<EntityId>,
-    #[serde(skip_serializing_if = "Option::is_none", alias = "dest_zone")]
-    pub destination_zone_id: Option<EntityId>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub protocol: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", alias = "src_port")]
-    pub source_port: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", alias = "dst_port")]
-    pub destination_port: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_filter: Option<TrafficFilterSpec>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub destination_filter: Option<TrafficFilterSpec>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enforcing_device_filter: Option<Value>,
-}
-
 // ── NAT Policy ──────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -465,10 +410,10 @@ pub struct UpdateFirewallGroupRequest {
 #[cfg(test)]
 mod tests {
     use super::{
-        CreateAclRuleRequest, CreateFirewallGroupRequest, CreateFirewallPolicyRequest, PortSpec,
-        TrafficFilterSpec, UpdateAclRuleRequest, UpdateFirewallGroupRequest,
+        CreateFirewallGroupRequest, CreateFirewallPolicyRequest, PortSpec, TrafficFilterSpec,
+        UpdateFirewallGroupRequest,
     };
-    use crate::model::{FirewallAction, FirewallGroupType};
+    use crate::model::FirewallGroupType;
 
     /// The existing source_filter / destination_filter path must still work
     /// for users who write the full TrafficFilterSpec in their JSON files.
@@ -563,36 +508,6 @@ mod tests {
         };
         assert_eq!(addresses, &["10.0.10.2", "10.0.10.4"]);
         assert_eq!(list_id, "24740a56-9cb9-4890-a5ac-589d30914a55");
-    }
-
-    #[test]
-    fn create_acl_rule_request_defaults_rule_type() {
-        let request: CreateAclRuleRequest = serde_json::from_value(serde_json::json!({
-            "name": "Allow IoT",
-            "action": "Allow",
-            "source_zone_id": "iot",
-            "destination_zone_id": "lan",
-            "enabled": true
-        }))
-        .expect("acl rule request should deserialize");
-
-        assert_eq!(request.rule_type, "IP");
-    }
-
-    #[test]
-    fn update_acl_rule_request_serializes_type_field() {
-        let request = UpdateAclRuleRequest {
-            rule_type: Some("DEVICE".into()),
-            action: Some(FirewallAction::Allow),
-            ..Default::default()
-        };
-
-        let value = serde_json::to_value(&request).expect("acl rule request should serialize");
-        assert_eq!(
-            value.get("type").and_then(serde_json::Value::as_str),
-            Some("DEVICE")
-        );
-        assert_eq!(value.get("rule_type"), None);
     }
 
     /// Firewall-group `--from-file` JSON should accept `members` (mirroring

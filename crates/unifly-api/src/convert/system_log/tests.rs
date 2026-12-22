@@ -118,8 +118,20 @@ fn actor_macs_reject_addresses_and_non_actor_identifiers() {
 }
 
 #[test]
+fn system_log_preserves_unix_milliseconds() {
+    for ms in [-1, 0, 1_700_000_000_123_i64] {
+        let event = Event::try_from(entry(&json!({"timestamp": ms}))).expect("event");
+        assert_eq!(event.timestamp.as_millisecond(), ms);
+    }
+}
+
+#[test]
 fn bad_timestamps_fail_instead_of_becoming_current_time() {
-    assert!(Event::try_from(entry(&json!({"timestamp": i64::MAX}))).is_err());
+    for ms in [i64::MIN, i64::MAX] {
+        assert!(Event::try_from(entry(&json!({"timestamp": ms}))).is_err());
+        let legacy = serde_json::from_value(json!({"_id": "legacy", "time": ms})).expect("legacy");
+        assert!(legacy_history_event(legacy).is_err());
+    }
     let legacy =
         serde_json::from_value(json!({"_id": "legacy", "datetime": "garbage"})).expect("legacy");
     assert!(legacy_history_event(legacy).is_err());
@@ -129,7 +141,7 @@ fn bad_timestamps_fail_instead_of_becoming_current_time() {
         legacy_history_event(legacy)
             .expect("event")
             .timestamp
-            .timestamp_millis(),
+            .as_millisecond(),
         1_793_980_800_000_i64
     );
 }

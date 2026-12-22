@@ -1,4 +1,4 @@
-use chrono::{DateTime, Local, Utc};
+use jiff::{Timestamp, tz::TimeZone};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
@@ -73,10 +73,6 @@ pub(in crate::tui::screens) fn clip(text: &str, width: usize) -> String {
         clipped.push('\u{2026}');
     }
     clipped
-}
-
-fn local_date(timestamp: DateTime<Utc>) -> chrono::NaiveDate {
-    timestamp.with_timezone(&Local).date_naive()
 }
 
 impl EventsScreen {
@@ -163,8 +159,9 @@ impl EventsScreen {
 
     /// Whether every event in the feed happened today, so the time of day
     /// alone places it.
-    fn all_today(&self) -> bool {
-        let today = Local::now().date_naive();
+    fn all_today(&self, timezone: &TimeZone) -> bool {
+        let local_date = |timestamp| timezone.to_datetime(timestamp).date();
+        let today = local_date(Timestamp::now());
         let events = self.feed.events();
         events
             .front()
@@ -179,7 +176,8 @@ impl EventsScreen {
             self.render_empty(frame, area);
             return;
         }
-        let (time_format, time_columns) = if self.all_today() {
+        let timezone = TimeZone::system();
+        let (time_format, time_columns) = if self.all_today(&timezone) {
             ("%H:%M:%S", 10)
         } else {
             ("%m-%d %H:%M:%S", 16)
@@ -212,6 +210,7 @@ impl EventsScreen {
             let selected = cursor_row == Some(row);
             lines.push(event_row(
                 event,
+                &timezone,
                 selected,
                 (time_format, time_columns),
                 message_columns,
@@ -273,14 +272,14 @@ impl EventsScreen {
 
 fn event_row(
     event: &Event,
+    timezone: &TimeZone,
     selected: bool,
     (time_format, time_columns): (&str, usize),
     message_columns: usize,
 ) -> Line<'static> {
-    let time = event
-        .timestamp
-        .with_timezone(&Local)
-        .format(time_format)
+    let time = timezone
+        .to_datetime(event.timestamp)
+        .strftime(time_format)
         .to_string();
     let marker = if selected { "\u{25B8} " } else { "  " };
     let message = clip(&event.message, message_columns);

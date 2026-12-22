@@ -2,10 +2,7 @@ use std::sync::Arc;
 
 use tabled::Tabled;
 use unifly_api::model::FirewallPolicy;
-use unifly_api::{
-    Command as CoreCommand, Controller, CreateFirewallPolicyRequest, EntityId,
-    UpdateFirewallPolicyRequest,
-};
+use unifly_api::{Command as CoreCommand, Controller, CreateFirewallPolicyRequest, EntityId};
 
 use crate::cli::args::{FirewallPoliciesCommand, GlobalOpts, OutputFormat};
 use crate::cli::error::CliError;
@@ -139,6 +136,7 @@ pub(super) async fn handle(
         }
 
         FirewallPoliciesCommand::Create {
+            dry_run,
             from_file,
             name,
             action,
@@ -166,6 +164,7 @@ pub(super) async fn handle(
             handle_create(
                 controller,
                 global,
+                dry_run,
                 from_file,
                 name,
                 action,
@@ -194,6 +193,7 @@ pub(super) async fn handle(
         }
 
         FirewallPoliciesCommand::Update {
+            dry_run,
             id,
             allow_return_traffic,
             report_flow_enabled,
@@ -214,6 +214,7 @@ pub(super) async fn handle(
             handle_update(
                 controller,
                 global,
+                dry_run,
                 id,
                 allow_return_traffic,
                 report_flow_enabled,
@@ -391,6 +392,7 @@ pub(super) async fn handle(
 async fn handle_create(
     controller: &Controller,
     global: &GlobalOpts,
+    dry_run: bool,
     from_file: Option<std::path::PathBuf>,
     name: Option<String>,
     action: Option<crate::cli::args::FirewallAction>,
@@ -442,17 +444,13 @@ async fn handle_create(
     )
     .await?;
 
-    // allow_return_traffic is only valid for Allow actions — reject if explicitly set
-    if req.action != unifly_api::model::FirewallAction::Allow
-        && req.allow_return_traffic == Some(true)
-    {
-        return Err(CliError::Validation {
-            field: "allow_return_traffic".into(),
-            reason: format!(
-                "allow_return_traffic is not supported for {:?} actions (only Allow)",
-                req.action
-            ),
-        });
+    if dry_run {
+        let preview = Controller::preview_firewall_policy_create(req)?;
+        output::print_output(&util::render_change_preview(&preview, global), global.quiet);
+        if after_system && !global.quiet {
+            eprintln!("The new policy would move after system-defined rules.");
+        }
+        return Ok(());
     }
 
     let source_zone_id = req.source_zone_id.clone();
@@ -606,6 +604,7 @@ fn report_create_outcome(
 async fn handle_update(
     controller: &Controller,
     global: &GlobalOpts,
+    dry_run: bool,
     id: String,
     allow_return_traffic: Option<bool>,
     report_flow_enabled: Option<bool>,
@@ -623,28 +622,6 @@ async fn handle_update(
     states: Option<Vec<String>>,
     ip_version: Option<String>,
 ) -> Result<(), CliError> {
-    if from_file.is_none()
-        && allow_return_traffic.is_none()
-        && report_flow_enabled.is_none()
-        && src_network.is_none()
-        && src_ip.is_none()
-        && src_port.is_none()
-        && dst_network.is_none()
-        && dst_ip.is_none()
-        && dst_port.is_none()
-        && src_port_group.is_none()
-        && dst_port_group.is_none()
-        && src_address_group.is_none()
-        && dst_address_group.is_none()
-        && states.is_none()
-        && ip_version.is_none()
-    {
-        return Err(CliError::Validation {
-            field: "update".into(),
-            reason: "at least one update flag or --from-file is required".into(),
-        });
-    }
-
     let update = if let Some(path) = from_file.as_ref() {
         let mut input: UpdatePolicyInput = serde_json::from_value(util::read_json_file(path)?)?;
         input.filters.resolve_inline_filters()?;
@@ -664,40 +641,46 @@ async fn handle_update(
             dst_address_group,
         )?;
         resolve_policy_refs(controller, &mut filters).await?;
-        let (source_filter, destination_filter) = filters.into_filters();
-        UpdateFirewallPolicyRequest {
+        UpdatePolicyInput {
             allow_return_traffic,
             report_flow_enabled,
-            source_filter,
-            destination_filter,
+            filters,
             connection_states: states,
             ip_version,
-            ..UpdateFirewallPolicyRequest::default()
+            ..UpdatePolicyInput::default()
         }
+        .into_request()
     };
 
-    // Mirror the create-side validation: `allow_return_traffic` only
-    // applies to Allow actions. We can only enforce this when the update
-    // also names the new action (CLI never passes --action on update,
-    // but `--from-file` payloads can). Without this, the field flows
-    // through and the server-side handler silently drops it for
-    // non-Allow actions, leaving the user with no feedback.
-    if let (Some(action), Some(true)) = (update.action, update.allow_return_traffic)
-        && action != unifly_api::model::FirewallAction::Allow
+    if update.name.is_none()
+        && update.action.is_none()
+        && update.allow_return_traffic.is_none()
+        && update.report_flow_enabled.is_none()
+        && update.logging_enabled.is_none()
+        && update.enabled.is_none()
+        && update.description.is_none()
+        && update.connection_states.is_none()
+        && update.ip_version.is_none()
+        && update.source_filter.is_none()
+        && update.destination_filter.is_none()
     {
         return Err(CliError::Validation {
-            field: "allow_return_traffic".into(),
-            reason: format!(
-                "allow_return_traffic is not supported for {action:?} actions (only Allow)"
-            ),
+            field: "update".into(),
+            reason: "provide at least one change through flags or --from-file".into(),
         });
     }
 
+    let id = EntityId::from(id);
+    if dry_run {
+        let preview = controller
+            .preview_firewall_policy_update(&id, update)
+            .await?;
+        output::print_output(&util::render_change_preview(&preview, global), global.quiet);
+        return Ok(());
+    }
+
     controller
-        .execute(CoreCommand::UpdateFirewallPolicy {
-            id: EntityId::from(id),
-            update,
-        })
+        .execute(CoreCommand::UpdateFirewallPolicy { id, update })
         .await?;
     if !global.quiet {
         eprintln!("Firewall policy updated");

@@ -7,7 +7,7 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use super::catalog::NETWORKS;
@@ -166,7 +166,7 @@ impl Simulation {
         }
     }
 
-    fn admin_event(&mut self, now: DateTime<Utc>, key: &str, message: String, delta: &mut Delta) {
+    fn admin_event(&mut self, now: Timestamp, key: &str, message: String, delta: &mut Delta) {
         let event = self.event(now, ADMIN_INFO, key, message);
         delta.events.push(event);
         delta.config_changed = true;
@@ -190,7 +190,7 @@ impl Simulation {
     pub(super) fn create_network(
         &mut self,
         request: CreateNetworkRequest,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<Network, CoreError> {
         let name = request.name.trim().to_owned();
@@ -262,7 +262,7 @@ impl Simulation {
         &mut self,
         id: &EntityId,
         update: UpdateNetworkRequest,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         if let Some(vlan) = update.vlan_id {
@@ -365,7 +365,7 @@ impl Simulation {
         &mut self,
         id: &EntityId,
         force: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self
@@ -482,7 +482,7 @@ impl Simulation {
         (source, destination): &(EntityId, EntityId),
         before: &[EntityId],
         after: &[EntityId],
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let pair = self.zone_pair_policies(source, destination);
@@ -521,7 +521,7 @@ impl Simulation {
     pub(super) fn delete_policy(
         &mut self,
         id: &EntityId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self
@@ -543,7 +543,7 @@ impl Simulation {
         &mut self,
         id: &EntityId,
         update: UpdateAclRuleRequest,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let rule = self
@@ -567,7 +567,7 @@ impl Simulation {
     pub(super) fn delete_acl(
         &mut self,
         id: &EntityId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self
@@ -586,7 +586,7 @@ impl Simulation {
         &mut self,
         id: &EntityId,
         update: UpdateNatPolicyRequest,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let rule = self
@@ -610,7 +610,7 @@ impl Simulation {
     pub(super) fn delete_nat(
         &mut self,
         id: &EntityId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
         let index = self

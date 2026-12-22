@@ -216,10 +216,11 @@ fn the_detail_spells_out_what_the_row_cuts() {
 #[test]
 fn acl_nat_and_zone_details_show_what_their_tables_leave_out() {
     let mut screen = screen_with(vec![user("a", ("lan", "wan"), 10_000)]);
-    screen.apply_action(&Action::AclRulesUpdated(Arc::new(vec![acl_rule(
-        "IoT off mgmt",
-        true,
-    )])));
+    let mut rule = acl_rule("IoT off mgmt", true);
+    let acl = Arc::make_mut(&mut rule);
+    acl.protocol_filter = Some(json!(["TCP", "UDP"]));
+    acl.enforcing_device_filter = Some(json!({"type": "DEVICES", "deviceIds": ["sw-1"]}));
+    screen.apply_action(&Action::AclRulesUpdated(Arc::new(vec![rule])));
     screen.apply_action(&Action::NatPoliciesUpdated(Arc::new(vec![nat_rule(
         "Render egress",
         "UserDefined",
@@ -245,7 +246,14 @@ fn acl_nat_and_zone_details_show_what_their_tables_leave_out() {
 
     screen.apply_action(&Action::FirewallSubTab(FirewallSubTab::AclRules));
     let acl = text(&screen, 80, 22);
-    for needed in ["Type", "IPv4", "User-defined", "10.40.40.0/24"] {
+    for needed in [
+        "Type",
+        "IPv4",
+        "User-defined",
+        "10.40.40.0/24",
+        "Scope",
+        "TCP, UDP / devices sw-1",
+    ] {
         assert!(acl.contains(needed), "missing {needed:?}:\n{acl}");
     }
 

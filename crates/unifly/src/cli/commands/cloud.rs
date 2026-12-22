@@ -91,12 +91,12 @@ pub(crate) fn api_error(error: unifly_api::Error) -> CliError {
     CliError::from(CoreError::from(error))
 }
 
-pub(crate) async fn build_cloud_integration_client(
+pub(crate) async fn load_cloud_connector_sites(
     profile: &Profile,
     profile_name: &str,
     global: &GlobalOpts,
     defaults_timeout: Option<u64>,
-) -> Result<IntegrationClient, CliError> {
+) -> Result<Vec<SiteResponse>, CliError> {
     let api_key = resolve_cloud_api_key(Some(profile), profile_name, global)?;
     let controller = resolve_site_manager_url(Some(profile), global);
     super::util::require_http_url(&controller)?;
@@ -109,26 +109,31 @@ pub(crate) async fn build_cloud_integration_client(
         auto_resolve_host_id(global).await?
     };
 
-    IntegrationClient::from_api_key(
+    connector_sites(&controller, &host_id, &api_key, &transport).await
+}
+
+pub(super) async fn connector_sites(
+    controller: &str,
+    host_id: &str,
+    api_key: &SecretString,
+    transport: &TransportConfig,
+) -> Result<Vec<SiteResponse>, CliError> {
+    if host_id.trim().is_empty() {
+        return Err(CliError::Validation {
+            field: "host_id".into(),
+            reason: "Site Manager returned a console without an ID. Choose another console.".into(),
+        });
+    }
+    let integration = IntegrationClient::from_api_key(
         &format!(
             "{}/v1/connector/consoles/{host_id}",
             controller.trim_end_matches('/')
         ),
-        &api_key,
-        &transport,
+        api_key,
+        transport,
         ControllerPlatform::Cloud,
     )
-    .map_err(api_error)
-}
-
-pub(crate) async fn load_cloud_connector_sites(
-    profile: &Profile,
-    profile_name: &str,
-    global: &GlobalOpts,
-    defaults_timeout: Option<u64>,
-) -> Result<Vec<SiteResponse>, CliError> {
-    let integration =
-        build_cloud_integration_client(profile, profile_name, global, defaults_timeout).await?;
+    .map_err(api_error)?;
     integration
         .paginate_all(50, |offset, limit| integration.list_sites(offset, limit))
         .await
@@ -149,7 +154,7 @@ pub(crate) fn active_profile(
     Ok((profile_name, profile, cfg.defaults))
 }
 
-fn cloud_transport(
+pub(super) fn cloud_transport(
     global: &GlobalOpts,
     profile_timeout: Option<u64>,
     defaults_timeout: Option<u64>,
@@ -170,7 +175,10 @@ pub(crate) fn resolve_cloud_api_key(
         return Ok(SecretString::from(api_key.clone()));
     }
 
-    let profile = profile.ok_or_else(CliError::no_cloud_api_key)?;
+    // A saved LAN key belongs to the local console, never to Site Manager.
+    let profile = profile
+        .filter(|profile| profile.auth_mode == "cloud")
+        .ok_or_else(CliError::no_cloud_api_key)?;
 
     config::resolve_api_key(profile, profile_name).map_err(CliError::from)
 }

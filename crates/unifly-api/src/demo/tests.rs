@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr};
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::fleet::{Fleet, GATEWAY};
 use super::sim::Simulation;
@@ -11,10 +11,8 @@ use crate::core_error::CoreError;
 use crate::model::{ClientType, DeviceState, DeviceType, MacAddress, PortState};
 use crate::{ConnectionState, Controller};
 
-fn anchor() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 3, 18, 15, 30, 0)
-        .single()
-        .expect("valid anchor")
+pub(super) fn anchor() -> Timestamp {
+    "2026-03-18T15:30:00Z".parse().expect("valid anchor")
 }
 
 fn fleet() -> Fleet {
@@ -215,7 +213,7 @@ fn history_is_sorted_and_spans_the_week() {
             .all(|pair| pair[0].timestamp <= pair[1].timestamp)
     );
     let oldest = fleet.events.first().expect("events").timestamp;
-    assert!(anchor() - oldest > Duration::days(5));
+    assert!(anchor() - oldest > SignedDuration::from_hours(5 * 24));
 }
 
 #[test]
@@ -223,7 +221,7 @@ fn ticks_animate_stats_and_emit_events() {
     let mut sim = Simulation::new(fleet());
     let now = anchor();
     let first = sim.step(now);
-    let second = sim.step(now + Duration::seconds(1));
+    let second = sim.step(now + SignedDuration::from_secs(1));
     let wan = |delta: &super::sim::Delta| {
         delta.devices[GATEWAY]
             .stats
@@ -242,7 +240,7 @@ fn ticks_animate_stats_and_emit_events() {
     let mut events = 0;
     let mut last = second;
     for tick in 2..40 {
-        last = sim.step(now + Duration::seconds(tick));
+        last = sim.step(now + SignedDuration::from_secs(tick));
         events += last.events.len();
     }
     assert!(
@@ -263,7 +261,7 @@ fn same_seed_same_animation() {
         let mut sim = Simulation::new(fleet());
         (1..=90)
             .map(|tick| {
-                let delta = sim.step(anchor() + Duration::seconds(tick));
+                let delta = sim.step(anchor() + SignedDuration::from_secs(tick));
                 (
                     sim.wan,
                     delta
@@ -290,7 +288,7 @@ fn launch_upgrade_finishes() {
     };
     assert_eq!(updating(&sim), 1);
     for tick in 1..=80 {
-        sim.step(anchor() + Duration::seconds(tick));
+        sim.step(anchor() + SignedDuration::from_secs(tick));
     }
     assert_eq!(updating(&sim), 0);
 }
@@ -331,6 +329,38 @@ fn commands_simulate_or_refuse() {
 }
 
 #[test]
+fn guest_time_limits_that_overflow_leave_the_existing_expiry_intact() {
+    let mut sim = Simulation::new(fleet());
+    let guest = sim
+        .fleet
+        .clients
+        .iter()
+        .position(|demo| demo.client.is_guest)
+        .expect("a guest");
+    let client_id = sim.fleet.clients[guest].client.id.clone();
+    let authorize = |minutes| Command::AuthorizeGuest {
+        client_id: client_id.clone(),
+        time_limit_minutes: Some(minutes),
+        data_limit_mb: None,
+        rx_rate_kbps: None,
+        tx_rate_kbps: None,
+    };
+    sim.apply_command(authorize(30), anchor())
+        .expect("authorize guest");
+    let refused = sim.apply_command(authorize(u32::MAX), anchor());
+    assert!(matches!(refused, Err(CoreError::Rejected { .. })));
+    let auth = sim.fleet.clients[guest]
+        .client
+        .guest_auth
+        .as_ref()
+        .expect("guest access");
+    assert_eq!(
+        auth.expires_at,
+        Some(anchor() + SignedDuration::from_mins(30))
+    );
+}
+
+#[test]
 fn a_speed_test_reports_through_site_health_and_not_as_an_event() {
     let mut sim = Simulation::new(fleet());
     let lastrun = |sim: &Simulation| {
@@ -342,15 +372,15 @@ fn a_speed_test_reports_through_site_health_and_not_as_an_event() {
             .expect("the www subsystem reports the last run")
     };
     let before = lastrun(&sim);
-    assert!(before < anchor().timestamp(), "an earlier test stands");
+    assert!(before < anchor().as_second(), "an earlier test stands");
 
-    let now = anchor() + chrono::Duration::minutes(3);
+    let now = anchor() + SignedDuration::from_mins(3);
     let (_, delta) = sim
         .apply_command(Command::SpeedtestDevice, now)
         .expect("a speed test works in demo mode");
 
     assert!(delta.events.is_empty(), "a controller sends no event");
-    assert_eq!(lastrun(&sim), now.timestamp());
+    assert_eq!(lastrun(&sim), now.as_second());
     let www = sim
         .health()
         .into_iter()
@@ -507,7 +537,7 @@ fn power_cycling_the_dark_camera_port_brings_it_back() {
         "the power-cycle event names the camera on that port"
     );
     for tick in 1..=10 {
-        sim.step(anchor() + Duration::seconds(tick));
+        sim.step(anchor() + SignedDuration::from_secs(tick));
     }
     assert!(
         sim.fleet
@@ -521,13 +551,8 @@ fn power_cycling_the_dark_camera_port_brings_it_back() {
 fn queries_match_the_fleet() {
     let sim = Simulation::new(fleet());
     let now = anchor();
-    let hour_ago = (now - Duration::hours(1)).timestamp_millis();
-    let rows = sim.gateway_stats(
-        "5minutes",
-        Some(hour_ago),
-        Some(now.timestamp_millis()),
-        now,
-    );
+    let hour_ago = (now - SignedDuration::from_hours(1)).as_millisecond();
+    let rows = sim.gateway_stats("5minutes", Some(hour_ago), Some(now.as_millisecond()), now);
     assert_eq!(rows.len(), 12);
     let first_time = rows[0]["time"].as_i64().expect("time");
     assert!(
@@ -539,7 +564,7 @@ fn queries_match_the_fleet() {
             .all(|row| row["wan-rx_bytes"].as_u64() > Some(0))
     );
 
-    let days = sim.site_stats("daily", None, Some(now.timestamp_millis()), now);
+    let days = sim.site_stats("daily", None, Some(now.as_millisecond()), now);
     assert!(days.len() >= 29);
 
     let wireless = sim
@@ -695,7 +720,7 @@ fn queries_survive_every_ap_going_dark() {
     let roams = sim.client_roams(&mac, Some(20)).expect("roam history");
     assert_ne!(roams.len(), 0, "history comes from the AP inventory");
     for tick in 1..=30 {
-        sim.step(anchor() + Duration::seconds(tick));
+        sim.step(anchor() + SignedDuration::from_secs(tick));
     }
 }
 
@@ -725,7 +750,7 @@ fn stats_ranges_are_clamped_and_bounded() {
         .and_then(|row| row["time"].as_i64())
         .expect("rows");
     assert!(
-        now.timestamp_millis() - last <= 600_000,
+        now.as_millisecond() - last <= 600_000,
         "keeps the newest buckets"
     );
 }
@@ -771,7 +796,7 @@ fn kicks_follow_unifi_wired_versus_wireless() {
     .expect("wireless kick");
     assert!(sim.client_index_by_mac(&wireless).is_none());
     for tick in 1..=10 {
-        sim.step(now + Duration::seconds(tick));
+        sim.step(now + SignedDuration::from_secs(tick));
     }
     let back = sim
         .client_index_by_mac(&wireless)
@@ -783,10 +808,13 @@ fn kicks_follow_unifi_wired_versus_wireless() {
 #[test]
 fn history_series_do_not_depend_on_launch_time() {
     let early = anchor();
-    let late = early + Duration::days(3) + Duration::minutes(17) + Duration::seconds(9);
-    let series = |launch: DateTime<Utc>| {
+    let late = early
+        + SignedDuration::from_hours(3 * 24)
+        + SignedDuration::from_mins(17)
+        + SignedDuration::from_secs(9);
+    let series = |launch: Timestamp| {
         let sim = Simulation::new(Fleet::generate(DEFAULT_DEMO_SEED, launch));
-        let now = launch + Duration::seconds(45);
+        let now = launch + SignedDuration::from_secs(45);
         let mut rows = Vec::new();
         for interval in ["5minutes", "hourly", "daily"] {
             rows.extend(sim.gateway_stats(interval, None, None, now));
@@ -869,7 +897,7 @@ fn ssid_edits_change_the_broadcast_and_a_rename_carries_its_clients() {
 
     // Clients that associate later still land on the current name.
     for second in 1..=120 {
-        sim.step(now + Duration::seconds(second));
+        sim.step(now + SignedDuration::from_secs(second));
     }
     assert_eq!(ssid_clients(&sim, &ssid.name), 0);
     assert_ne!(ssid_clients(&sim, "Harbor Staff"), 0);

@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, TimeZone, Utc};
+use jiff::{Timestamp, civil::Date, tz::Offset};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -43,7 +43,7 @@ impl Window {
         };
         let end = query
             .end
-            .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+            .unwrap_or_else(|| Timestamp::now().as_millisecond());
         let start = query
             .start
             .map_or_else(|| end.checked_sub(hours * 3_600_000), Some)
@@ -82,12 +82,12 @@ impl Window {
     }
 }
 
-fn january_anchor(timestamp: i64, year_offset: i32) -> Result<i64, Error> {
-    DateTime::from_timestamp_millis(timestamp)
-        .and_then(|date| date.year().checked_add(year_offset))
-        .and_then(|year| Utc.with_ymd_and_hms(year, 1, 2, 0, 0, 0).single())
-        .map(|date| date.timestamp_millis())
-        .ok_or_else(|| invalid("Monthly statistics bounds exceed the supported calendar range"))
+fn january_anchor(timestamp: i64, year_offset: i16) -> Result<i64, Error> {
+    Timestamp::from_millisecond(timestamp)
+        .and_then(|ts| Date::new(Offset::UTC.to_datetime(ts).year() + year_offset, 1, 2))
+        .and_then(|date| Offset::UTC.to_timestamp(date.at(0, 0, 0, 0)))
+        .map(Timestamp::as_millisecond)
+        .map_err(|_| invalid("Monthly statistics bounds exceed the supported calendar range"))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -145,14 +145,15 @@ fn series_path(schema: &str, window: Window, site_id: &str) -> Result<String, Er
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Utc};
+    use jiff::Timestamp;
 
     use super::{Bucket, Window};
 
     fn millis(value: &str) -> i64 {
-        DateTime::parse_from_rfc3339(value)
+        value
+            .parse::<Timestamp>()
             .expect("fixture date")
-            .timestamp_millis()
+            .as_millisecond()
     }
 
     #[test]
@@ -190,8 +191,8 @@ mod tests {
         for timestamp in [
             i64::MIN,
             i64::MAX,
-            DateTime::<Utc>::MIN_UTC.timestamp_millis(),
-            DateTime::<Utc>::MAX_UTC.timestamp_millis(),
+            Timestamp::MIN.as_millisecond(),
+            Timestamp::MAX.as_millisecond(),
         ] {
             let window = Window {
                 start: timestamp,

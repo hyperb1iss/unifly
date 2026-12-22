@@ -1,6 +1,6 @@
 //! Canvas renderer for hero HyperChart panels.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -312,9 +312,9 @@ fn format_x_label(x_axis: XAxis, x: f64, x_max: f64, is_last: bool) -> String {
                 clippy::as_conversions
             )]
             let epoch = x.round() as i64;
-            DateTime::<Utc>::from_timestamp(epoch, 0).map_or_else(
-                || format!("{x:.0}"),
-                |time| time.format("%H:%M").to_string(),
+            Timestamp::from_second(epoch).map_or_else(
+                |_| format!("{x:.0}"),
+                |time| time.strftime("%H:%M").to_string(),
             )
         }
     }

@@ -7,11 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-22
+
 ### Added
 
 - Check for a newer stable release with `unifly check-update`. The dashboard
   and interactive CLI also check GitHub in the background. Set
   `UNIFLY_NO_UPDATE_CHECK=1` to opt out. Neither check installs updates.
+- Preview ACL and firewall policy creates and updates with `--dry-run`.
+  Use `-o json` to compare the current settings and proposed request.
+- Find firewall policies that use a zone or traffic list with
+  `firewall zones refs` and `traffic-lists refs`. The scan includes disabled
+  rules and negated matches.
+
+### Fixed
+
+- ACL writes now use Network 11 IPv4 and MAC selectors. Port edits keep
+  existing address restrictions. The CLI list and both detail views show
+  the rule scope.
+- Firewall policy edits keep address limits when changing ports and keep
+  ports when changing addresses. Policy files reject unknown fields so a
+  misspelled filter cannot silently broaden a rule.
+- Fleet commands no longer reuse saved local controller keys. Cloud setup
+  stops when no sites are visible and prints commands for the saved profile.
+
+### Changed
+
+- **Breaking for ACL scripts.** Replace firewall zone flags with network
+  UUIDs, IPv4 addresses or MAC selectors. See the
+  [CLI reference](https://hyperb1iss.github.io/unifly/reference/cli/#acl)
+  for flag and file examples. Rust callers can follow the
+  [API migration guide](crates/unifly-api/README.md#migrating-from-016).
+- **Breaking for Rust callers.** In `unifly-api`, timestamps now use Jiff's
+  `Timestamp` and `DataStore::data_age()` returns `Option<SignedDuration>`.
+  Import both types from `unifly_api`. JSON timestamps still use UTC and
+  retain the same fractional precision.
 
 ## [0.16.0] - 2026-12-20
 
@@ -1512,7 +1542,8 @@ same running notes. Each of those releases has its own notes on the
 - Config file permissions restricted to owner (0600) on Unix
 - Credential storage via OS keyring with plaintext fallback only when keyring is unavailable
 
-[Unreleased]: https://github.com/hyperb1iss/unifly/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/hyperb1iss/unifly/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/hyperb1iss/unifly/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/hyperb1iss/unifly/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/hyperb1iss/unifly/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/hyperb1iss/unifly/compare/v0.13.0...v0.14.0

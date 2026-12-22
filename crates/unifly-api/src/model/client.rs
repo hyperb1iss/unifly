@@ -1,6 +1,6 @@
 // ── Client domain types ──
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -23,7 +23,8 @@ pub enum ClientType {
 pub struct GuestAuth {
     pub authorized: bool,
     pub method: Option<String>,
-    pub expires_at: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "super::timestamp::optional")]
+    pub expires_at: Option<Timestamp>,
     pub tx_bytes: Option<u64>,
     pub rx_bytes: Option<u64>,
     pub elapsed_minutes: Option<u64>,
@@ -58,7 +59,8 @@ pub struct Client {
     pub client_type: ClientType,
 
     // Connection
-    pub connected_at: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "super::timestamp::optional")]
+    pub connected_at: Option<Timestamp>,
     pub uplink_device_id: Option<EntityId>,
     pub uplink_device_mac: Option<MacAddress>,
     /// 1-based switch port index for wired clients, matching `devices ports`
@@ -68,7 +70,8 @@ pub struct Client {
     /// Original observation time when a failed station poll retained the
     /// previous wireless readings, uplink MAC or switch port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link_last_observed_at: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "super::timestamp::optional")]
+    pub link_last_observed_at: Option<Timestamp>,
     pub network_id: Option<EntityId>,
     /// The network's name as the Session API reports it. Session
     /// `network_id`s are legacy record IDs that never match the Integration
@@ -106,7 +109,7 @@ pub struct Client {
     pub(crate) source: DataSource,
     #[serde(skip)]
     #[allow(dead_code)]
-    pub(crate) updated_at: DateTime<Utc>,
+    pub(crate) updated_at: Timestamp,
 }
 
 impl Client {

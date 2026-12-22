@@ -22,6 +22,12 @@ pub enum TrafficListsCommand {
         id: String,
     },
 
+    /// Show firewall policies that reference this traffic list
+    Refs {
+        /// Traffic list ID (UUID) or name
+        id: String,
+    },
+
     /// Create a traffic matching list
     Create {
         /// List name

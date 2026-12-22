@@ -42,9 +42,13 @@ fn resolve_site<'a>(sites: &'a [SiteResponse], query: &str) -> Result<&'a SiteRe
         });
     }
 
-    if let Some(site) = sites.iter().find(|site| {
-        site.internal_reference == trimmed || site.name == trimmed || site.id.to_string() == trimmed
-    }) {
+    // Follow controller startup precedence. Display names can collide
+    // with another site's canonical slug, or with each other.
+    let id = trimmed.parse().ok();
+    if let Some(site) = sites.iter().find(|site| Some(site.id) == id) {
+        return Ok(site);
+    }
+    if let Some(site) = sites.iter().find(|site| site.internal_reference == trimmed) {
         return Ok(site);
     }
 
@@ -54,7 +58,6 @@ fn resolve_site<'a>(sites: &'a [SiteResponse], query: &str) -> Result<&'a SiteRe
         .filter(|site| {
             site.internal_reference.eq_ignore_ascii_case(trimmed)
                 || site.name.eq_ignore_ascii_case(trimmed)
-                || site.id.to_string().eq_ignore_ascii_case(trimmed)
         })
         .collect::<Vec<_>>();
 
@@ -70,7 +73,9 @@ fn resolve_site<'a>(sites: &'a [SiteResponse], query: &str) -> Result<&'a SiteRe
             .join(", ");
         return Err(CliError::Validation {
             field: "site".into(),
-            reason: format!("'{query}' matches multiple sites: {choices}"),
+            reason: format!(
+                "'{query}' matches multiple sites: {choices}. Use the site UUID or internal reference."
+            ),
         });
     }
 

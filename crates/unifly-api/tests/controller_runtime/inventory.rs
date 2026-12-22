@@ -65,7 +65,7 @@ async fn inventory_controller(
 
 fn history_page() -> serde_json::Value {
     json!({
-        "data": [{"id": "event-1", "timestamp": chrono::Utc::now().timestamp_millis() - 1000,
+        "data": [{"id": "event-1", "timestamp": jiff::Timestamp::now().as_millisecond() - 1000,
             "category": "UNIFI_DEVICES", "message": "Switch connected"}],
         "page_number": 0, "total_element_count": 1, "total_page_count": 1,
     })

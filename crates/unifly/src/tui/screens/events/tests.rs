@@ -6,7 +6,7 @@ use unifly_api::model::EventCategory;
 use unifly_api::{Client, Device, Event};
 
 use super::EventsScreen;
-use super::feed::tests::{event, event_at};
+use super::feed::tests::{event, event_at, idless_at};
 use crate::tui::action::{Access, Action};
 use crate::tui::component::Component;
 use crate::tui::table::render_lines;
@@ -635,16 +635,15 @@ fn rows_carry_the_date_unless_every_event_is_from_today() {
     let mut screen = connected(FULL);
     receive(&mut screen, 0..3);
     let dated = shown_events(&screen);
-    let day = event(0)
-        .timestamp
-        .with_timezone(&chrono::Local)
-        .format("%m-%d")
+    let day = jiff::tz::TimeZone::system()
+        .to_datetime(event(0).timestamp)
+        .strftime("%m-%d")
         .to_string();
     assert!(dated[0].starts_with(&day), "{dated:?}");
 
     let mut today = connected(FULL);
     let mut now: Event = (*event(1)).clone();
-    now.timestamp = chrono::Utc::now();
+    now.timestamp = jiff::Timestamp::now();
     today
         .update(&Action::EventReceived(Arc::new(now)))
         .expect("update");
@@ -799,16 +798,37 @@ fn loaded(
 
 /// `count` events a second apart, ending a minute before `event(0)`.
 fn older_events(count: usize) -> Vec<Arc<Event>> {
-    let first = event(0).timestamp - chrono::Duration::minutes(1);
+    let first = event(0).timestamp - jiff::SignedDuration::from_mins(1);
     (0..count)
         .map(|back| {
             let mut older = (*event(0)).clone();
             older.id = Some(format!("old-{back}").as_str().into());
-            older.timestamp = first - chrono::Duration::seconds(i64::try_from(back).unwrap_or(0));
+            older.timestamp =
+                first - jiff::SignedDuration::from_secs(i64::try_from(back).unwrap_or(0));
             older.message = format!("older-{back} connected");
             Arc::new(older)
         })
         .collect()
+}
+
+#[test]
+fn history_preserves_repeated_clock_times_and_deduplicates_replays() {
+    let first = idless_at("2026-11-01T01:30:00.001-07:00");
+    let next = idless_at("2026-11-01T01:30:00.002-07:00");
+    let live = idless_at("2026-11-01T01:30:00.001-08:00");
+    let mut screen = connected(FULL);
+    screen
+        .update(&Action::EventReceived(Arc::clone(&live)))
+        .expect("live event");
+    let request = asked(press(&mut screen, KeyCode::Char('o')));
+    assert_eq!(request.1.until, Some(live.timestamp));
+
+    let replay = idless_at("2026-11-01T09:30:00.001Z");
+    loaded(&mut screen, request, vec![replay, next, Arc::clone(&first)]);
+    assert_eq!(screen.feed.len(), 3);
+    assert_eq!(screen.history_reach(), Some(first.timestamp));
+    let older = asked(press(&mut screen, KeyCode::Char('o')));
+    assert_eq!(older.1.until, Some(first.timestamp));
 }
 
 #[test]
@@ -845,10 +865,9 @@ fn older_history_pages_back_from_the_oldest_event_held() {
     assert!(text.contains("3 more events"), "{text}");
     assert!(shown_events(&screen)[0].contains("client-00"));
     // The status names the oldest event's own time, not a window.
-    let oldest = event(0)
-        .timestamp
-        .with_timezone(&chrono::Local)
-        .format("back to %m-%d %H:%M")
+    let oldest = jiff::tz::TimeZone::system()
+        .to_datetime(event(0).timestamp)
+        .strftime("back to %m-%d %H:%M")
         .to_string();
     assert!(text.contains(&oldest), "{text}");
 

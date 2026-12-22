@@ -25,6 +25,14 @@ pub use requests::{
     UpdateWifiBroadcastRequest, UpdateWireGuardPeerRequest,
 };
 
+/// Writable policy fields before a change and the exact proposed request body.
+/// A create has no prior state. Preparing this preview performs no writes.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ChangePreview {
+    pub before: Option<serde_json::Value>,
+    pub after: serde_json::Value,
+}
+
 /// A command envelope sent through the command channel.
 /// Contains the command and a oneshot response channel.
 pub(crate) struct CommandEnvelope {

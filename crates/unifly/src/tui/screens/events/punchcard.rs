@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use chrono::{Datelike, Local, TimeZone, Timelike};
+use jiff::tz::TimeZone;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
@@ -51,7 +51,7 @@ fn legend_width() -> u16 {
 }
 
 pub(super) fn render_punchcard(events: &VecDeque<Arc<Event>>, frame: &mut Frame, area: Rect) {
-    let buckets = event_punchcard(events, &Local);
+    let buckets = event_punchcard(events, &TimeZone::system());
     let max_count = buckets
         .iter()
         .flatten()
@@ -145,11 +145,11 @@ fn hour_axis(width: u16) -> String {
     axis
 }
 
-fn event_punchcard(events: &VecDeque<Arc<Event>>, timezone: &impl TimeZone) -> [[usize; 24]; 7] {
+fn event_punchcard(events: &VecDeque<Arc<Event>>, timezone: &TimeZone) -> [[usize; 24]; 7] {
     let mut buckets = [[0usize; 24]; 7];
     for event in events {
-        let local = event.timestamp.with_timezone(timezone);
-        let day = usize::try_from(local.weekday().num_days_from_monday()).unwrap_or(0);
+        let local = timezone.to_datetime(event.timestamp);
+        let day = usize::try_from(local.weekday().to_monday_zero_offset()).unwrap_or(0);
         let hour = usize::try_from(local.hour()).unwrap_or(0);
         buckets[day][hour] = buckets[day][hour].saturating_add(1);
     }
@@ -179,21 +179,33 @@ fn punchcard_cell(count: usize, max_count: usize) -> (&'static str, Color) {
 
 #[cfg(test)]
 mod tests {
+    use jiff::tz::TimeZone;
+
+    use super::super::feed::tests::idless_at;
     use super::{GUTTER, MAX_HOUR_WIDTH, axis_line, hour_axis, hour_cell, hour_width};
+
+    fn buckets_at(timezone: &TimeZone, timestamps: &[&str]) -> [[usize; 24]; 7] {
+        let events = timestamps.iter().copied().map(idless_at).collect();
+        super::event_punchcard(&events, timezone)
+    }
 
     #[test]
     fn local_offset_moves_events_to_the_previous_weekday() {
-        let event = serde_json::from_value(serde_json::json!({
-            "timestamp": "2026-11-02T01:30:00Z", "category": "Client",
-            "severity": "Info", "event_type": "connected", "message": "connected"
-        }))
-        .expect("event");
-        let events = std::collections::VecDeque::from([std::sync::Arc::new(event)]);
-        let timezone = chrono::FixedOffset::west_opt(8 * 3600).expect("offset");
-        let buckets = super::event_punchcard(&events, &timezone);
+        let timezone = TimeZone::fixed(jiff::tz::offset(-8));
+        let buckets = buckets_at(&timezone, &["2026-11-02T01:30:00Z"]);
         assert_eq!(buckets[6][17], 1);
         assert_eq!(buckets[0][1], 0);
         assert_eq!(buckets.iter().flatten().sum::<usize>(), 1);
+    }
+
+    #[test]
+    fn spring_skips_an_hour_and_fall_counts_both_occurrences() {
+        let pacific = TimeZone::posix("PST8PDT,M3.2.0,M11.1.0").expect("Pacific DST rules");
+        let spring = buckets_at(&pacific, &["2026-03-08T09:59:59Z", "2026-03-08T10:00:00Z"]);
+        assert_eq!(&spring[6][1..=3], &[1, 0, 1]);
+
+        let fall = buckets_at(&pacific, &["2026-11-01T08:30:00Z", "2026-11-01T09:30:00Z"]);
+        assert_eq!(fall[6][1], 2);
     }
 
     #[test]

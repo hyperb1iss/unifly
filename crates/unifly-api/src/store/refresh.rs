@@ -6,10 +6,11 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use chrono::Utc;
+use jiff::Timestamp;
 
 use super::DataStore;
 use super::collection::EntityCollection;
+use crate::model::timestamp::unix_millis;
 use crate::model::{
     AclRule, Client, Device, DnsPolicy, EntityId, Event, FirewallGroup, FirewallPolicy,
     FirewallZone, NatPolicy, Network, Site, TrafficMatchingList, Voucher, WifiBroadcast,
@@ -87,7 +88,7 @@ pub(crate) fn event_storage_key(event: &Event) -> String {
         || {
             format!(
                 "evt:{}:{}:{}:{}:{}:{}:{}",
-                event.timestamp.timestamp_millis(),
+                unix_millis(event.timestamp),
                 event.raw_key.as_deref().unwrap_or_default(),
                 event.event_type,
                 event.message,
@@ -214,7 +215,7 @@ impl DataStore {
             (format!("fwg:{}", g.id), g.id.clone())
         });
 
-        self.last_full_refresh.send_replace(Some(Utc::now()));
+        self.last_full_refresh.send_replace(Some(Timestamp::now()));
     }
 }
 
@@ -223,7 +224,6 @@ impl DataStore {
 mod tests {
     use super::*;
     use crate::model::{EventCategory, EventSeverity};
-    use chrono::{TimeZone, Utc};
 
     #[test]
     fn upsert_and_prune_batches_snapshot_updates() {
@@ -271,7 +271,7 @@ mod tests {
     fn test_event(message: &str) -> Event {
         Event {
             id: None,
-            timestamp: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
+            timestamp: "2026-01-01T00:00:00Z".parse().expect("fixture timestamp"),
             category: EventCategory::System,
             severity: EventSeverity::Info,
             event_type: "EVT_TEST".into(),

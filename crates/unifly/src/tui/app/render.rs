@@ -263,7 +263,7 @@ impl App {
         let store = self.controller.as_ref()?.store();
         match self.connection_status {
             ConnectionStatus::Reconnecting { .. } => {
-                Some(("data", store.data_age()?.to_std().ok()?))
+                Some(("data", Duration::try_from(store.data_age()?).ok()?))
             }
             ConnectionStatus::Connected => match self.active_screen {
                 ScreenId::Firewall => {

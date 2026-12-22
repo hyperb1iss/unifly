@@ -1,9 +1,8 @@
-mod acl;
+pub(super) mod acl;
 mod dns;
 mod network;
 mod traffic;
 
-pub(super) use self::acl::{build_acl_filter_value, merge_acl_filter_value};
 pub(super) use self::dns::{
     build_create_dns_policy_fields, build_update_dns_policy_fields, dns_policy_type_name,
 };

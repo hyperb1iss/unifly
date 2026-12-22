@@ -1,29 +1,23 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::model::address::Ipv6Scope;
 use crate::model::common::EntityOrigin;
+pub(crate) use crate::model::timestamp::parse_rfc3339 as parse_iso;
 
 pub(crate) fn parse_ip(raw: Option<&String>) -> Option<IpAddr> {
     raw.and_then(|s| s.parse().ok())
 }
 
-pub(crate) fn epoch_to_datetime(epoch: Option<i64>) -> Option<DateTime<Utc>> {
-    epoch.and_then(|ts| DateTime::from_timestamp(ts, 0))
+pub(crate) fn epoch_to_datetime(epoch: Option<i64>) -> Option<Timestamp> {
+    epoch.and_then(|ts| Timestamp::from_second(ts).ok())
 }
 
-pub(crate) fn parse_datetime(raw: Option<&String>) -> Option<DateTime<Utc>> {
-    raw.and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-        .map(|dt| dt.with_timezone(&Utc))
-}
-
-pub(crate) fn parse_iso(raw: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(raw)
-        .ok()
-        .map(|dt| dt.with_timezone(&Utc))
+pub(crate) fn parse_datetime(raw: Option<&String>) -> Option<Timestamp> {
+    raw.and_then(|s| parse_iso(s))
 }
 
 /// The IPv6 addresses in each of `values`, where each is one address or an
@@ -117,6 +111,33 @@ pub(crate) fn resolve_event_templates(msg: &str, extra: &serde_json::Value) -> S
         );
     }
     result
+}
+
+#[cfg(test)]
+mod timestamp_tests {
+    use super::{epoch_to_datetime, parse_iso};
+
+    #[test]
+    fn unix_seconds_and_offset_datetimes_represent_the_same_instant() {
+        let seen = epoch_to_datetime(Some(1_700_000_000)).expect("Unix seconds");
+        assert_eq!(seen.as_millisecond(), 1_700_000_000_000);
+        assert_eq!(parse_iso("2023-11-14T23:13:20+01:00"), Some(seen));
+        assert_eq!(parse_iso("2023-11-14T22:13:20"), None);
+    }
+
+    #[test]
+    fn subnanosecond_digits_are_truncated_before_the_offset() {
+        let ts = parse_iso("2023-11-14T23:13:20.1234567899+01:00").expect("long fraction");
+        assert_eq!(ts.as_second(), 1_700_000_000);
+        assert_eq!(ts.subsec_nanosecond(), 123_456_789);
+    }
+
+    #[test]
+    fn missing_or_out_of_range_seconds_stay_unknown() {
+        for epoch in [None, Some(i64::MIN), Some(i64::MAX)] {
+            assert_eq!(epoch_to_datetime(epoch), None);
+        }
+    }
 }
 
 #[cfg(test)]

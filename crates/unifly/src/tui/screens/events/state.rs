@@ -354,7 +354,7 @@ impl EventsScreen {
     pub(super) fn request_firewall_blocks(&mut self) -> Action {
         let (widest, limit) = HISTORY_STEPS[HISTORY_STEPS.len() - 1];
         let span_hours = self.feed.events().front().map_or(24, |oldest| {
-            let hours = (chrono::Utc::now() - oldest.timestamp).num_hours() + 1;
+            let hours = (jiff::Timestamp::now() - oldest.timestamp).as_hours() + 1;
             u32::try_from(hours).unwrap_or(widest).clamp(1, widest)
         });
         self.request_history(
@@ -401,7 +401,7 @@ impl EventsScreen {
     }
 
     /// When the oldest event held happened, once history has been loaded.
-    pub(super) fn history_reach(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+    pub(super) fn history_reach(&self) -> Option<jiff::Timestamp> {
         self.history
             .loaded
             .then(|| self.feed.events().front().map(|oldest| oldest.timestamp))

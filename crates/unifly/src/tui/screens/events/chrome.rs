@@ -1,8 +1,8 @@
 //! What frames the feed: the title, the toolbar, the readouts on the
 //! borders, and the actions the status bar offers.
 
-use chrono::Local;
 use crossterm::event::KeyCode;
+use jiff::tz::TimeZone;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
@@ -223,7 +223,9 @@ impl EventsScreen {
         let reach = self.history_reach().map(|oldest| {
             format!(
                 "back to {}",
-                oldest.with_timezone(&Local).format("%m-%d %H:%M")
+                TimeZone::system()
+                    .to_datetime(oldest)
+                    .strftime("%m-%d %H:%M")
             )
         });
         let blocks = self.history.include_firewall.then_some("blocks");

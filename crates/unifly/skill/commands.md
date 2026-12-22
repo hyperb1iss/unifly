@@ -187,6 +187,18 @@ Run `firewall audit` with optional `--source-zone` and `--destination-zone`
 to inspect policies in zone pair order. Findings describe configuration.
 Do not claim reachability, shadowing, or safe deletion from this output.
 
+Before deleting a zone or traffic list, run `firewall zones refs NAME` or
+`traffic-lists refs NAME` with `-o json`. Check the exit status. The scan
+includes disabled policies and negated filters. Its scope is firewall
+policies only. Review the `uses` array for each match.
+
+Preview firewall policy creates and updates with `--dry-run -o json`.
+Compare `before` and `after`, including unchanged filters and the IP version.
+Creation has a null `before`. Placement with `--after-system` requires the
+new policy ID and happens separately. A preview grants no write permission.
+Port and address shorthands keep the other restrictions on update. A full
+`source_filter` or `destination_filter` in a file replaces that filter.
+
 Network, WiFi configuration, firewall policy/zone, ACL, DNS, and traffic-list
 commands require Integration. WiFi neighbors/channels are Session exceptions.
 Network VLAN values are 1 through 4009. Network DNS flags are repeatable.
@@ -245,6 +257,18 @@ ID from the opposite list moves it across the system-rule boundary. Never
 combine both lists into one set; preserve both for rollback. ACL reorder
 also supports get/set, without
 firewall zone-pair arguments.
+
+Preview `acl create` or `acl update` with `--dry-run -o json`. Check
+`after` against the intended scope. An omitted endpoint on create permits
+any address on that side to match. Use network UUIDs or IPv4 addresses
+and CIDRs for IPv4 selectors. Firewall zone IDs are invalid. Port flags
+take comma-separated integers and preserve existing address selectors
+on update. Protocols are TCP and UDP. MAC rules require `--network` and
+accept `--source-mac` and `--destination-mac`. Use `--device` to restrict
+enforcement. Files use Network fields such as `type` (`IPV4` or `MAC`),
+`sourceFilter`, `destinationFilter`, `networkIdFilter` and `protocolFilter`.
+An explicit `PORTS` endpoint replaces the address selector. Verify applied
+scope with `acl get <ID> -o json`.
 
 Firewall zone network lists require Integration network UUIDs, not names.
 
@@ -349,7 +373,8 @@ is JSON for POST/PUT/PATCH. Delete does not require a body. Transport handles
 CSRF; do not construct or cache CSRF tokens yourself.
 
 Cloud fleet commands use Site Manager directly and need its API key, without
-a host ID. Cloud switch selects a connector site and updates the active cloud
+a host ID. Select a cloud profile or supply a Site Manager key explicitly.
+Saved LAN profile keys are excluded. Cloud switch selects a connector site and updates the active cloud
 profile; it is a configuration write. Regular Integration commands in cloud
 mode need a console host ID (automatically resolved when unambiguous).
 Cloud device host filters can be repeated. ISP query reports partial-success
@@ -377,7 +402,7 @@ read-only commands work: `system health|info`, `alarms list`, `wans list`,
 `devices list|get|stats|ports|ports-export`, `devices port-set --dry-run`,
 `clients list|get|find|diagnose|roams|wifi`, `networks list|get`,
 `wifi list|get|neighbors|channels`, `firewall audit`, `firewall policies list|get`,
-`firewall zones list|get`, `nat policies list|get`, `acl list|get`,
+`firewall zones list|get|refs`, `nat policies list|get`, `acl list|get`,
 `events list`, `stats site|gateway|dpi`, `topology`, and `sites list`.
 Each honors every output format except `devices ports-export`, which always
 writes JSONC, as it does against a real controller. Any other command,

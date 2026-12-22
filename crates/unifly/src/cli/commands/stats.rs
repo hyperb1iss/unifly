@@ -1,7 +1,7 @@
 //! Statistics command handlers.
 
-use chrono::DateTime;
 use unifly_api::Controller;
+use unifly_api::model::timestamp::{parse_rfc3339, unix_millis};
 
 use crate::cli::args::{
     DpiGroupBy, GlobalOpts, OutputFormat, StatsArgs, StatsCommand, StatsInterval,
@@ -36,9 +36,9 @@ fn parse_time(value: &str, field: &str) -> Result<i64, CliError> {
             reason: "Unix seconds are outside the supported millisecond range".into(),
         });
     }
-    DateTime::parse_from_rfc3339(value)
-        .map(|dt| dt.timestamp_millis())
-        .map_err(|_| CliError::Validation {
+    parse_rfc3339(value)
+        .map(unix_millis)
+        .ok_or_else(|| CliError::Validation {
             field: field.into(),
             reason: format!("invalid timestamp '{value}' (use Unix seconds or RFC3339)"),
         })
@@ -140,11 +140,24 @@ mod tests {
             1_700_000_000_123
         );
         assert_eq!(parse_time("-1", "start").expect("pre-epoch seconds"), -1000);
+        assert_eq!(
+            parse_time("1969-12-31T23:59:59.999999Z", "start").expect("before epoch"),
+            -1
+        );
     }
 
     #[test]
     fn stats_times_reject_overflow_invalid_values_and_reversed_ranges() {
-        for value in ["9223372036854775807", "-9223372036854775808", "not-a-time"] {
+        for value in [
+            "9223372036854775807",
+            "-9223372036854775808",
+            "not-a-time",
+            "2026-12-20T04:00Z",
+            "2026-12-20T04:00:23+0100",
+            "2026-12-20T04:00:23+25:00",
+            "2026-12-20T04:00:23Z[Europe/Paris]",
+            "2026-12-20T04:00:23.123456789xZ",
+        ] {
             assert!(parse_time(value, "end").is_err(), "{value}");
         }
         assert!(parse_time_range(Some("2"), Some("1")).is_err());

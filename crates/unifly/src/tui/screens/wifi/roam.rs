@@ -3,6 +3,7 @@
 use std::cmp::Reverse;
 
 use crate::cli::diagnosis::{parameter, roam_millis};
+use jiff::{Timestamp, tz::TimeZone};
 use serde_json::Value;
 
 /// One roam event as the Roaming table shows it.
@@ -21,12 +22,19 @@ pub(super) struct ParsedRoamRow {
 /// Parse a client's roam events, newest first. Events without a timestamp
 /// follow the dated ones in the order the controller sent them.
 pub(super) fn parse_roam_rows(events: &[Value]) -> Vec<ParsedRoamRow> {
-    let mut rows: Vec<_> = events.iter().map(parse_roam_row).collect();
+    parse_roam_rows_in(events, &TimeZone::system())
+}
+
+fn parse_roam_rows_in(events: &[Value], timezone: &TimeZone) -> Vec<ParsedRoamRow> {
+    let mut rows: Vec<_> = events
+        .iter()
+        .map(|event| parse_roam_row(event, timezone))
+        .collect();
     rows.sort_by_key(|row| Reverse(row.at));
     rows
 }
 
-fn parse_roam_row(event: &Value) -> ParsedRoamRow {
+fn parse_roam_row(event: &Value, timezone: &TimeZone) -> ParsedRoamRow {
     let at = roam_millis(event);
     let parameters = event.get("parameters").unwrap_or(event);
     let dash = || "─".to_string();
@@ -42,7 +50,9 @@ fn parse_roam_row(event: &Value) -> ParsedRoamRow {
 
     ParsedRoamRow {
         at,
-        time: at.and_then(local_time).unwrap_or_else(dash),
+        time: at
+            .and_then(|millis| local_time(millis, timezone))
+            .unwrap_or_else(dash),
         event: json_string(event, &["key", "event_type", "eventType", "event"])
             .map_or_else(dash, |key| event_label(&key)),
         from_ap: parameter(parameters, &["DEVICE_FROM", "from_ap"]).unwrap_or_else(dash),
@@ -55,12 +65,14 @@ fn parse_roam_row(event: &Value) -> ParsedRoamRow {
 
 /// A timestamp in the terminal's time zone, with its date: a history
 /// spans days.
-fn local_time(millis: i64) -> Option<String> {
-    chrono::DateTime::from_timestamp_millis(millis).map(|utc| {
-        utc.with_timezone(&chrono::Local)
-            .format("%m-%d %H:%M:%S")
-            .to_string()
-    })
+fn local_time(millis: i64, timezone: &TimeZone) -> Option<String> {
+    let timestamp = Timestamp::from_millisecond(millis).ok()?;
+    Some(
+        timezone
+            .to_datetime(timestamp)
+            .strftime("%m-%d %H:%M:%S")
+            .to_string(),
+    )
 }
 
 /// A band code as the rest of the app names bands.
@@ -136,16 +148,22 @@ mod tests {
 
     #[test]
     fn a_history_that_crosses_midnight_stays_in_time_order() {
-        // 23:50 one day and 00:10 the next, in whatever zone the test runs:
-        // ordering by the clock text would put the older one first.
-        let late = 1_760_000_000_000_i64;
+        let late = "2026-03-08T07:50:00Z"
+            .parse::<Timestamp>()
+            .expect("timestamp")
+            .as_millisecond();
         let early_next_day = late + 20 * 60 * 1000;
-        let rows = parse_roam_rows(&[
-            roam("CLIENT_ROAMED", late),
-            roam("CLIENT_ROAMED", early_next_day),
-            roam("CLIENT_ROAMED", late - 24 * 60 * 60 * 1000),
-        ]);
+        let rows = parse_roam_rows_in(
+            &[
+                roam("CLIENT_ROAMED", late),
+                roam("CLIENT_ROAMED", early_next_day),
+                roam("CLIENT_ROAMED", late - 24 * 60 * 60 * 1000),
+            ],
+            &TimeZone::fixed(jiff::tz::offset(-8)),
+        );
 
+        assert_eq!(rows[0].time, "03-08 00:10:00");
+        assert_eq!(rows[1].time, "03-07 23:50:00");
         let order: Vec<_> = rows.iter().map(|row| row.at).collect();
         assert_eq!(
             order,
@@ -160,10 +178,9 @@ mod tests {
     #[test]
     fn times_are_local_and_carry_the_date() {
         let at = 1_760_000_000_000_i64;
-        let expected = chrono::DateTime::from_timestamp_millis(at)
-            .expect("a valid instant")
-            .with_timezone(&chrono::Local)
-            .format("%m-%d %H:%M:%S")
+        let expected = TimeZone::system()
+            .to_datetime(Timestamp::from_millisecond(at).expect("a valid instant"))
+            .strftime("%m-%d %H:%M:%S")
             .to_string();
 
         let rows = parse_roam_rows(&[roam("CLIENT_ROAMED", at)]);

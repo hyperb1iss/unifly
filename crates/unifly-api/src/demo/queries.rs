@@ -6,7 +6,7 @@
 // formats the real endpoints return, and every name, MAC, and channel comes
 // from the same fleet the store holds.
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
 use super::catalog::{DPI_APPS, DPI_CATEGORIES};
@@ -56,12 +56,12 @@ fn default_span_secs(interval: &str) -> i64 {
 }
 
 /// Mean studio activity across a bucket (sampled hourly for long buckets).
-fn bucket_activity(start: DateTime<Utc>, bucket: i64, anchor: DateTime<Utc>) -> f64 {
+fn bucket_activity(start: Timestamp, bucket: i64, anchor: Timestamp) -> f64 {
     if bucket <= 3_600 {
-        return activity(start + Duration::seconds(bucket / 2), anchor);
+        return activity(start + SignedDuration::from_secs(bucket / 2), anchor);
     }
     let samples: Vec<f64> = (0..24)
-        .map(|hour| activity(start + Duration::hours(hour), anchor))
+        .map(|hour| activity(start + SignedDuration::from_hours(hour), anchor))
         .collect();
     samples.iter().sum::<f64>() / 24.0
 }
@@ -70,7 +70,7 @@ fn bucket_activity(start: DateTime<Utc>, bucket: i64, anchor: DateTime<Utc>) -> 
 /// its offset from launch, so the same seed draws the same series no
 /// matter what time the fleet was launched.
 struct Bucket {
-    at: DateTime<Utc>,
+    at: Timestamp,
     key: u64,
 }
 
@@ -82,18 +82,18 @@ impl Simulation {
         interval: &str,
         start: Option<i64>,
         end: Option<i64>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Vec<Bucket> {
         // Clamp before doing any arithmetic: the bounds come straight from
         // callers and may be anything an i64 holds.
         let bucket = bucket_secs(interval);
-        let now_secs = now.timestamp();
+        let now_secs = now.as_second();
         let floor = now_secs - MAX_HISTORY_SECS;
         let end_secs = end.map_or(now_secs, epoch_secs).clamp(floor, now_secs);
         let start_secs = start
             .map_or(end_secs - default_span_secs(interval), epoch_secs)
             .clamp(floor, end_secs);
-        let anchor_secs = self.fleet.anchor.timestamp();
+        let anchor_secs = self.fleet.anchor.as_second();
         let mut first_offset = (start_secs - anchor_secs).div_euclid(bucket);
         let mut count = (end_secs - (anchor_secs + first_offset * bucket)) / bucket;
         if count > MAX_ROWS {
@@ -105,9 +105,7 @@ impl Simulation {
         (0..count.max(0))
             .filter_map(|index| {
                 let offset = first_offset + index;
-                let at = Utc
-                    .timestamp_opt(anchor_secs + offset * bucket, 0)
-                    .single()?;
+                let at = Timestamp::from_second(anchor_secs + offset * bucket).ok()?;
                 Some(Bucket {
                     at,
                     key: salt ^ offset.cast_unsigned(),
@@ -130,7 +128,7 @@ impl Simulation {
         interval: &str,
         start: Option<i64>,
         end: Option<i64>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Vec<Value> {
         let bucket = bucket_secs(interval);
         // The launch population, not the live one, so history does not
@@ -147,7 +145,7 @@ impl Simulation {
                 json!({
                     "o": "site",
                     "site": "default",
-                    "time": at.timestamp_millis(),
+                    "time": at.as_millisecond(),
                     "num_sta": wireless + wired,
                     "wlan-num_sta": wireless,
                     "lan-num_sta": wired,
@@ -164,7 +162,7 @@ impl Simulation {
         interval: &str,
         start: Option<i64>,
         end: Option<i64>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Vec<Value> {
         let bucket = bucket_secs(interval);
         let bucket_f = from_u64(u64::try_from(bucket).unwrap_or(3_600));
@@ -195,7 +193,7 @@ impl Simulation {
                 json!({
                     "o": "gw",
                     "gw": gateway.mac.as_str(),
-                    "time": at.timestamp_millis(),
+                    "time": at.as_millisecond(),
                     "bytes": to_u64(wan_tx + wan_rx),
                     "wan-tx_bytes": to_u64(wan_tx),
                     "wan-rx_bytes": to_u64(wan_rx),
@@ -359,7 +357,7 @@ impl Simulation {
             .and_then(|wireless| wireless.ssid.clone())
             .unwrap_or_default();
         let mut rng = DemoRng::new(self.fleet.seed ^ hash_str(mac.as_str()));
-        let mut at = self.fleet.anchor - Duration::hours(22);
+        let mut at = self.fleet.anchor - SignedDuration::from_hours(22);
         let Some(mut current) = rng.pick(&inventory).cloned() else {
             return Ok(Vec::new());
         };
@@ -371,7 +369,7 @@ impl Simulation {
             &ssid,
         )];
         for _ in 0..rng.range(6, 14) {
-            at += Duration::minutes(i64::try_from(rng.range(20, 110)).unwrap_or(45));
+            at += SignedDuration::from_mins(i64::try_from(rng.range(20, 110)).unwrap_or(45));
             if at >= self.fleet.anchor {
                 break;
             }
@@ -384,7 +382,7 @@ impl Simulation {
                     &mut rng,
                     &ssid,
                 ));
-                at += Duration::minutes(i64::try_from(rng.range(5, 40)).unwrap_or(10));
+                at += SignedDuration::from_mins(i64::try_from(rng.range(5, 40)).unwrap_or(10));
                 rows.push(roam_row(
                     "CLIENT_CONNECTED_WIRELESS",
                     at,
@@ -545,7 +543,7 @@ impl Simulation {
 
 fn roam_row(
     key: &str,
-    at: DateTime<Utc>,
+    at: Timestamp,
     (from, to): (&str, &str),
     rng: &mut DemoRng,
     ssid: &str,
@@ -565,7 +563,7 @@ fn roam_row(
     json!({
         "key": key,
         "event_type": label,
-        "timestamp": at.timestamp_millis(),
+        "timestamp": at.as_millisecond(),
         "parameters": {
             "DEVICE_FROM": { "name": from },
             "DEVICE_TO": { "name": to },

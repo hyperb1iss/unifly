@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 use tabled::Tabled;
@@ -66,7 +66,7 @@ pub(super) fn detail(client: &Arc<Client>) -> String {
     if let Some(at) = client.link_last_observed_at {
         lines.push(format!(
             "Link last observed {} UTC",
-            at.format("%Y-%m-%d %H:%M:%S")
+            at.strftime("%Y-%m-%d %H:%M:%S")
         ));
     }
     if let Some(port) = client.switch_port {
@@ -169,14 +169,14 @@ fn json_i64(value: &Value, keys: &[&str]) -> Option<i64> {
 }
 
 fn format_event_timestamp(timestamp: i64) -> String {
-    let formatted = if timestamp.abs() >= 1_000_000_000_000 {
-        DateTime::<Utc>::from_timestamp_millis(timestamp)
+    let formatted = if timestamp.unsigned_abs() >= 1_000_000_000_000 {
+        Timestamp::from_millisecond(timestamp)
     } else {
-        DateTime::<Utc>::from_timestamp(timestamp, 0)
+        Timestamp::from_second(timestamp)
     };
     formatted.map_or_else(
-        || timestamp.to_string(),
-        |datetime| datetime.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+        |_| timestamp.to_string(),
+        |datetime| datetime.strftime("%Y-%m-%d %H:%M:%S UTC").to_string(),
     )
 }
 

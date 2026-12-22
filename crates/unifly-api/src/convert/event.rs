@@ -1,4 +1,4 @@
-use chrono::Utc;
+use jiff::Timestamp;
 
 use crate::model::common::DataSource;
 use crate::model::entity_id::{EntityId, MacAddress};
@@ -38,7 +38,7 @@ impl From<SessionEvent> for Event {
         let ssid = event_ssid(&e.extra);
         Event {
             id: Some(EntityId::from(e.id)),
-            timestamp: parse_datetime(e.datetime.as_ref()).unwrap_or_else(Utc::now),
+            timestamp: parse_datetime(e.datetime.as_ref()).unwrap_or_else(Timestamp::now),
             category: map_event_category(e.subsystem.as_ref()),
             severity: EventSeverity::Info,
             event_type: e.key.clone().unwrap_or_default(),
@@ -63,7 +63,7 @@ impl From<SessionAlarm> for Event {
         let ssid = event_ssid(&a.extra);
         Event {
             id: Some(EntityId::from(a.id)),
-            timestamp: parse_datetime(a.datetime.as_ref()).unwrap_or_else(Utc::now),
+            timestamp: parse_datetime(a.datetime.as_ref()).unwrap_or_else(Timestamp::now),
             category: EventCategory::System,
             severity: EventSeverity::Warning,
             event_type: a.key.clone().unwrap_or_default(),
@@ -82,7 +82,7 @@ impl From<SessionAlarm> for Alarm {
     fn from(a: SessionAlarm) -> Self {
         Alarm {
             id: EntityId::from(a.id),
-            timestamp: parse_datetime(a.datetime.as_ref()).unwrap_or_else(Utc::now),
+            timestamp: parse_datetime(a.datetime.as_ref()).unwrap_or_else(Timestamp::now),
             category: EventCategory::System,
             severity: EventSeverity::Warning,
             message: a.msg.unwrap_or_default(),
@@ -143,7 +143,7 @@ impl From<UnifiEvent> for Event {
 
         Event {
             id,
-            timestamp: parse_datetime(e.datetime.as_ref()).unwrap_or_else(Utc::now),
+            timestamp: parse_datetime(e.datetime.as_ref()).unwrap_or_else(Timestamp::now),
             category,
             severity,
             event_type: e.key.clone(),

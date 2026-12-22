@@ -30,7 +30,7 @@ struct AlarmRow {
 fn alarm_row(a: &Alarm, p: &output::Painter) -> AlarmRow {
     AlarmRow {
         id: p.id(&a.id.to_string()),
-        time: p.muted(&a.timestamp.format("%Y-%m-%d %H:%M:%S").to_string()),
+        time: p.muted(&a.timestamp.strftime("%Y-%m-%d %H:%M:%S").to_string()),
         severity: p.health(&format!("{:?}", a.severity)),
         category: p.muted(&format!("{:?}", a.category)),
         message: a.message.clone(),

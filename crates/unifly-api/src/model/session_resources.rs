@@ -3,7 +3,7 @@
 // These types support Session API resources that have no Integration API
 // equivalent. Consumed by CLI stats, system, admin, and DPI commands.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
@@ -19,7 +19,8 @@ pub struct StatReport {
 /// A single stats entry within a report.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StatEntry {
-    pub timestamp: DateTime<Utc>,
+    #[serde(serialize_with = "super::timestamp::serialize")]
+    pub timestamp: Timestamp,
     pub wan_tx_bytes: Option<u64>,
     pub wan_rx_bytes: Option<u64>,
     pub num_sta: Option<u32>,
@@ -76,7 +77,8 @@ pub struct SysInfo {
 pub struct Backup {
     pub filename: String,
     pub size_bytes: u64,
-    pub created_at: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "super::timestamp::optional")]
+    pub created_at: Option<Timestamp>,
     pub version: Option<String>,
 }
 
@@ -89,7 +91,8 @@ pub struct Admin {
     /// Role: "admin", "readonly", "custom"
     pub role: String,
     pub is_super: bool,
-    pub last_login: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "super::timestamp::optional")]
+    pub last_login: Option<Timestamp>,
 }
 
 /// Country entry (from Session `stat/ccode`).
@@ -130,7 +133,8 @@ pub enum StatsInterval {
 /// A single site-level stats sample (from `stat/report/hourly.site` or `daily.site`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SiteStatsSample {
-    pub timestamp: DateTime<Utc>,
+    #[serde(serialize_with = "super::timestamp::serialize")]
+    pub timestamp: Timestamp,
     pub wan_tx_bytes: Option<u64>,
     pub wan_rx_bytes: Option<u64>,
     pub num_sta: Option<u32>,
@@ -142,7 +146,8 @@ pub struct SiteStatsSample {
 /// A single device-level stats sample (from `stat/report/hourly.ap` or `hourly.gw`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceStatsSample {
-    pub timestamp: DateTime<Utc>,
+    #[serde(serialize_with = "super::timestamp::serialize")]
+    pub timestamp: Timestamp,
     pub mac: MacAddress,
     pub tx_bytes: Option<u64>,
     pub rx_bytes: Option<u64>,

@@ -222,8 +222,8 @@ impl ClientCells {
             duration: client.connected_at.map_or_else(
                 || "─".into(),
                 |ts| {
-                    let dur = chrono::Utc::now().signed_duration_since(ts);
-                    let secs = u64::try_from(dur.num_seconds().max(0)).unwrap_or_default();
+                    let dur = jiff::Timestamp::now().duration_since(ts);
+                    let secs = u64::try_from(dur.as_secs().max(0)).unwrap_or_default();
                     bytes_fmt::fmt_uptime(secs)
                 },
             ),

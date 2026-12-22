@@ -479,7 +479,7 @@ impl Controller {
                     result = ws_rx.recv() => {
                         match result {
                             Ok(ws_event) => {
-                                store.mark_ws_event(chrono::Utc::now());
+                                store.mark_ws_event(jiff::Timestamp::now());
 
                                 if let Some(sync) = ws_event.device_sync.as_ref()
                                     && let Some(mac) = sync.mac.as_deref()

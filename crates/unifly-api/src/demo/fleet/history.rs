@@ -1,6 +1,6 @@
 // ── Demo history: a week of past events and the neighboring RF scene ──
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::{AP_BASE, Fleet, SWITCH_BASE, ssid_for_network};
 use crate::demo::catalog::{
@@ -20,7 +20,7 @@ pub(super) fn build(fleet: &mut Fleet, rng: &mut DemoRng) {
     let mut events = Vec::with_capacity(HISTORY_EVENTS + 4);
     while events.len() < HISTORY_EVENTS {
         let ago = rng.range(300, WEEK_SECS);
-        let at = fleet.anchor - Duration::seconds(i64::try_from(ago).unwrap_or(600));
+        let at = fleet.anchor - SignedDuration::from_secs(i64::try_from(ago).unwrap_or(600));
         if !rng.chance(activity(at, fleet.anchor)) {
             continue;
         }
@@ -41,8 +41,8 @@ const LAUNCH_WEEKDAY: i64 = 3;
 /// How busy the studio is at `at`: a working-hours hump that sags on
 /// weekends, with a floor for overnight renders and automation. Hours are
 /// measured on the studio clock relative to `anchor` (the launch time).
-pub(crate) fn activity(at: DateTime<Utc>, anchor: DateTime<Utc>) -> f64 {
-    let hours = from_i64((at - anchor).num_seconds()) / 3_600.0 + LAUNCH_HOUR;
+pub(crate) fn activity(at: Timestamp, anchor: Timestamp) -> f64 {
+    let hours = from_i64((at - anchor).as_secs()) / 3_600.0 + LAUNCH_HOUR;
     let hour = hours.rem_euclid(24.0);
     let day = to_i64(hours.div_euclid(24.0));
     let weekend = (LAUNCH_WEEKDAY + day).rem_euclid(7) >= 5;
@@ -54,7 +54,7 @@ pub(crate) fn activity(at: DateTime<Utc>, anchor: DateTime<Utc>) -> f64 {
 pub(crate) fn event(
     rng: &mut DemoRng,
     fleet: &Fleet,
-    at: DateTime<Utc>,
+    at: Timestamp,
     (category, severity): (EventCategory, EventSeverity),
     key: &str,
     message: String,
@@ -79,7 +79,7 @@ fn device_name(fleet: &Fleet, index: usize) -> String {
     fleet.devices[index].name.clone().unwrap_or_default()
 }
 
-fn random_event(fleet: &Fleet, rng: &mut DemoRng, at: DateTime<Utc>) -> Event {
+fn random_event(fleet: &Fleet, rng: &mut DemoRng, at: Timestamp) -> Event {
     let info = (EventCategory::Client, EventSeverity::Info);
     let roll = rng.unit();
     // Wi-Fi comings and goings dominate; wired links only flap now and then.
@@ -183,7 +183,7 @@ fn random_event(fleet: &Fleet, rng: &mut DemoRng, at: DateTime<Utc>) -> Event {
 }
 
 /// An IPS alert or firewall drop from a documentation-range address.
-pub(crate) fn security_event(fleet: &Fleet, rng: &mut DemoRng, at: DateTime<Utc>) -> Event {
+pub(crate) fn security_event(fleet: &Fleet, rng: &mut DemoRng, at: Timestamp) -> Event {
     let source = rng.choose(&HOSTILE_IPS);
     if rng.chance(0.55) {
         let signature = rng.choose(&IPS_SIGNATURES);
@@ -217,7 +217,7 @@ fn notable_events(fleet: &Fleet, rng: &mut DemoRng) -> Vec<Event> {
     let mut lost = event(
         rng,
         fleet,
-        anchor - Duration::minutes(192),
+        anchor - SignedDuration::from_mins(192),
         (EventCategory::Device, EventSeverity::Error),
         "EVT_AP_Lost_Contact",
         format!(
@@ -230,7 +230,7 @@ fn notable_events(fleet: &Fleet, rng: &mut DemoRng) -> Vec<Event> {
     let mut port_down = event(
         rng,
         fleet,
-        anchor - Duration::minutes(87),
+        anchor - SignedDuration::from_mins(87),
         (EventCategory::Device, EventSeverity::Warning),
         "EVT_SW_PoeDisconnect",
         format!(
@@ -243,7 +243,7 @@ fn notable_events(fleet: &Fleet, rng: &mut DemoRng) -> Vec<Event> {
     let mut firmware = event(
         rng,
         fleet,
-        anchor - Duration::minutes(41),
+        anchor - SignedDuration::from_mins(41),
         (EventCategory::Device, EventSeverity::Info),
         "EVT_AP_FirmwareAvailable",
         format!(
@@ -256,7 +256,7 @@ fn notable_events(fleet: &Fleet, rng: &mut DemoRng) -> Vec<Event> {
     let mut upgrade = event(
         rng,
         fleet,
-        anchor - Duration::seconds(50),
+        anchor - SignedDuration::from_secs(50),
         (EventCategory::Device, EventSeverity::Info),
         "EVT_AP_Upgrade_Scheduled",
         format!(

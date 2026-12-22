@@ -15,10 +15,9 @@ use super::muted_line;
 /// One event as a row: time, a dot in its severity, and its message cut
 /// to `width` columns.
 fn event_spans(event: &Event, width: usize) -> Vec<Span<'static>> {
-    let time = event
-        .timestamp
-        .with_timezone(&chrono::Local)
-        .format("%H:%M")
+    let time = jiff::tz::TimeZone::system()
+        .to_datetime(event.timestamp)
+        .strftime("%H:%M")
         .to_string();
     let (dot, text) = match event.severity {
         EventSeverity::Error | EventSeverity::Critical => (theme::error(), theme::error()),

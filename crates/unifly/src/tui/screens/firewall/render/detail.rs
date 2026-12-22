@@ -156,7 +156,9 @@ fn filter_text(filter: &TrafficFilter, networks: &HashMap<&EntityId, &str>) -> S
             [].as_slice(),
             ports.as_ref(),
         ),
-        TrafficFilter::Other { raw_type } => (vec![raw_type.clone()], [].as_slice(), None),
+        TrafficFilter::Other { raw_type, ports } => {
+            (vec![raw_type.clone()], [].as_slice(), ports.as_ref())
+        }
     };
     if !macs.is_empty() {
         clauses.push(format!("MACs {}", macs.join(", ")));
@@ -310,6 +312,7 @@ impl FirewallScreen {
             value(),
         );
         grid.field("Origin", origin_label(rule.origin), value());
+        grid.wide("Scope", rule.scope_summary(), value());
         grid.wide(
             "Source",
             rule.source_summary.as_deref().unwrap_or("Any"),

@@ -1,6 +1,7 @@
 //! How the Clients table is ordered, and the words the screen uses for a
 //! client's type and for an empty filter.
 
+use unifly_api::model::timestamp::unix_millis;
 use unifly_api::{Client, ClientType};
 
 use crate::tui::action::ClientTypeFilter;
@@ -86,7 +87,9 @@ impl ClientSort {
                     (tx, rx) => i64::try_from(tx.unwrap_or(0).saturating_add(rx.unwrap_or(0))).ok(),
                 },
                 // An earlier connection time is a longer duration.
-                SortKey::Duration => client.connected_at.map(|at| -at.timestamp()),
+                SortKey::Duration => client
+                    .connected_at
+                    .map(|at| -unix_millis(at).div_euclid(1000)),
             }
         };
         clients.sort_by(|a, b| known_first(key(a), key(b), self.descending));

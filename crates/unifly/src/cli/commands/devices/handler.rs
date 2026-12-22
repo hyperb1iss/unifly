@@ -375,7 +375,8 @@ async fn handle_ports_export(
 ) -> Result<(), CliError> {
     util::ensure_session_access(controller, "devices ports-export").await?;
     let mac = util::resolve_device_mac(controller, device)?;
-    let output = render_ports_export(controller, &mac, all, with_clients, chrono::Utc::now).await?;
+    let output =
+        render_ports_export(controller, &mac, all, with_clients, jiff::Timestamp::now).await?;
     print!("{output}");
     Ok(())
 }
@@ -389,7 +390,7 @@ async fn render_ports_export(
     mac: &MacAddress,
     all: bool,
     with_clients: bool,
-    now: impl FnOnce() -> chrono::DateTime<chrono::Utc>,
+    now: impl FnOnce() -> jiff::Timestamp,
 ) -> Result<String, CliError> {
     let request = controller.export_device_ports(mac, all).await?;
     let mut json = serde_json::to_string_pretty(&request)?;
@@ -402,7 +403,7 @@ async fn render_ports_export(
     } else {
         now()
     };
-    let timestamp = observed.format("%Y-%m-%dT%H:%MZ").to_string();
+    let timestamp = observed.strftime("%Y-%m-%dT%H:%MZ").to_string();
     let clients = controller.clients_snapshot();
     let devices = controller.devices_snapshot();
     let markers = build_last_seen_markers(&clients, &devices, mac, &timestamp);
@@ -444,14 +445,14 @@ async fn locate_device(
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Duration, Utc};
+    use jiff::{SignedDuration, Timestamp};
     use unifly_api::{Controller, DemoFleetOptions};
 
     use super::render_ports_export;
 
     /// One `ports-export sw-core --with-clients` run on a fresh demo
     /// controller, with the wall clock reading `now`.
-    async fn annotated_export(now: DateTime<Utc>) -> String {
+    async fn annotated_export(now: Timestamp) -> String {
         let controller = Controller::demo(DemoFleetOptions::with_seed(7));
         controller.connect().await.expect("connect");
         let core = controller
@@ -469,9 +470,9 @@ mod tests {
 
     #[tokio::test]
     async fn demo_markers_ignore_the_clock() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let first = annotated_export(now).await;
-        let later = annotated_export(now + Duration::minutes(61)).await;
+        let later = annotated_export(now + SignedDuration::from_mins(61)).await;
         assert_eq!(first, later, "same seed, same bytes, markers included");
         assert!(
             first.contains("// last-seen 2026-03-18T15:30Z: "),

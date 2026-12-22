@@ -1,7 +1,7 @@
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::model::Event;
 
@@ -52,7 +52,7 @@ impl RetainedEvents {
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct EventOrder {
-    timestamp: Reverse<DateTime<Utc>>,
+    timestamp: Reverse<Timestamp>,
     missing_id: bool,
     id: Option<String>,
     event_type: String,
@@ -137,7 +137,7 @@ mod tests {
         let result = retained.finish();
         let timestamps: Vec<_> = result
             .iter()
-            .map(|event| event.timestamp.timestamp_millis())
+            .map(|event| event.timestamp.as_millisecond())
             .collect();
         assert_eq!(timestamps, [9999, 9998, 9997]);
     }

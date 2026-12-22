@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr};
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::devices::{attach_wired, pick_ap};
 use super::{
@@ -84,8 +84,9 @@ pub(super) fn build(fleet: &mut Fleet, rng: &mut DemoRng) {
         } else {
             rng.range(26, 330)
         };
-        client.connected_at =
-            Some(fleet.anchor - Duration::hours(i64::try_from(uptime_hours).unwrap_or(4)));
+        client.connected_at = Some(
+            fleet.anchor - SignedDuration::from_hours(i64::try_from(uptime_hours).unwrap_or(4)),
+        );
         clients.push(with_traffic(rng, client, spec.rate, false, fleet.anchor));
     }
 
@@ -160,7 +161,7 @@ fn wireless_client(
         rng.range(600, 20_000)
     };
     client.connected_at =
-        Some(fleet.anchor - Duration::minutes(i64::try_from(minutes).unwrap_or(30)));
+        Some(fleet.anchor - SignedDuration::from_mins(i64::try_from(minutes).unwrap_or(30)));
     attach_to_ap(rng, &mut client, ap, kind.band, kind.mobile);
 
     if kind.network == "guest" {
@@ -168,7 +169,7 @@ fn wireless_client(
         client.guest_auth = Some(GuestAuth {
             authorized: true,
             method: Some("voucher".into()),
-            expires_at: Some(fleet.anchor + Duration::hours(6)),
+            expires_at: Some(fleet.anchor + SignedDuration::from_hours(6)),
             tx_bytes: None,
             rx_bytes: None,
             elapsed_minutes: Some(minutes),
@@ -261,7 +262,7 @@ pub(crate) fn satisfaction(signal_dbm: i32) -> u8 {
 fn base_client(
     rng: &mut DemoRng,
     alloc: &mut Allocator,
-    anchor: DateTime<Utc>,
+    anchor: Timestamp,
     hostname: &str,
     network: &Network,
 ) -> Client {
@@ -310,11 +311,11 @@ fn with_traffic(
     mut client: Client,
     rate: f64,
     mobile: bool,
-    anchor: DateTime<Utc>,
+    anchor: Timestamp,
 ) -> DemoClient {
     let connected_secs = client
         .connected_at
-        .map_or(0, |at| (anchor - at).num_seconds().max(0));
+        .map_or(0, |at| (anchor - at).as_secs().max(0));
     let connected_secs = u32::try_from(connected_secs).unwrap_or(u32::MAX);
     let activity = rng.between(0.12, 0.45);
     // Session totals assume quieter stretches than the live rate suggests.

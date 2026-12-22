@@ -25,6 +25,42 @@ Both clients share a common `TransportConfig` for reqwest-based HTTP transport w
 - Comprehensive error types with context
 - Support for UniFi OS and standalone controller platforms
 
+## Migrating from 0.16
+
+### ACL and firewall requests
+
+ACL requests now take `model::AclRuleType` and `model::AclAction`. Replace
+the old zone IDs and port strings with `AclEndpoint` selectors. Set
+`protocol_filter` on IPv4 rules and `network_id_filter` on MAC rules.
+Use `AclDeviceFilter` to restrict enforcement to specific switches.
+On update, `source_ports` and `destination_ports` edit just the ports
+without discarding the current address selectors.
+
+On `UpdateFirewallPolicyRequest`, set `merge_source_filter` or
+`merge_destination_filter` to edit a port or address while preserving
+the other conditions. Both default to false for full filter replacement.
+
+Use `Controller::preview_acl_create` or `Controller::preview_firewall_policy_create`
+for a proposed create. The corresponding `preview_acl_update` and
+`preview_firewall_policy_update` methods read the existing rule first.
+The returned `ChangePreview` includes the proposed request in `after`.
+
+When matching `model::TrafficFilter::Other`, handle the new `ports` field
+or use `..` to ignore it. VPN and IPv6 interface filters can reference port
+lists even when the other conditions are outside the model.
+
+### Timestamps
+
+Import `Timestamp` and `SignedDuration` from `unifly_api`. Model fields and
+the event history cursor now use Jiff's `Timestamp` in place of Chrono's
+`DateTime<Utc>`. Use `Timestamp::now()` for the current instant and
+`Timestamp::from_millisecond(ms)?` for Unix milliseconds. The constructor
+returns a `Result`. Jiff supports years from -9999 to 9999.
+
+The store reports data age as `Option<SignedDuration>`. To get a nonnegative
+`std::time::Duration`, use
+`store.data_age().and_then(|age| std::time::Duration::try_from(age).ok())`.
+
 ## Quick Example
 
 ```rust

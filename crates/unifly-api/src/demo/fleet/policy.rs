@@ -425,6 +425,11 @@ fn acl_rules(rng: &mut DemoRng) -> Vec<AclRule> {
         action,
         source_summary: Some(src.into()),
         destination_summary: Some(dst.into()),
+        source_filter: None,
+        destination_filter: None,
+        enforcing_device_filter: None,
+        protocol_filter: None,
+        network_id_filter: None,
         origin: Some(EntityOrigin::UserDefined),
         source: DataSource::IntegrationApi,
     };

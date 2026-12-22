@@ -20,7 +20,7 @@ async fn modern_history_refresh_works_with_session_and_api_key_auth() {
                 "/v2/api/site/default/system-log/all",
             )
         };
-        let timestamp = chrono::Utc::now().timestamp_millis() - 1_000;
+        let timestamp = jiff::Timestamp::now().as_millisecond() - 1_000;
         let rows = json!([
             {"id": "block", "timestamp": timestamp, "category": "SECURITY",
              "subcategory": "SECURITY_FIREWALL", "message": "Packet blocked"},
@@ -100,7 +100,7 @@ async fn modern_history_refresh_works_with_session_and_api_key_auth() {
 async fn idless_history_keeps_distinct_raw_rows_across_refreshes() {
     let server = MockServer::start().await;
     mock_legacy_connect(&server, legacy_site_envelope()).await;
-    let timestamp = chrono::Utc::now().timestamp_millis() - 1_000;
+    let timestamp = jiff::Timestamp::now().as_millisecond() - 1_000;
     Mock::given(method("POST"))
         .and(path("/v2/api/site/default/system-log/all"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({

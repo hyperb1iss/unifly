@@ -1,5 +1,3 @@
-use chrono::{DateTime, TimeZone, Utc};
-
 use crate::command::{
     Command, CommandResult, CreateNetworkRequest, UpdateAclRuleRequest, UpdateNatPolicyRequest,
     UpdateNetworkRequest,
@@ -7,15 +5,10 @@ use crate::command::{
 use crate::core_error::CoreError;
 use crate::demo::fleet::Fleet;
 use crate::demo::sim::Simulation;
+use crate::demo::tests::anchor as now;
 use crate::demo::{DEFAULT_DEMO_SEED, DemoFleetOptions};
 use crate::model::{EntityId, EntityOrigin, Ipv6Mode, Ipv6RaPriority, Network};
 use crate::{Controller, DhcpUpdate};
-
-fn now() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 3, 18, 15, 30, 0)
-        .single()
-        .expect("valid time")
-}
 
 fn sim() -> Simulation {
     Simulation::new(Fleet::generate(DEFAULT_DEMO_SEED, now()))

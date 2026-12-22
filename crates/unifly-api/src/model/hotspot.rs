@@ -1,6 +1,6 @@
 // ── Hotspot / voucher domain types ──
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::common::DataSource;
@@ -12,9 +12,12 @@ pub struct Voucher {
     pub id: EntityId,
     pub code: String,
     pub name: Option<String>,
-    pub created_at: Option<DateTime<Utc>>,
-    pub activated_at: Option<DateTime<Utc>>,
-    pub expires_at: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "super::timestamp::optional")]
+    pub created_at: Option<Timestamp>,
+    #[serde(serialize_with = "super::timestamp::optional")]
+    pub activated_at: Option<Timestamp>,
+    #[serde(serialize_with = "super::timestamp::optional")]
+    pub expires_at: Option<Timestamp>,
     pub expired: bool,
     pub time_limit_minutes: Option<u32>,
     pub data_usage_limit_mb: Option<u64>,

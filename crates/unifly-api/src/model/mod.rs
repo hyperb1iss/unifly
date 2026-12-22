@@ -18,6 +18,7 @@ pub mod network;
 pub mod session_resources;
 pub mod site;
 pub mod supporting;
+pub mod timestamp;
 pub mod wifi;
 
 // ── Re-exports ──────────────────────────────────────────────────────
