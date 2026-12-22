@@ -8,7 +8,8 @@ url="https://github.com/hyperb1iss/unifly"
 license=('Apache-2.0')
 provides=('unifly')
 conflicts=('unifly')
-depends=('gcc-libs' 'openssl' 'dbus')
+depends=('glibc')
+optdepends=('org.freedesktop.secrets: keep credentials in the system keyring')
 install=unifly-bin.install
 
 source_x86_64=("${pkgname}-${pkgver}-x86_64::https://github.com/hyperb1iss/unifly/releases/download/v${pkgver}/unifly-linux-amd64")
