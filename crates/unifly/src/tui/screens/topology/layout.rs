@@ -1,370 +1,352 @@
-//! Tree layout for the topology canvas.
+//! Where every device and every link lands, in whole terminal cells.
 //!
-//! Every device hangs under the device it actually uplinks through
-//! (`uplink_device_mac`, falling back to `uplink_device_id`), with the
-//! gateway at the root. A device whose uplink is unknown is attached to the
-//! gateway with an [`LinkKind::Inferred`] edge rather than being guessed into
-//! a switch.
-//!
-//! Coordinates are terminal cells: `x` grows right and `y` grows down, one
-//! unit per column or row. Boxes are sized to their labels, and a parent
-//! whose children would not fit the available width wraps them into rows,
-//! so at the fitted zoom every label is drawn whole and none overlap. The
-//! fitted zoom never goes below what a box needs to hold its name: a tree
-//! too tall for the canvas at that zoom runs off the bottom instead.
+//! A tidy tree: a parent sits over its children, and children too many for
+//! one row wrap into several, joined by a lane down their left side. No
+//! box is squeezed and no two overlap; a tree too tall for the screen
+//! scrolls. Boxed levels center a parent over its children. Names line up
+//! on their state glyphs, as in a file tree.
 
-mod place;
-#[cfg(test)]
-mod tests;
+use ratatui::text::Span;
 
-pub(super) use place::MARGIN;
+use super::face::{FaceRow, Level, face};
+use super::site::{LinkKind, Site};
 
-use std::collections::HashMap;
-use std::sync::Arc;
+/// Columns between neighboring subtrees.
+const SIBLING_GAP: i32 = 2;
+/// Columns wrapped rows give up on their left for the lane joining them.
+const LANE: i32 = 2;
+/// Columns of padding and border around a face in its box.
+const BOX_EDGES: i32 = 4;
+/// Narrowest box, which leaves room for a port and a speed on either side
+/// of the link into it.
+const BOX_MIN: i32 = 14;
 
-use unifly_api::{Device, DeviceState, DeviceType, EntityId, UplinkMedium};
-
-/// Longest device name drawn in a box.
-const LABEL_MAX: usize = 16;
-
-/// One device box. `x`/`y` are the top-left corner in cells.
-pub(super) struct TopoNode {
-    pub label: String,
-    pub ip: String,
-    pub device_type: DeviceType,
-    pub state: DeviceState,
-    pub traffic_bytes_per_sec: u64,
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
+pub(super) fn cells(count: usize) -> i32 {
+    i32::try_from(count).unwrap_or(i32::MAX)
 }
 
-impl TopoNode {
-    pub(super) fn center_x(&self) -> f64 {
-        self.x + self.width / 2.0
-    }
+/// A cell position on the map: columns across, then rows down.
+pub(super) type Cell = (i32, i32);
 
-    pub(super) fn bottom(&self) -> f64 {
+/// One device on the map.
+pub(super) struct Node {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub rows: Vec<FaceRow>,
+}
+
+impl Node {
+    /// The first row under the node.
+    pub(super) fn bottom(&self) -> i32 {
         self.y + self.height
     }
 
-    /// Where the label starts, and how many cells it takes.
-    #[cfg(test)]
-    pub(super) fn label_span(&self) -> (f64, usize) {
-        (self.x + 1.0, cell_width(&self.label))
+    /// The first column right of the node.
+    pub(super) fn right(&self) -> i32 {
+        self.x + self.width
     }
 }
 
-/// Width of `text` in terminal cells. Wide characters (CJK, most emoji)
-/// take two cells, so a character count would under-size boxes for them.
-pub(super) fn cell_width(text: &str) -> usize {
-    ratatui::text::Span::raw(text).width()
-}
-
-/// `text` cut to at most `max` terminal cells, never splitting a wide
-/// character across the limit.
-pub(super) fn fit_cells(text: &str, max: usize) -> String {
-    let mut fitted = String::new();
-    let mut used = 0;
-    let mut buf = [0u8; 4];
-    for ch in text.chars() {
-        let width = cell_width(ch.encode_utf8(&mut buf));
-        if used + width > max {
-            break;
-        }
-        used += width;
-        fitted.push(ch);
-    }
-    fitted
-}
-
-/// How a device reaches its parent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum LinkKind {
-    /// Wired uplink, or an uplink whose medium the controller did not report.
-    Wired,
-    /// Wireless uplink as reported by the controller (mesh).
-    Wireless,
-    /// No usable uplink was reported; drawn to the gateway as a best guess.
-    Inferred,
-}
-
-/// A parent-to-child link, as indices into [`TopoLayout::nodes`]. It leaves
-/// the parent's bottom edge at `stem_x`, runs along `bus_y`, and drops into
-/// the child.
-pub(super) struct TopoEdge {
+/// The link into one device: corner to corner from its parent's bottom
+/// row to its own top one. The last stretch is the device's own; the ones
+/// before it are shared with its siblings.
+pub(super) struct Wire {
     pub parent: usize,
     pub child: usize,
     pub kind: LinkKind,
-    /// Port on the parent the child is plugged into, when reported.
-    pub port: Option<u32>,
-    pub stem_x: f64,
-    pub bus_y: f64,
+    pub points: Vec<Cell>,
 }
 
-pub(super) struct TopoLayout {
-    pub nodes: Vec<TopoNode>,
-    pub edges: Vec<TopoEdge>,
-    /// `[x_min, x_max, y_min, y_max]` around every node.
-    pub bounds: [f64; 4],
+/// The whole map at one level.
+pub(super) struct Map {
+    pub level: Level,
+    /// Nodes by position in the device list.
+    pub nodes: Vec<Node>,
+    pub wires: Vec<Wire>,
+    /// The row that heads the devices whose uplink is unknown.
+    pub strays_at: Option<i32>,
+    pub width: i32,
+    pub height: i32,
 }
 
-fn type_rank(device_type: DeviceType) -> u8 {
-    match device_type {
-        DeviceType::Gateway => 0,
-        DeviceType::Switch => 1,
-        DeviceType::AccessPoint => 2,
-        _ => 3,
+impl Map {
+    /// The column a node's links meet it at.
+    pub(super) fn anchor(&self, index: usize) -> i32 {
+        self.nodes[index].x + anchor_in(self.level, self.nodes[index].width)
+    }
+
+    /// Node indices in reading order: top to bottom, then left to right.
+    pub(super) fn reading_order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.nodes.len()).collect();
+        order.sort_by_key(|index| (self.nodes[*index].y, self.nodes[*index].x));
+        order
     }
 }
 
-fn display_name(device: &Device) -> String {
-    device
-        .name
-        .clone()
-        .unwrap_or_else(|| device.mac.to_string())
+/// Where in a node `width` wide its links meet it: the middle of a box, or
+/// the glyph a bare name starts with.
+fn anchor_in(level: Level, width: i32) -> i32 {
+    if level.boxed() { width / 2 } else { 0 }
 }
 
-/// Lay `devices` out as an uplink tree that fits `columns` cells wide when
-/// it can.
-#[cfg(test)]
-pub(super) fn layout(devices: &[Arc<Device>], columns: f64) -> TopoLayout {
-    layout_within(devices, Wrap::full_size(columns))
+/// Rows between a parent and its children: the row links run along, and at
+/// the boxed levels one more that says what each link is.
+fn level_gap(level: Level) -> i32 {
+    if level.boxed() { 2 } else { 1 }
 }
 
-/// How a tree is wrapped and its boxes sized. A view keeps the one it was
-/// laid out with, so panning and zooming never reshuffle the tree.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Wrap {
-    /// Layout units a row of siblings may span.
-    columns: f64,
-    /// How much wider than its label needs each box is, so the label
-    /// still fits when the view is zoomed out.
-    label_scale: f64,
-}
-
-impl Wrap {
-    /// The wrap for a view at 100% on a canvas `columns` cells wide.
-    pub(super) fn full_size(columns: f64) -> Self {
-        Self {
-            columns,
-            label_scale: 1.0,
-        }
-    }
-}
-
-/// The zooms a fitted view tries, largest first. The last is the smallest
-/// at which a box still has a row for its name and, widened to match, the
-/// columns to draw it whole. A smaller zoom would fit more of a large tree
-/// on screen, as boxes too short to hold a name and names cut to stubs.
-const FIT_ZOOMS: [f64; 3] = [1.0, 0.9, 0.8];
-
-/// Lay `devices` out for a canvas of `columns` by `rows` cells, with the
-/// largest zoom at which the whole tree fits. A smaller zoom has more
-/// layout units across, so the tree wraps less and gets shorter. When the
-/// tree fits at none of them, the smallest is used: siblings still wrap
-/// to the canvas width, so the tree runs off the bottom only, and the
-/// view says there is more that way.
-pub(super) fn fitted(devices: &[Arc<Device>], columns: f64, rows: f64) -> (TopoLayout, f64, Wrap) {
-    let mut smallest = None;
-    for zoom in FIT_ZOOMS {
-        // A canvas of `n` cells shows `n - 1` units, and rows wrap to
-        // exactly that, so a wrapped tree is never wider than the view.
-        let wrap = Wrap {
-            columns: (columns - 1.0) / zoom,
-            label_scale: 1.0 / zoom,
-        };
-        let tree = layout_within(devices, wrap);
-        let [x_lo, x_hi, y_lo, y_hi] = tree.bounds;
-        let fits = x_hi - x_lo + 2.0 * MARGIN <= (columns - 1.0) / zoom
-            && y_hi - y_lo + 2.0 * MARGIN <= (rows - 1.0) / zoom;
-        if fits {
-            return (tree, zoom, wrap);
-        }
-        smallest = Some((tree, zoom, wrap));
-    }
-    smallest.unwrap_or_else(|| {
-        let wrap = Wrap::full_size(columns);
-        (layout_within(devices, wrap), 1.0, wrap)
-    })
-}
-
-/// Lay `devices` out as an uplink tree wrapped as `wrap` says.
-pub(super) fn layout_within(devices: &[Arc<Device>], wrap: Wrap) -> TopoLayout {
-    let Wrap {
-        columns,
-        label_scale,
-    } = wrap;
-    let parents = resolve_parents(devices);
-
-    let mut children: Vec<Vec<usize>> = vec![Vec::new(); devices.len()];
-    let mut roots = Vec::new();
-    for (index, parent) in parents.iter().enumerate() {
-        match parent {
-            Some((parent, _)) => children[*parent].push(index),
-            None => roots.push(index),
-        }
-    }
-    let order = |left: &usize, right: &usize| {
-        let (left, right) = (&devices[*left], &devices[*right]);
-        type_rank(left.device_type)
-            .cmp(&type_rank(right.device_type))
-            .then_with(|| display_name(left).cmp(&display_name(right)))
-    };
-    roots.sort_by(order);
-    for list in &mut children {
-        list.sort_by(order);
-    }
-
-    let mut nodes: Vec<TopoNode> = devices
-        .iter()
-        .map(|device| {
-            let label: String = display_name(device).chars().take(LABEL_MAX).collect();
-            let ip = device.ip.map(|ip| ip.to_string()).unwrap_or_default();
-            TopoNode {
-                width: (place::box_width(&label, &ip) * label_scale).ceil(),
-                height: place::NODE_HEIGHT,
-                label,
-                ip,
-                device_type: device.device_type,
-                state: device.state,
-                traffic_bytes_per_sec: traffic(device),
-                x: 0.0,
-                y: 0.0,
-            }
-        })
-        .collect();
-
-    let mut placer = place::Placer::new(&mut nodes, &children, columns);
-    let routes = placer.place_forest(&roots);
-
-    let edges = parents
-        .iter()
-        .enumerate()
-        .filter_map(|(child, parent)| {
-            let (parent, kind) = (*parent)?;
-            let (stem_x, bus_y) = routes.get(&child).copied()?;
-            Some(TopoEdge {
-                parent,
-                child,
-                kind,
-                port: (kind == LinkKind::Wired)
-                    .then_some(devices[child].uplink_port_idx)
-                    .flatten(),
-                stem_x,
-                bus_y,
-            })
-        })
-        .collect();
-
-    let bounds = bounds(&nodes);
-    TopoLayout {
-        nodes,
-        edges,
-        bounds,
-    }
-}
-
-/// Each device's parent and link kind, with cycles broken and orphans
-/// attached to the gateway.
-fn resolve_parents(devices: &[Arc<Device>]) -> Vec<Option<(usize, LinkKind)>> {
-    let by_mac: HashMap<&str, usize> = devices
-        .iter()
-        .enumerate()
-        .map(|(index, device)| (device.mac.as_str(), index))
-        .collect();
-    let by_id: HashMap<&EntityId, usize> = devices
-        .iter()
-        .enumerate()
-        .map(|(index, device)| (&device.id, index))
-        .collect();
-
-    let mut parents: Vec<Option<(usize, LinkKind)>> = devices
-        .iter()
-        .enumerate()
-        .map(|(index, device)| {
-            let parent = device
-                .uplink_device_mac
-                .as_ref()
-                .and_then(|mac| by_mac.get(mac.as_str()))
-                .or_else(|| {
-                    device
-                        .uplink_device_id
-                        .as_ref()
-                        .and_then(|id| by_id.get(id))
-                })
-                .copied()
-                .filter(|parent| *parent != index)?;
-            // Trust the medium the controller reports. When it is unknown,
-            // draw a plain link rather than guessing at mesh.
-            let kind = if device.uplink_medium == Some(UplinkMedium::Wireless) {
-                LinkKind::Wireless
+/// Lay the site out at `level` in at most `columns` columns.
+pub(super) fn lay_out(site: &Site, level: Level, selected: Option<usize>, columns: i32) -> Map {
+    let nodes = (0..site.devices.len())
+        .map(|index| {
+            let rows = face(site, index, level, selected == Some(index));
+            let text = rows.iter().map(FaceRow::width).max().map_or(0, cells);
+            let (width, border) = if level.boxed() {
+                ((text + BOX_EDGES).max(BOX_MIN), 2)
             } else {
-                LinkKind::Wired
+                (text, 0)
             };
-            Some((parent, kind))
-        })
-        .collect();
-
-    // Bad data can describe a loop; cut it where the walk first repeats.
-    for start in 0..parents.len() {
-        let mut seen = vec![false; parents.len()];
-        seen[start] = true;
-        let mut cursor = start;
-        while let Some((parent, _)) = parents[cursor] {
-            if seen[parent] {
-                parents[cursor] = None;
-                break;
+            Node {
+                x: 0,
+                y: 0,
+                width,
+                height: cells(rows.len()) + border,
+                rows,
             }
-            seen[parent] = true;
-            cursor = parent;
-        }
-    }
-
-    // Orphans hang off the first root gateway. Linking one root to another
-    // cannot form a cycle.
-    let gateway = devices.iter().enumerate().position(|(index, device)| {
-        device.device_type == DeviceType::Gateway && parents[index].is_none()
-    });
-    if let Some(gateway) = gateway {
-        for (index, device) in devices.iter().enumerate() {
-            if parents[index].is_none()
-                && index != gateway
-                && device.device_type != DeviceType::Gateway
-            {
-                parents[index] = Some((gateway, LinkKind::Inferred));
-            }
-        }
-    }
-    parents
-}
-
-fn traffic(device: &Device) -> u64 {
-    device
-        .stats
-        .uplink_bandwidth
-        .as_ref()
-        .map_or(0, |bandwidth| {
-            bandwidth
-                .tx_bytes_per_sec
-                .saturating_add(bandwidth.rx_bytes_per_sec)
         })
-}
+        .collect::<Vec<_>>();
+    let mut placer = Placer {
+        site,
+        level,
+        blocks: nodes.iter().map(|_| Block::default()).collect(),
+        nodes,
+        wires: Vec::new(),
+    };
 
-fn bounds(nodes: &[TopoNode]) -> [f64; 4] {
-    if nodes.is_empty() {
-        return [0.0, 80.0, 0.0, 20.0];
+    let gateways = placer.measure_siblings(&site.gateways, columns);
+    let strays = placer.measure_siblings(&site.strays, columns);
+    let width = gateways
+        .iter()
+        .chain(&strays)
+        .map(|row| placer.row_width(row))
+        .max()
+        .unwrap_or(0);
+    let mut bottom = placer.place_forest(&gateways, width, 0);
+    let mut strays_at = None;
+    if !strays.is_empty() {
+        let heading = if bottom == 0 { 0 } else { bottom + 1 };
+        strays_at = Some(heading);
+        bottom = placer.place_forest(&strays, width, heading + 1);
     }
-    nodes.iter().fold(
-        [f64::MAX, f64::MIN, f64::MAX, f64::MIN],
-        |[x_min, x_max, y_min, y_max], node| {
-            [
-                x_min.min(node.x),
-                x_max.max(node.x + node.width),
-                y_min.min(node.y),
-                y_max.max(node.bottom()),
-            ]
+    Map {
+        level,
+        wires: placer.wires,
+        nodes: placer.nodes,
+        strays_at,
+        width: if strays_at.is_some() {
+            width.max(cells(Span::raw(STRAYS_HEADING).width()))
+        } else {
+            width
         },
-    )
+        height: bottom,
+    }
+}
+
+/// What heads the devices nothing links to the rest.
+pub(super) const STRAYS_HEADING: &str = "uplink unknown";
+
+/// A subtree's size, and where its parts sit from its top-left corner.
+#[derive(Default)]
+struct Block {
+    width: i32,
+    height: i32,
+    /// The parent's column.
+    node_x: i32,
+    /// The column its rows of children start at, lane included.
+    children_x: i32,
+    rows: Vec<Vec<usize>>,
+}
+
+struct Placer<'a> {
+    site: &'a Site,
+    level: Level,
+    nodes: Vec<Node>,
+    blocks: Vec<Block>,
+    wires: Vec<Wire>,
+}
+
+impl Placer<'_> {
+    /// Size `siblings` and their subtrees and split them into rows at most
+    /// `limit` wide, keeping their order. Siblings of one kind share a
+    /// width, and once they wrap all of them do, so their columns line up
+    /// from row to row.
+    fn measure_siblings(&mut self, siblings: &[usize], limit: i32) -> Vec<Vec<usize>> {
+        let site = self.site;
+        for group in siblings.chunk_by(|left, right| {
+            site.devices[*left].device_type == site.devices[*right].device_type
+        }) {
+            self.share_width(group);
+        }
+        for each in siblings {
+            let inner = if site.children(*each).len() > 1 {
+                (limit - LANE).max(1)
+            } else {
+                limit
+            };
+            let rows = self.measure_siblings(site.children(*each), inner);
+            self.blocks[*each].rows = rows;
+            self.size_block(*each);
+        }
+        if self.row_width(siblings) <= limit {
+            return if siblings.is_empty() {
+                Vec::new()
+            } else {
+                vec![siblings.to_vec()]
+            };
+        }
+        self.share_width(siblings);
+        for each in siblings {
+            self.size_block(*each);
+        }
+        self.pack(siblings, limit)
+    }
+
+    fn share_width(&mut self, siblings: &[usize]) {
+        let widest = siblings.iter().map(|each| self.nodes[*each].width).max();
+        for each in siblings {
+            self.nodes[*each].width = widest.unwrap_or(0);
+        }
+    }
+
+    /// Rows at most `limit` wide. A subtree wider than that gets a row to
+    /// itself.
+    fn pack(&self, siblings: &[usize], limit: i32) -> Vec<Vec<usize>> {
+        let mut rows: Vec<Vec<usize>> = Vec::new();
+        let mut used = 0;
+        for each in siblings {
+            let width = self.blocks[*each].width;
+            match rows.last_mut() {
+                Some(row) if used + SIBLING_GAP + width <= limit => {
+                    used += SIBLING_GAP + width;
+                    row.push(*each);
+                }
+                _ => {
+                    used = width;
+                    rows.push(vec![*each]);
+                }
+            }
+        }
+        rows
+    }
+
+    fn row_width(&self, row: &[usize]) -> i32 {
+        let widths: i32 = row.iter().map(|each| self.blocks[*each].width).sum();
+        widths + SIBLING_GAP * (cells(row.len()) - 1).max(0)
+    }
+
+    fn row_height(&self, row: &[usize]) -> i32 {
+        row.iter()
+            .map(|each| self.blocks[*each].height)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Size the block of `index` from its children's, already sized.
+    fn size_block(&mut self, index: usize) {
+        let own = self.nodes[index].width;
+        let rows = std::mem::take(&mut self.blocks[index].rows);
+        let lane = if rows.len() > 1 { LANE } else { 0 };
+        let (mut node_x, mut children_x) = (0, lane);
+        if let Some(first) = rows.first()
+            && self.level.boxed()
+        {
+            // Center the parent over its first row, and where it is the
+            // wider of the two, move the row instead.
+            let left = self.anchor_in_block(first[0]);
+            let last = first[first.len() - 1];
+            let right =
+                self.row_width(first) - self.blocks[last].width + self.anchor_in_block(last);
+            let over = lane + i32::midpoint(left, right) - anchor_in(self.level, own);
+            node_x = over.max(0);
+            children_x = lane + (-over).max(0);
+        }
+        let widest = rows.iter().map(|row| self.row_width(row)).max();
+        let below: i32 = rows
+            .iter()
+            .map(|row| level_gap(self.level) + self.row_height(row))
+            .sum();
+        self.blocks[index] = Block {
+            width: (node_x + own).max(widest.map_or(0, |widest| children_x + widest)),
+            height: self.nodes[index].height + below,
+            node_x,
+            children_x,
+            rows,
+        };
+    }
+
+    /// Where the links meet `index`, from the left edge of its block.
+    fn anchor_in_block(&self, index: usize) -> i32 {
+        self.blocks[index].node_x + anchor_in(self.level, self.nodes[index].width)
+    }
+
+    /// Place rows of whole trees from row `top` down, centered in `width`
+    /// at the boxed levels. Returns the row under the last one.
+    fn place_forest(&mut self, rows: &[Vec<usize>], width: i32, mut top: i32) -> i32 {
+        for (index, row) in rows.iter().enumerate() {
+            // Rows of bare names need air between them to read as trees.
+            if index > 0 && !self.level.boxed() {
+                top += 1;
+            }
+            // Wrapped rows keep one left edge, so their columns line up.
+            let widest = rows.iter().map(|row| self.row_width(row)).max();
+            let mut x = if self.level.boxed() {
+                (width - widest.unwrap_or(0)) / 2
+            } else {
+                0
+            };
+            for each in row {
+                self.place(*each, x, top);
+                x += self.blocks[*each].width + SIBLING_GAP;
+            }
+            top += self.row_height(row);
+        }
+        top
+    }
+
+    /// Place the subtree of `index` with its block's corner at `(x, y)`.
+    fn place(&mut self, index: usize, x: i32, y: i32) {
+        self.nodes[index].x = x + self.blocks[index].node_x;
+        self.nodes[index].y = y;
+        let stem = x + self.anchor_in_block(index);
+        let bottom = self.nodes[index].bottom();
+        let children_x = x + self.blocks[index].children_x;
+        let rows = std::mem::take(&mut self.blocks[index].rows);
+        let mut run = bottom;
+        for (at, row) in rows.iter().enumerate() {
+            let mut left = children_x;
+            let top = run + level_gap(self.level);
+            for child in row {
+                self.place(*child, left, top);
+                let drop = left + self.anchor_in_block(*child);
+                let mut points = vec![(stem, bottom - 1), (stem, bottom)];
+                if at > 0 {
+                    let lane = children_x - LANE;
+                    points.extend([(lane, bottom), (lane, run)]);
+                }
+                points.extend([(drop, run), (drop, top)]);
+                if let Some((_, kind)) = self.site.uplink(*child) {
+                    self.wires.push(Wire {
+                        parent: index,
+                        child: *child,
+                        kind,
+                        points,
+                    });
+                }
+                left += self.blocks[*child].width + SIBLING_GAP;
+            }
+            run = top + self.row_height(row);
+        }
+    }
 }

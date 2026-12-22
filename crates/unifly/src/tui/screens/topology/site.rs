@@ -1,0 +1,281 @@
+//! The site as the map draws it: which device hangs under which, and how
+//! many clients each one serves.
+//!
+//! A device hangs under the one it reports as its uplink
+//! (`uplink_device_mac`, falling back to `uplink_device_id`). A gateway is
+//! where the network starts, so it needs none. Any other device without a
+//! usable uplink is a stray: it is kept apart instead of being guessed
+//! under the gateway.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use unifly_api::{Client, Device, DeviceState, DeviceType, EntityId, PortState, UplinkMedium};
+
+/// How a device reaches its parent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LinkKind {
+    /// Wired uplink, or an uplink whose medium the controller did not report.
+    Wired,
+    /// Wireless uplink as reported by the controller.
+    Mesh,
+}
+
+/// Devices and clients, indexed by position in the device list.
+#[derive(Default)]
+pub(super) struct Site {
+    pub devices: Arc<Vec<Arc<Device>>>,
+    clients: Arc<Vec<Arc<Client>>>,
+    uplinks: Vec<Option<(usize, LinkKind)>>,
+    children: Vec<Vec<usize>>,
+    /// Gateways with no uplink of their own.
+    pub gateways: Vec<usize>,
+    /// Devices whose uplink is unknown, with whatever hangs under them.
+    pub strays: Vec<usize>,
+    /// Client list positions by the device each client attaches to.
+    attached: Vec<Vec<usize>>,
+}
+
+impl Site {
+    pub(super) fn set_devices(&mut self, devices: &Arc<Vec<Arc<Device>>>) {
+        self.devices = Arc::clone(devices);
+        self.uplinks = resolve_uplinks(devices);
+
+        let mut children = vec![Vec::new(); devices.len()];
+        let (mut gateways, mut strays) = (Vec::new(), Vec::new());
+        for (index, uplink) in self.uplinks.iter().enumerate() {
+            match uplink {
+                Some((parent, _)) => children[*parent].push(index),
+                None if devices[index].device_type == DeviceType::Gateway => gateways.push(index),
+                None => strays.push(index),
+            }
+        }
+        for list in children.iter_mut().chain([&mut gateways, &mut strays]) {
+            list.sort_by_cached_key(|index| {
+                let device = &devices[*index];
+                (type_rank(device.device_type), full_name(device))
+            });
+        }
+        self.children = children;
+        self.gateways = gateways;
+        self.strays = strays;
+        self.attach_clients();
+    }
+
+    pub(super) fn set_clients(&mut self, clients: &Arc<Vec<Arc<Client>>>) {
+        self.clients = Arc::clone(clients);
+        self.attach_clients();
+    }
+
+    /// File every client under the device it attaches to: by uplink MAC,
+    /// else uplink ID, else, for a wireless client reporting neither, by
+    /// BSSID.
+    fn attach_clients(&mut self) {
+        let (by_mac, by_id) = lookups(&self.devices);
+        let mut attached = vec![Vec::new(); self.devices.len()];
+        for (index, client) in self.clients.iter().enumerate() {
+            let bssid = || client.wireless.as_ref()?.bssid.as_ref();
+            let device = match (&client.uplink_device_mac, &client.uplink_device_id) {
+                (Some(mac), _) => by_mac.get(mac.as_str()),
+                (None, Some(id)) => by_id.get(id),
+                (None, None) => bssid().and_then(|mac| by_mac.get(mac.as_str())),
+            };
+            if let Some(device) = device {
+                attached[*device].push(index);
+            }
+        }
+        for list in &mut attached {
+            list.sort_by_cached_key(|index| {
+                let client = &self.clients[*index];
+                (client.switch_port, client_name(client).to_lowercase())
+            });
+        }
+        self.attached = attached;
+    }
+
+    pub(super) fn uplink(&self, index: usize) -> Option<(usize, LinkKind)> {
+        self.uplinks.get(index).copied().flatten()
+    }
+
+    pub(super) fn children(&self, index: usize) -> &[usize] {
+        self.children.get(index).map_or(&[], Vec::as_slice)
+    }
+
+    /// `index` and the devices between it and the top of its tree.
+    pub(super) fn path_up(&self, index: usize) -> Vec<usize> {
+        std::iter::successors(Some(index), |at| self.uplink(*at).map(|(parent, _)| parent))
+            .collect()
+    }
+
+    /// The clients attached to a device, by port and then by name.
+    pub(super) fn clients_of(&self, index: usize) -> impl ExactSizeIterator<Item = &Arc<Client>> {
+        self.attached
+            .get(index)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|client| &self.clients[*client])
+    }
+
+    /// The longest list [`Self::clients_of`] returns for any device.
+    pub(super) fn most_clients(&self) -> usize {
+        self.attached.iter().map(Vec::len).max().unwrap_or(0)
+    }
+
+    /// How many clients a device serves: the controller's own count, else
+    /// the ones the client list places on it. A gateway carries every
+    /// client under it. `None` when neither source says.
+    pub(super) fn client_count(&self, index: usize) -> Option<usize> {
+        let device = self.devices.get(index)?;
+        if let Some(count) = device.client_count {
+            return usize::try_from(count).ok();
+        }
+        if self.attached.iter().all(Vec::is_empty) {
+            return None;
+        }
+        if device.device_type != DeviceType::Gateway {
+            return Some(self.attached[index].len());
+        }
+        let mut count = 0;
+        let mut branch = vec![index];
+        while let Some(at) = branch.pop() {
+            count += self.attached[at].len();
+            branch.extend(self.children(at));
+        }
+        Some(count)
+    }
+
+    /// Clients on the whole site, once anything has reported them.
+    pub(super) fn total_clients(&self) -> Option<usize> {
+        if !self.clients.is_empty() {
+            return Some(self.clients.len());
+        }
+        self.gateways
+            .first()
+            .and_then(|gateway| self.client_count(*gateway))
+    }
+
+    /// The speed a device's wired uplink negotiated, read off the port it
+    /// is plugged into.
+    pub(super) fn link_speed(&self, index: usize) -> Option<u32> {
+        let (parent, _) = self.uplink(index)?;
+        let plugged = self.uplink_port(index)?;
+        self.devices[parent]
+            .ports
+            .iter()
+            .find(|port| port.index == plugged && port.state == PortState::Up)?
+            .speed_mbps
+    }
+
+    /// The port on its parent a device is plugged into, when reported.
+    pub(super) fn uplink_port(&self, index: usize) -> Option<u32> {
+        match self.uplink(index)? {
+            (_, LinkKind::Wired) => self.devices[index].uplink_port_idx,
+            (_, LinkKind::Mesh) => None,
+        }
+    }
+}
+
+type Lookups<'a> = (HashMap<&'a str, usize>, HashMap<&'a EntityId, usize>);
+
+/// Device positions by MAC and by ID.
+fn lookups(devices: &[Arc<Device>]) -> Lookups<'_> {
+    let indexed = || devices.iter().enumerate();
+    (
+        indexed()
+            .map(|(at, each)| (each.mac.as_str(), at))
+            .collect(),
+        indexed().map(|(at, each)| (&each.id, at)).collect(),
+    )
+}
+
+/// Each device's parent and link kind, with loops cut.
+fn resolve_uplinks(devices: &[Arc<Device>]) -> Vec<Option<(usize, LinkKind)>> {
+    let (by_mac, by_id) = lookups(devices);
+    let mut uplinks: Vec<Option<(usize, LinkKind)>> = devices
+        .iter()
+        .enumerate()
+        .map(|(index, device)| {
+            let mac = device.uplink_device_mac.as_ref();
+            let id = device.uplink_device_id.as_ref();
+            let parent = mac
+                .and_then(|mac| by_mac.get(mac.as_str()))
+                .or_else(|| id.and_then(|id| by_id.get(id)))
+                .copied()
+                .filter(|parent| *parent != index)?;
+            // Trust the medium the controller reports. When it is unknown,
+            // draw a plain link rather than guessing at mesh.
+            let kind = if device.uplink_medium == Some(UplinkMedium::Wireless) {
+                LinkKind::Mesh
+            } else {
+                LinkKind::Wired
+            };
+            Some((parent, kind))
+        })
+        .collect();
+
+    // Bad data can describe a loop; cut it where the walk first repeats.
+    for start in 0..uplinks.len() {
+        let mut seen = vec![false; uplinks.len()];
+        seen[start] = true;
+        let mut cursor = start;
+        while let Some((parent, _)) = uplinks[cursor] {
+            if seen[parent] {
+                uplinks[cursor] = None;
+                break;
+            }
+            seen[parent] = true;
+            cursor = parent;
+        }
+    }
+    uplinks
+}
+
+fn type_rank(device_type: DeviceType) -> u8 {
+    match device_type {
+        DeviceType::Gateway => 0,
+        DeviceType::Switch => 1,
+        DeviceType::AccessPoint => 2,
+        _ => 3,
+    }
+}
+
+fn given(name: Option<&String>) -> Option<&str> {
+    name.map(|name| name.trim()).filter(|name| !name.is_empty())
+}
+
+/// A device's name, or its MAC while it has none.
+pub(super) fn full_name(device: &Device) -> String {
+    given(device.name.as_ref()).map_or_else(|| device.mac.to_string(), str::to_owned)
+}
+
+pub(super) fn client_name(client: &Client) -> String {
+    given(client.name.as_ref())
+        .or_else(|| given(client.hostname.as_ref()))
+        .map_or_else(|| client.mac.to_string(), str::to_owned)
+}
+
+pub(super) fn kind_label(device_type: DeviceType) -> &'static str {
+    match device_type {
+        DeviceType::Gateway => "gateway",
+        DeviceType::Switch => "switch",
+        DeviceType::AccessPoint => "access point",
+        _ => "device",
+    }
+}
+
+/// What is out of the ordinary about a device, or `None` while it is
+/// online.
+pub(super) fn trouble(state: DeviceState) -> Option<&'static str> {
+    Some(match state {
+        DeviceState::Online => return None,
+        DeviceState::Offline => "offline",
+        DeviceState::PendingAdoption => "not adopted",
+        DeviceState::Updating => "updating",
+        DeviceState::GettingReady => "starting",
+        DeviceState::Adopting => "adopting",
+        DeviceState::Deleting => "removing",
+        DeviceState::ConnectionInterrupted => "interrupted",
+        DeviceState::Isolated => "isolated",
+        _ => "state unknown",
+    })
+}
