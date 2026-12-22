@@ -8,7 +8,7 @@ pub struct SettingsArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum SettingsCommand {
-    /// List all site setting sections (session API)
+    /// List all site setting sections
     #[command(alias = "ls")]
     List {
         /// Include `x_`-prefixed credential fields in JSON/YAML output
@@ -16,7 +16,7 @@ pub enum SettingsCommand {
         with_secrets: bool,
     },
 
-    /// Get a specific setting section by key (session API)
+    /// Get a specific setting section by key
     Get {
         /// Setting section key (e.g. "ips", "dpi", "usg", "radio_ai")
         key: String,
@@ -26,11 +26,11 @@ pub enum SettingsCommand {
         with_secrets: bool,
     },
 
-    /// Update a field in a setting section (session API).
+    /// Update a field in a setting section.
     /// Fields prefixed with `x_` contain credentials and internal secrets.
     Set(SettingsSetArgs),
 
-    /// Export all settings as JSON (session API).
+    /// Export all settings as JSON.
     /// `x_`-prefixed credential fields are left out unless `--with-secrets`
     /// is given.
     Export {
@@ -49,7 +49,7 @@ pub struct SettingsSetArgs {
     #[arg(required_unless_present = "data", requires = "value")]
     pub field: Option<String>,
 
-    /// Field value (parsed as bool/number/string)
+    /// Value: true, false, null, a number, or text
     #[arg(requires = "field")]
     pub value: Option<String>,
 

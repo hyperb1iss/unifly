@@ -121,7 +121,7 @@ pub enum Command {
     /// Manage ACL rules
     Acl(AclArgs),
 
-    /// Administrator management
+    /// Manage site administrators
     Admin(AdminArgs),
 
     /// Manage alarms
@@ -130,8 +130,8 @@ pub enum Command {
     /// Check GitHub for a newer stable unifly release without installing it
     CheckUpdate,
 
-    /// Manage connected clients
-    #[command(alias = "cl")]
+    /// Manage clients and DHCP reservations
+    #[command(visible_alias = "cl")]
     Clients(ClientsArgs),
 
     /// Generate shell completions
@@ -143,11 +143,11 @@ pub enum Command {
     /// Manage CLI configuration and profiles
     Config(ConfigArgs),
 
-    /// List available country codes
+    /// List country codes for WiFi regulatory settings
     Countries,
 
     /// Manage adopted and pending devices
-    #[command(alias = "dev", alias = "d")]
+    #[command(visible_alias = "dev", visible_alias = "d")]
     Devices(DevicesArgs),
 
     /// Check the active profile, site and API access without changing settings
@@ -156,14 +156,14 @@ pub enum Command {
     /// Manage DNS policies (local DNS records)
     Dns(DnsArgs),
 
-    /// DPI reference data
+    /// List DPI apps and categories, or turn DPI on or off
     Dpi(DpiArgs),
 
     /// View and stream events
     Events(EventsArgs),
 
-    /// Manage firewall policies and zones
-    #[command(alias = "fw")]
+    /// Manage firewall policies, zones, and groups
+    #[command(visible_alias = "fw")]
     Firewall(FirewallArgs),
 
     /// Manage hotspot vouchers and guest authorizations
@@ -173,13 +173,13 @@ pub enum Command {
     Nat(NatArgs),
 
     /// Manage networks and VLANs
-    #[command(alias = "net", alias = "n")]
+    #[command(visible_alias = "net", visible_alias = "n")]
     Networks(NetworksArgs),
 
     /// View RADIUS profiles
     Radius(RadiusArgs),
 
-    /// View and modify site settings (session API)
+    /// View and change site settings
     Settings(SettingsArgs),
 
     /// Manage sites
@@ -188,28 +188,28 @@ pub enum Command {
     /// Print version-matched agent guidance, or install the agent skill, offline
     Skill(SkillArgs),
 
-    /// Query statistics and reports
+    /// Query historical statistics for the site, devices, clients, gateway, and DPI
     Stats(StatsArgs),
 
-    /// System operations and info
-    #[command(alias = "sys")]
+    /// Show system info and health, manage backups, reboot or power off
+    #[command(visible_alias = "sys")]
     System(SystemArgs),
 
     /// Show network topology (devices, clients, connections)
-    #[command(alias = "topo")]
+    #[command(visible_alias = "topo")]
     Topology,
 
     /// Manage traffic matching lists
     TrafficLists(TrafficListsArgs),
 
-    /// View VPN servers and tunnels, and manage legacy VPN resources
+    /// Manage VPN servers, tunnels, peers, clients, and settings
     Vpn(VpnArgs),
 
     /// View WAN interfaces
     Wans(WansArgs),
 
     /// Manage WiFi broadcasts (SSIDs)
-    #[command(alias = "w")]
+    #[command(visible_alias = "w")]
     Wifi(WifiArgs),
 
     /// Launch the real-time terminal dashboard

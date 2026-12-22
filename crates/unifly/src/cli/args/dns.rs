@@ -44,8 +44,8 @@ pub enum DnsCommand {
         #[arg(long)]
         priority: Option<u16>,
 
-        /// Create from JSON file
-        #[arg(long, short = 'F', conflicts_with_all = &["record_type", "domain"])]
+        /// Read the request from a JSON or JSONC file
+        #[arg(long, short = 'F', conflicts_with_all = ["record_type", "domain", "value", "ttl", "priority"])]
         from_file: Option<PathBuf>,
     },
 
@@ -54,7 +54,7 @@ pub enum DnsCommand {
         /// DNS policy ID (UUID)
         id: String,
 
-        /// Load full payload from JSON file
+        /// Read the changes from a JSON or JSONC file
         #[arg(long, short = 'F')]
         from_file: Option<PathBuf>,
     },

@@ -1,3 +1,5 @@
+use std::io::Write as _;
+
 use unifly_api::{
     ApplyPortEntry, ApplyPortsRequest, Command as CoreCommand, Controller, MacAddress,
 };
@@ -77,6 +79,12 @@ pub(super) async fn handle(
 
         DevicesCommand::Restart { device } => {
             let id = util::resolve_device_id(controller, &device)?;
+            if !util::confirm(
+                &format!("Restart {device}? Its clients lose their connection while it boots."),
+                global.yes,
+            )? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::RestartDevice { id })
                 .await?;
@@ -92,6 +100,12 @@ pub(super) async fn handle(
 
         DevicesCommand::PortCycle { device, port } => {
             let device_id = util::resolve_device_id(controller, &device)?;
+            if !util::confirm(
+                &format!("Power-cycle port {port} on {device}? Whatever it powers restarts."),
+                global.yes,
+            )? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::PowerCyclePort {
                     device_id,
@@ -131,6 +145,12 @@ pub(super) async fn handle(
 
         DevicesCommand::Upgrade { device, url } => {
             let mac = util::resolve_device_mac(controller, &device)?;
+            if !util::confirm(
+                &format!("Upgrade the firmware on {device}? It restarts to finish."),
+                global.yes,
+            )? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::UpgradeDevice {
                     mac,
@@ -145,6 +165,12 @@ pub(super) async fn handle(
 
         DevicesCommand::Provision { device } => {
             let mac = util::resolve_device_mac(controller, &device)?;
+            if !util::confirm(
+                &format!("Provision {device} again? Its clients may briefly disconnect."),
+                global.yes,
+            )? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::ProvisionDevice { mac })
                 .await?;
@@ -377,7 +403,8 @@ async fn handle_ports_export(
     let mac = util::resolve_device_mac(controller, device)?;
     let output =
         render_ports_export(controller, &mac, all, with_clients, jiff::Timestamp::now).await?;
-    print!("{output}");
+    // A closed pipe is the reader being done, not a failure.
+    let _ = std::io::stdout().lock().write_all(output.as_bytes());
     Ok(())
 }
 

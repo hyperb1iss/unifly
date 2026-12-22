@@ -219,7 +219,7 @@ pub async fn handle(
         WifiCommand::Neighbors { within, limit, all } => {
             let aps = controller.list_rogue_aps(within).await?;
             let max = if all { aps.len() } else { limit.unwrap_or(25) };
-            let truncated = aps.len() > max;
+            let total = aps.len();
             let display: Vec<_> = aps.into_iter().take(max).collect();
             let out = output::render_list(
                 &global.output,
@@ -228,8 +228,10 @@ pub async fn handle(
                 |ap| ap.bssid.clone(),
             );
             output::print_output(&out, global.quiet);
-            if truncated && !global.quiet {
-                eprintln!("Showing {max} of more results. Use --all or --limit <n> to see more.");
+            if total > max && !global.quiet {
+                eprintln!(
+                    "Showing {max} of {total} results. Use --all or --limit <n> to see more."
+                );
             }
             Ok(())
         }

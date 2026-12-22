@@ -38,7 +38,7 @@ pub enum WifiCommand {
         all: bool,
     },
 
-    /// List per-radio regulatory channel availability
+    /// List the WiFi channels your country allows, by band
     Channels,
 
     /// Create a WiFi broadcast
@@ -87,8 +87,8 @@ pub enum WifiCommand {
         #[arg(long = "dtim-period-2g-locked-to-3", action = clap::ArgAction::Set, conflicts_with = "from_file")]
         dtim_period2g_locked_to3: Option<bool>,
 
-        /// Create from JSON file
-        #[arg(long, short = 'F', conflicts_with_all = &["name", "network"])]
+        /// Read the request from a JSON or JSONC file
+        #[arg(long, short = 'F', conflicts_with_all = ["name", "network", "broadcast_type", "security", "passphrase", "frequencies", "hidden", "band_steering", "fast_roaming"])]
         from_file: Option<PathBuf>,
     },
 
@@ -105,8 +105,8 @@ pub enum WifiCommand {
         #[arg(long = "dtim-period-2g-locked-to-3", action = clap::ArgAction::Set, conflicts_with = "from_file")]
         dtim_period2g_locked_to3: Option<bool>,
 
-        /// Load full payload from JSON file
-        #[arg(long, short = 'F')]
+        /// Read the changes from a JSON or JSONC file
+        #[arg(long, short = 'F', conflicts_with_all = ["name", "passphrase", "enabled"])]
         from_file: Option<PathBuf>,
 
         /// Update SSID name
@@ -117,7 +117,7 @@ pub enum WifiCommand {
         #[arg(long)]
         passphrase: Option<String>,
 
-        /// Enable/disable
+        /// Enable or disable the SSID
         #[arg(long, action = clap::ArgAction::Set)]
         enabled: Option<bool>,
     },

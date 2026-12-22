@@ -3,9 +3,10 @@
 use std::io::{self, Write};
 
 use tabled::Tabled;
+use unifly_api::model::EventCategory;
 use unifly_api::{Controller, Event, EventHistoryQuery};
 
-use crate::cli::args::{EventsArgs, EventsCommand, GlobalOpts, OutputFormat};
+use crate::cli::args::{EventType, EventsArgs, EventsCommand, GlobalOpts, OutputFormat};
 use crate::cli::error::CliError;
 use crate::cli::output;
 
@@ -47,6 +48,7 @@ pub async fn handle(
     match args.command {
         EventsCommand::List {
             limit,
+            all,
             within,
             include_firewall,
         } => {
@@ -54,7 +56,7 @@ pub async fn handle(
             let events = controller
                 .list_events(EventHistoryQuery {
                     within_hours: within,
-                    limit,
+                    limit: if all { u32::MAX } else { limit },
                     include_firewall,
                     until: None,
                 })
@@ -97,7 +99,7 @@ async fn ensure_live_event_access(
 async fn watch_events(
     controller: &Controller,
     format: &OutputFormat,
-    type_filter: Option<&[String]>,
+    type_filter: Option<&[EventType]>,
 ) -> Result<(), CliError> {
     let mut rx = controller.events();
     let mut stdout = io::stdout().lock();
@@ -109,11 +111,10 @@ async fn watch_events(
                 match result {
                     Ok(event) => {
                         // Apply type filter if specified
-                        if let Some(types) = type_filter {
-                            let cat = format!("{:?}", event.category);
-                            if !types.iter().any(|t| cat.eq_ignore_ascii_case(t)) {
-                                continue;
-                            }
+                        if type_filter.is_some_and(|types| {
+                            !types.iter().any(|kind| is_kind(*kind, event.category))
+                        }) {
+                            continue;
                         }
 
                         let line = watch_line(&event, format);
@@ -132,6 +133,20 @@ async fn watch_events(
     }
 
     Ok(())
+}
+
+/// Whether a live event's category is one the user asked for.
+fn is_kind(kind: EventType, category: EventCategory) -> bool {
+    kind == match category {
+        EventCategory::Device => EventType::Device,
+        EventCategory::Client => EventType::Client,
+        EventCategory::Network => EventType::Network,
+        EventCategory::System => EventType::System,
+        EventCategory::Admin => EventType::Admin,
+        EventCategory::Firewall => EventType::Firewall,
+        EventCategory::Vpn => EventType::Vpn,
+        _ => EventType::Unknown,
+    }
 }
 
 /// One streamed event in the selected format, without a trailing newline.

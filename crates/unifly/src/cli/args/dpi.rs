@@ -16,12 +16,12 @@ pub enum DpiCommand {
     /// List DPI categories
     Categories(ListArgs),
 
-    /// Show DPI status (session API)
+    /// Show DPI status
     Status,
 
-    /// Enable Deep Packet Inspection (session API)
+    /// Enable Deep Packet Inspection
     Enable,
 
-    /// Disable Deep Packet Inspection (session API)
+    /// Disable Deep Packet Inspection
     Disable,
 }

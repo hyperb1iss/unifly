@@ -8,11 +8,11 @@ pub struct AdminArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum AdminCommand {
-    /// List site administrators (session API)
+    /// List site administrators
     #[command(alias = "ls")]
     List,
 
-    /// Invite a new administrator (session API)
+    /// Invite a new administrator
     Invite {
         /// Admin name
         #[arg(long, required = true)]
@@ -27,18 +27,18 @@ pub enum AdminCommand {
         role: String,
     },
 
-    /// Remove administrator access (session API)
+    /// Remove administrator access
     Revoke {
         /// Admin ID
         admin: String,
     },
 
-    /// Update administrator role (session API)
+    /// Update administrator role
     Update {
         /// Admin ID
         admin: String,
 
-        /// New role
+        /// New role: admin or readonly
         #[arg(long, required = true)]
         role: String,
     },

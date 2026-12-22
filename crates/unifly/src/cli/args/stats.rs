@@ -8,19 +8,19 @@ pub struct StatsArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum StatsCommand {
-    /// Site-level statistics (session API)
+    /// Site-level statistics
     Site(StatsQuery),
 
-    /// Per-device statistics (session API)
-    Device(StatsQuery),
+    /// Per-device statistics
+    Device(StatsTargetQuery),
 
-    /// Per-client statistics (session API)
-    Client(StatsQuery),
+    /// Per-client statistics
+    Client(StatsTargetQuery),
 
-    /// Gateway statistics (session API)
+    /// Gateway statistics
     Gateway(StatsQuery),
 
-    /// DPI traffic analysis (session API)
+    /// DPI traffic analysis
     Dpi {
         /// Analysis type: by-app or by-cat
         #[arg(long, default_value = "by-app", value_enum)]
@@ -49,6 +49,13 @@ pub struct StatsQuery {
     /// Attributes to include (comma-separated)
     #[arg(long, value_delimiter = ',')]
     pub attrs: Option<Vec<String>>,
+}
+
+/// A query over records that each belong to one device or client.
+#[derive(Debug, Args)]
+pub struct StatsTargetQuery {
+    #[command(flatten)]
+    pub query: StatsQuery,
 
     /// Filter by MAC addresses (comma-separated)
     #[arg(long, value_delimiter = ',')]

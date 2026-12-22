@@ -19,7 +19,7 @@ pub enum FirewallCommand {
         #[arg(long)]
         source_zone: Option<String>,
         /// Destination zone name or ID
-        #[arg(long)]
+        #[arg(long, alias = "dest-zone")]
         destination_zone: Option<String>,
     },
 
@@ -63,12 +63,16 @@ pub enum FirewallPoliciesCommand {
         #[arg(long, required_unless_present = "from_file", value_enum)]
         action: Option<FirewallAction>,
 
-        /// Source zone ID (UUID)
+        /// Source zone name or ID
         #[arg(long, required_unless_present = "from_file")]
         source_zone: Option<String>,
 
-        /// Destination zone ID (UUID)
-        #[arg(long, required_unless_present = "from_file")]
+        /// Destination zone name or ID
+        #[arg(
+            long,
+            alias = "destination-zone",
+            required_unless_present = "from_file"
+        )]
         dest_zone: Option<String>,
 
         /// Enable the policy (default: true)
@@ -115,19 +119,19 @@ pub enum FirewallPoliciesCommand {
         #[arg(long, value_delimiter = ',')]
         dst_port: Option<Vec<String>>,
 
-        /// Source port group name (resolves to firewall group)
+        /// Match a source port group by name
         #[arg(long)]
         src_port_group: Option<String>,
 
-        /// Destination port group name (resolves to firewall group)
+        /// Match a destination port group by name
         #[arg(long)]
         dst_port_group: Option<String>,
 
-        /// Source address group name (resolves to firewall group)
+        /// Match a source address group by name
         #[arg(long)]
         src_address_group: Option<String>,
 
-        /// Destination address group name (resolves to firewall group)
+        /// Match a destination address group by name
         #[arg(long)]
         dst_address_group: Option<String>,
 
@@ -194,19 +198,19 @@ pub enum FirewallPoliciesCommand {
         #[arg(long, value_delimiter = ',')]
         dst_port: Option<Vec<String>>,
 
-        /// Source port group name (resolves to firewall group)
+        /// Match a source port group by name
         #[arg(long)]
         src_port_group: Option<String>,
 
-        /// Destination port group name (resolves to firewall group)
+        /// Match a destination port group by name
         #[arg(long)]
         dst_port_group: Option<String>,
 
-        /// Source address group name (resolves to firewall group)
+        /// Match a source address group by name
         #[arg(long)]
         src_address_group: Option<String>,
 
-        /// Destination address group name (resolves to firewall group)
+        /// Match a destination address group by name
         #[arg(long)]
         dst_address_group: Option<String>,
 
@@ -236,8 +240,7 @@ pub enum FirewallPoliciesCommand {
         /// Firewall policy ID (UUID)
         id: String,
 
-        /// Enable or disable the policy (sent as a full update: the
-        /// controller's PATCH takes only logging and flow reporting)
+        /// Enable or disable the policy
         #[arg(long, action = clap::ArgAction::Set)]
         enabled: Option<bool>,
 
@@ -258,12 +261,12 @@ pub enum FirewallPoliciesCommand {
 
     /// Get or set policy ordering between zones
     Reorder {
-        /// Source zone ID (UUID)
+        /// Source zone name or ID
         #[arg(long, required = true)]
         source_zone: String,
 
-        /// Destination zone ID (UUID)
-        #[arg(long, required = true)]
+        /// Destination zone name or ID
+        #[arg(long, alias = "destination-zone", required = true)]
         dest_zone: String,
 
         /// Get current ordering (default if --set not provided)
@@ -323,8 +326,8 @@ pub enum FirewallZonesCommand {
         #[arg(long, value_delimiter = ',')]
         networks: Option<Vec<String>>,
 
-        /// Create from JSON file (overrides individual flags)
-        #[arg(long, short = 'F', conflicts_with_all = &["name"])]
+        /// Read the request from a JSON or JSONC file
+        #[arg(long, short = 'F', conflicts_with_all = ["name", "networks"])]
         from_file: Option<PathBuf>,
     },
 
@@ -341,8 +344,8 @@ pub enum FirewallZonesCommand {
         #[arg(long, value_delimiter = ',')]
         networks: Option<Vec<String>>,
 
-        /// Load update payload from JSON file
-        #[arg(long, short = 'F')]
+        /// Read the changes from a JSON or JSONC file
+        #[arg(long, short = 'F', conflicts_with_all = ["name", "networks"])]
         from_file: Option<PathBuf>,
     },
 
@@ -407,8 +410,8 @@ pub enum FirewallGroupsCommand {
         #[arg(long, value_delimiter = ',')]
         members: Option<Vec<String>>,
 
-        /// Create from JSON file
-        #[arg(long, short = 'F', conflicts_with_all = &["name"])]
+        /// Read the request from a JSON or JSONC file
+        #[arg(long, short = 'F', conflicts_with_all = ["name", "type", "members"])]
         from_file: Option<PathBuf>,
     },
 
@@ -425,8 +428,8 @@ pub enum FirewallGroupsCommand {
         #[arg(long, value_delimiter = ',')]
         members: Option<Vec<String>>,
 
-        /// Load update payload from JSON file
-        #[arg(long, short = 'F')]
+        /// Read the changes from a JSON or JSONC file
+        #[arg(long, short = 'F', conflicts_with_all = ["name", "members"])]
         from_file: Option<PathBuf>,
     },
 

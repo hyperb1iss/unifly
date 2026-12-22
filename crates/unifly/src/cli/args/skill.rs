@@ -44,11 +44,11 @@ pub struct SkillArgs {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum SkillTopic {
-    /// Essential workflow, authentication, and topic routing
+    /// Everyday commands, JSON field names, exit codes, and where to read more
     Core,
-    /// Generated command inventory and operational gotchas
+    /// Command inventory, and behavior that --help does not cover
     Commands,
-    /// Authentication, configuration, identifiers, and output contracts
+    /// Authentication, configuration, identifiers, and output formats
     Concepts,
     /// Task-oriented automation recipes
     Workflows,

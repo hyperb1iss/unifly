@@ -9,7 +9,7 @@ use crate::cli::error::CliError;
 use crate::cli::output;
 
 use super::shared::{
-    CreatePolicyInput, PolicyFilterInput, UpdatePolicyInput, map_fw_action, parse_reorder_zone_pair,
+    CreatePolicyInput, PolicyFilterInput, UpdatePolicyInput, map_fw_action, resolve_zone,
 };
 use super::util;
 
@@ -275,8 +275,10 @@ pub(super) async fn handle(
             set,
             after_system,
         } => {
-            let zone_pair =
-                parse_reorder_zone_pair(Some(source_zone.as_str()), Some(dest_zone.as_str()))?;
+            let zone_pair = (
+                resolve_zone(controller, EntityId::from(source_zone))?,
+                resolve_zone(controller, EntityId::from(dest_zone))?,
+            );
 
             if let Some(ids) = set {
                 let new_ids = ids
@@ -526,6 +528,8 @@ async fn build_create_request(
         let mut input: CreatePolicyInput = serde_json::from_value(util::read_json_file(path)?)?;
         input.filters.resolve_inline_filters()?;
         resolve_policy_refs(controller, &mut input.filters).await?;
+        input.source_zone_id = resolve_zone(controller, input.source_zone_id)?;
+        input.destination_zone_id = resolve_zone(controller, input.destination_zone_id)?;
         Ok(input.into_request())
     } else {
         let mut filters = PolicyFilterInput::from_cli(
@@ -547,8 +551,14 @@ async fn build_create_request(
             action: action
                 .as_ref()
                 .map_or(unifly_api::model::FirewallAction::Block, map_fw_action),
-            source_zone_id: EntityId::from(source_zone.unwrap_or_default()),
-            destination_zone_id: EntityId::from(dest_zone.unwrap_or_default()),
+            source_zone_id: resolve_zone(
+                controller,
+                EntityId::from(source_zone.unwrap_or_default()),
+            )?,
+            destination_zone_id: resolve_zone(
+                controller,
+                EntityId::from(dest_zone.unwrap_or_default()),
+            )?,
             enabled,
             logging_enabled: logging,
             allow_return_traffic,

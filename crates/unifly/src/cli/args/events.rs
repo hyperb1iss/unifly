@@ -1,4 +1,4 @@
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 
 #[derive(Debug, Args)]
 pub struct EventsArgs {
@@ -8,12 +8,16 @@ pub struct EventsArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum EventsCommand {
-    /// List recent events (session API)
+    /// List recent events
     #[command(alias = "ls")]
     List {
         /// Max results
         #[arg(long, short = 'l', default_value = "100")]
         limit: u32,
+
+        /// Show everything in the time window, ignoring --limit
+        #[arg(long, short = 'a')]
+        all: bool,
 
         /// Hours of history to include
         #[arg(long, default_value = "24")]
@@ -24,10 +28,23 @@ pub enum EventsCommand {
         include_firewall: bool,
     },
 
-    /// Stream real-time events via WebSocket (session API)
+    /// Stream live events (needs a username and password login)
     Watch {
-        /// Event types to filter (comma-separated)
-        #[arg(long, value_delimiter = ',')]
-        types: Option<Vec<String>>,
+        /// Only show these categories (comma-separated)
+        #[arg(long, value_enum, ignore_case = true, value_delimiter = ',')]
+        types: Option<Vec<EventType>>,
     },
+}
+
+/// The categories `events watch --types` can keep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum EventType {
+    Device,
+    Client,
+    Network,
+    System,
+    Admin,
+    Firewall,
+    Vpn,
+    Unknown,
 }

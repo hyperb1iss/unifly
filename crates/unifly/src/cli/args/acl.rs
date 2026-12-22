@@ -84,7 +84,7 @@ pub struct AclCreateArgs {
     #[command(flatten)]
     pub scope: AclScope,
 
-    /// Load a Network ACL create body from JSON
+    /// Read the request from a JSON or JSONC file
     #[arg(long, short = 'F', conflicts_with_all = ["name", "rule_type", "action", "acl_scope"])]
     pub from_file: Option<PathBuf>,
 
@@ -113,7 +113,7 @@ pub struct AclUpdateArgs {
     #[command(flatten)]
     pub scope: AclScope,
 
-    /// Load changes from JSON, keeping unspecified fields
+    /// Read the changes from a JSON or JSONC file
     #[arg(long, short = 'F', conflicts_with_all = ["name", "action", "enabled", "acl_scope"])]
     pub from_file: Option<PathBuf>,
 

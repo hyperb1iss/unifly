@@ -4,6 +4,7 @@
 //! grouped by uplink device and annotated with VLAN, signal, and type info.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 
@@ -157,10 +158,12 @@ pub async fn handle(controller: &Controller, global: &GlobalOpts) -> Result<(), 
         return Ok(());
     }
 
+    let mut out = String::new();
     // Print gateway
     if let Some(gw) = gateway {
         let client_count = gw.client_count.unwrap_or(0);
-        println!(
+        let _ = writeln!(
+            out,
             "\u{256d} {} ({}) \u{00b7} {} \u{00b7} {} clients",
             p.keyword(gw.name.as_deref().unwrap_or("gateway")),
             p.muted(gw.model.as_deref().unwrap_or("?")),
@@ -194,7 +197,8 @@ pub async fn handle(controller: &Controller, global: &GlobalOpts) -> Result<(), 
             _ => p.warning(" [?]"),
         };
 
-        println!(
+        let _ = writeln!(
+            out,
             "{branch}\u{2500}\u{2500} {} {} ({}) \u{00b7} {}{} \u{00b7} {} clients",
             p.muted(dev_type),
             p.name(device.name.as_deref().unwrap_or("?")),
@@ -233,7 +237,8 @@ pub async fn handle(controller: &Controller, global: &GlobalOpts) -> Result<(), 
                 .or(client.hostname.as_deref())
                 .unwrap_or("?");
             let client_ip = client.ip.map_or("-".into(), |ip| ip.to_string());
-            println!(
+            let _ = writeln!(
+                out,
                 "{cont}   {cbranch}\u{2500} [{}] {} \u{00b7} {} \u{00b7} {}{}",
                 p.muted(&vlan),
                 p.name(client_name),
@@ -246,7 +251,7 @@ pub async fn handle(controller: &Controller, global: &GlobalOpts) -> Result<(), 
 
     // Unlinked clients (no known uplink)
     if !unlinked.is_empty() {
-        println!("\u{2570}\u{2500}\u{2500} (no uplink)");
+        let _ = writeln!(out, "\u{2570}\u{2500}\u{2500} (no uplink)");
         let count = unlinked.len();
         for (j, client) in unlinked.iter().enumerate() {
             let is_last = j == count - 1;
@@ -258,7 +263,8 @@ pub async fn handle(controller: &Controller, global: &GlobalOpts) -> Result<(), 
                 .or(client.hostname.as_deref())
                 .unwrap_or("?");
             let client_ip = client.ip.map_or("-".into(), |ip| ip.to_string());
-            println!(
+            let _ = writeln!(
+                out,
                 "    {cbranch}\u{2500} [{}] {} \u{00b7} {}",
                 p.muted(&vlan),
                 p.name(client_name),
@@ -267,6 +273,7 @@ pub async fn handle(controller: &Controller, global: &GlobalOpts) -> Result<(), 
         }
     }
 
+    output::print_output(out.trim_end(), global.quiet);
     Ok(())
 }
 

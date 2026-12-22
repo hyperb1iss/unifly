@@ -87,9 +87,14 @@ pub async fn handle(
 
         DpiCommand::Status => {
             let enabled = controller.is_dpi_enabled().await?;
-            if !global.quiet {
-                eprintln!("DPI is {}", if enabled { "enabled" } else { "disabled" });
-            }
+            let state = if enabled { "enabled" } else { "disabled" };
+            let out = output::render_single(
+                &global.output,
+                &serde_json::json!({ "enabled": enabled }),
+                |_| format!("DPI is {state}"),
+                |_| state.to_owned(),
+            );
+            output::print_output(&out, global.quiet);
             Ok(())
         }
 

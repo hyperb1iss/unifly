@@ -27,7 +27,7 @@ pub enum ClientsCommand {
         client: String,
     },
 
-    /// Join site events and roam history with a client's current connection
+    /// Explain disconnects: a client's events, roams, and current connection
     Diagnose {
         /// Client name, hostname, ID, IP, or MAC (use a MAC for offline clients)
         client: String,
@@ -82,35 +82,35 @@ pub enum ClientsCommand {
         client: String,
     },
 
-    /// Block a client from connecting (session API)
+    /// Block a client from connecting
     Block {
         /// Client MAC address
         mac: String,
     },
 
-    /// Unblock a previously blocked client (session API)
+    /// Unblock a previously blocked client
     Unblock {
         /// Client MAC address
         mac: String,
     },
 
-    /// Disconnect/reconnect a wireless client (session API)
+    /// Disconnect a wireless client so it reconnects
     Kick {
         /// Client MAC address
         mac: String,
     },
 
-    /// Forget a client from controller history (session API)
+    /// Forget a client from controller history
     Forget {
         /// Client MAC address
         mac: String,
     },
 
-    /// List all DHCP reservations (session API)
+    /// List all DHCP reservations
     #[command(alias = "res")]
     Reservations(ListArgs),
 
-    /// Set a fixed IP (DHCP reservation) for a client (session API)
+    /// Set a fixed IP (DHCP reservation) for a client
     #[command(alias = "reserve")]
     SetIp {
         /// Client MAC address
@@ -125,7 +125,7 @@ pub enum ClientsCommand {
         network: Option<String>,
     },
 
-    /// Remove a fixed IP (DHCP reservation) from a client (session API)
+    /// Remove a fixed IP (DHCP reservation) from a client
     #[command(alias = "unreserve")]
     RemoveIp {
         /// Client MAC address

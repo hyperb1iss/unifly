@@ -34,6 +34,9 @@ mod wifi_native;
 #[path = "cli/firewall_identifiers.rs"]
 mod firewall_identifiers;
 
+#[path = "cli/safety.rs"]
+mod safety;
+
 #[path = "cli/firewall_preview.rs"]
 mod firewall_preview;
 
@@ -384,7 +387,9 @@ fn test_config_set_supports_profile_dot_path() {
         ])
         .assert()
         .success()
-        .stderr(predicate::str::contains("Set controller on profile 'home'"));
+        .stderr(predicate::str::contains(
+            "Created profile 'home' and set controller",
+        ));
 
     let cfg = written_config(&tempdir);
     assert!(
@@ -406,7 +411,7 @@ fn test_config_set_bare_key_still_targets_active_profile() {
         .assert()
         .success()
         .stderr(predicate::str::contains(
-            "Set controller on profile 'default'",
+            "Created profile 'default' and set controller",
         ));
 
     let cfg = written_config(&tempdir);
@@ -2082,10 +2087,10 @@ fn test_demo_fleet_ports_export_round_trips_as_jsonc() {
     assert_eq!(full.ports.len(), profiles.len());
 }
 
-/// The `path: keys` lines of the JSON field block in `unifly skill
-/// concepts`, in order. Indented lines continue the previous path.
+/// The `path: keys` lines of the JSON field block in `unifly skill`, in
+/// order. Indented lines continue the previous path.
 fn documented_json_keys() -> Vec<(String, Vec<String>)> {
-    let guide = include_str!("../skill/concepts.md");
+    let guide = include_str!("../skill/core.md");
     let section = &guide[guide.find("## JSON field names").unwrap()..];
     let block = section.split("```text\n").nth(1).unwrap();
     let block = &block[..block.find("```").unwrap()];
@@ -2118,6 +2123,18 @@ fn test_demo_fleet_json_keys_match_the_skill_guide() {
         .find(|client| client["client_type"] == "Wireless")
         .unwrap()
         .clone();
+    let ports = demo_json(&["devices", "ports", "sw-core", "--with-clients"]);
+    let port = ports
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|port| {
+            port["connections"]
+                .as_array()
+                .is_some_and(|c| !c.is_empty())
+        })
+        .unwrap()
+        .clone();
     let fetched = [
         ("device", device.clone()),
         ("device.ports[]", device["ports"][0].clone()),
@@ -2134,11 +2151,22 @@ fn test_demo_fleet_json_keys_match_the_skill_guide() {
         ("alarm", demo_json(&["alarms", "list"])[0].clone()),
         ("health[]", demo_json(&["system", "health"])[0].clone()),
         ("wan", demo_json(&["wans", "list"])[0].clone()),
-        ("report.site[]", demo_json(&["stats", "site"])[0].clone()),
+        ("switch_port", port.clone()),
+        ("switch_port.connections[]", port["connections"][0].clone()),
         (
-            "report.gateway[]",
-            demo_json(&["stats", "gateway"])[0].clone(),
+            "diagnosis",
+            demo_json(&["clients", "diagnose", "mbp-edit-13"]),
         ),
+        ("network", demo_json(&["networks", "list"])[0].clone()),
+        ("wifi", demo_json(&["wifi", "list"])[0].clone()),
+        ("zone", demo_json(&["firewall", "zones", "list"])[0].clone()),
+        (
+            "policy",
+            demo_json(&["firewall", "policies", "list"])[0].clone(),
+        ),
+        ("audit", demo_json(&["firewall", "audit"])[0].clone()),
+        ("nat", demo_json(&["nat", "policies", "list"])[0].clone()),
+        ("acl", demo_json(&["acl", "list"])[0].clone()),
     ];
 
     let documented = documented_json_keys();

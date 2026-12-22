@@ -113,44 +113,49 @@ async fn handle_servers(
 ) -> Result<(), CliError> {
     util::ensure_integration_access(controller, "vpn servers").await?;
 
-    match args.command {
+    let list = match args.command {
         Some(VpnServersCommand::Get { id }) => {
-            let servers = controller.list_vpn_servers().await?;
-            let target_id = EntityId::from(id.clone());
-            let server = servers.iter().find(|server| server.id == target_id);
-            match server {
-                Some(server) => {
-                    let out = output::render_single(
-                        &global.output,
-                        server,
-                        |server| server_detail(server, painter),
-                        |server| server.id.to_string(),
-                    );
-                    output::print_output(&out, global.quiet);
-                    Ok(())
-                }
-                None => Err(CliError::NotFound {
-                    resource_type: "vpn server".into(),
-                    identifier: id,
-                    list_command: "vpn servers".into(),
-                }),
-            }
+            return show_server(controller, id, global, painter).await;
         }
-        None => {
-            let servers = util::apply_list_args(
-                controller.list_vpn_servers().await?,
-                &args.list,
-                global.quiet,
-            );
-            let out = output::render_list(
+        Some(VpnServersCommand::List(list)) => list,
+        None => args.list,
+    };
+    let servers = util::apply_list_args(controller.list_vpn_servers().await?, &list, global.quiet);
+    let out = output::render_list(
+        &global.output,
+        &servers,
+        |server| vpn_server_row(server, painter),
+        |server| server.id.to_string(),
+    );
+    output::print_output(&out, global.quiet);
+    Ok(())
+}
+
+async fn show_server(
+    controller: &Controller,
+    id: String,
+    global: &GlobalOpts,
+    painter: &output::Painter,
+) -> Result<(), CliError> {
+    let servers = controller.list_vpn_servers().await?;
+    let target_id = EntityId::from(id.clone());
+    let server = servers.iter().find(|server| server.id == target_id);
+    match server {
+        Some(server) => {
+            let out = output::render_single(
                 &global.output,
-                &servers,
-                |server| vpn_server_row(server, painter),
+                server,
+                |server| server_detail(server, painter),
                 |server| server.id.to_string(),
             );
             output::print_output(&out, global.quiet);
             Ok(())
         }
+        None => Err(CliError::NotFound {
+            resource_type: "vpn server".into(),
+            identifier: id,
+            list_command: "vpn servers".into(),
+        }),
     }
 }
 
@@ -162,44 +167,49 @@ async fn handle_tunnels(
 ) -> Result<(), CliError> {
     util::ensure_integration_access(controller, "vpn tunnels").await?;
 
-    match args.command {
+    let list = match args.command {
         Some(VpnTunnelsCommand::Get { id }) => {
-            let tunnels = controller.list_vpn_tunnels().await?;
-            let target_id = EntityId::from(id.clone());
-            let tunnel = tunnels.iter().find(|tunnel| tunnel.id == target_id);
-            match tunnel {
-                Some(tunnel) => {
-                    let out = output::render_single(
-                        &global.output,
-                        tunnel,
-                        |tunnel| tunnel_detail(tunnel, painter),
-                        |tunnel| tunnel.id.to_string(),
-                    );
-                    output::print_output(&out, global.quiet);
-                    Ok(())
-                }
-                None => Err(CliError::NotFound {
-                    resource_type: "vpn tunnel".into(),
-                    identifier: id,
-                    list_command: "vpn tunnels".into(),
-                }),
-            }
+            return show_tunnel(controller, id, global, painter).await;
         }
-        None => {
-            let tunnels = util::apply_list_args(
-                controller.list_vpn_tunnels().await?,
-                &args.list,
-                global.quiet,
-            );
-            let out = output::render_list(
+        Some(VpnTunnelsCommand::List(list)) => list,
+        None => args.list,
+    };
+    let tunnels = util::apply_list_args(controller.list_vpn_tunnels().await?, &list, global.quiet);
+    let out = output::render_list(
+        &global.output,
+        &tunnels,
+        |tunnel| vpn_tunnel_row(tunnel, painter),
+        |tunnel| tunnel.id.to_string(),
+    );
+    output::print_output(&out, global.quiet);
+    Ok(())
+}
+
+async fn show_tunnel(
+    controller: &Controller,
+    id: String,
+    global: &GlobalOpts,
+    painter: &output::Painter,
+) -> Result<(), CliError> {
+    let tunnels = controller.list_vpn_tunnels().await?;
+    let target_id = EntityId::from(id.clone());
+    let tunnel = tunnels.iter().find(|tunnel| tunnel.id == target_id);
+    match tunnel {
+        Some(tunnel) => {
+            let out = output::render_single(
                 &global.output,
-                &tunnels,
-                |tunnel| vpn_tunnel_row(tunnel, painter),
+                tunnel,
+                |tunnel| tunnel_detail(tunnel, painter),
                 |tunnel| tunnel.id.to_string(),
             );
             output::print_output(&out, global.quiet);
             Ok(())
         }
+        None => Err(CliError::NotFound {
+            resource_type: "vpn tunnel".into(),
+            identifier: id,
+            list_command: "vpn tunnels".into(),
+        }),
     }
 }
 
@@ -264,6 +274,9 @@ async fn handle_site_to_site(
             Ok(())
         }
         SiteToSiteVpnCommand::Delete { id } => {
+            if !util::confirm(&format!("Delete site-to-site VPN {id}?"), global.yes)? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::DeleteSiteToSiteVpn {
                     id: EntityId::Legacy(id),
@@ -382,6 +395,12 @@ async fn handle_remote_access(
             Ok(())
         }
         RemoteAccessVpnCommand::Delete { id } => {
+            if !util::confirm(
+                &format!("Delete remote-access VPN server {id}?"),
+                global.yes,
+            )? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::DeleteRemoteAccessVpnServer {
                     id: EntityId::Legacy(id),
@@ -516,6 +535,9 @@ async fn handle_clients(
             Ok(())
         }
         VpnClientsCommand::Delete { id } => {
+            if !util::confirm(&format!("Delete VPN client {id}?"), global.yes)? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::DeleteVpnClientProfile {
                     id: EntityId::Legacy(id),
@@ -652,6 +674,9 @@ async fn handle_peers(
             Ok(())
         }
         VpnPeersCommand::Delete { server_id, id } => {
+            if !util::confirm(&format!("Delete WireGuard peer {id}?"), global.yes)? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::DeleteWireGuardPeer {
                     server_id: EntityId::Legacy(server_id),

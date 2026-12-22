@@ -39,7 +39,11 @@ fn voucher_row(v: &Arc<Voucher>, p: &output::Painter) -> VoucherRow {
                 .map(|m| m.to_string())
                 .unwrap_or_default(),
         ),
-        expired: p.enabled(!v.expired),
+        expired: if v.expired {
+            p.warning("yes")
+        } else {
+            p.muted("no")
+        },
     }
 }
 

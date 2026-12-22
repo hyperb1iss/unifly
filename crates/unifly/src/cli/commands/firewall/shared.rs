@@ -8,6 +8,7 @@ use unifly_api::{
 };
 
 use crate::cli::args::FirewallAction;
+use crate::cli::commands::util::lookup;
 use crate::cli::error::CliError;
 
 pub(super) fn map_fw_action(action: &FirewallAction) -> ModelFirewallAction {
@@ -296,18 +297,15 @@ fn resolve_filter_side(
     })
 }
 
-pub(super) fn parse_reorder_zone_pair(
-    source_zone: Option<&str>,
-    dest_zone: Option<&str>,
-) -> Result<(EntityId, EntityId), CliError> {
-    match (source_zone, dest_zone) {
-        (Some(source_zone), Some(dest_zone)) => {
-            Ok((EntityId::from(source_zone), EntityId::from(dest_zone)))
+/// The zone a flag or a request file names. An ID goes to the controller as
+/// it stands; a name has to match one zone.
+pub(super) fn resolve_zone(controller: &Controller, zone: EntityId) -> Result<EntityId, CliError> {
+    match zone {
+        EntityId::Uuid(_) => Ok(zone),
+        EntityId::Legacy(name) => {
+            let zones = controller.firewall_zones_snapshot();
+            Ok(lookup::resolve(zones.as_slice(), &name)?.id.clone())
         }
-        _ => Err(CliError::Validation {
-            field: "zone-pair".into(),
-            reason: "firewall policy reordering requires both --source-zone and --dest-zone".into(),
-        }),
     }
 }
 
@@ -515,10 +513,10 @@ fn resolve_address_group_id(
 
 #[cfg(test)]
 mod tests {
-    use super::{CreatePolicyInput, PolicyFilterInput, UpdatePolicyInput, parse_reorder_zone_pair};
+    use super::{CreatePolicyInput, PolicyFilterInput, UpdatePolicyInput};
     use crate::cli::error::CliError;
     use unifly_api::model::FirewallAction as ModelFirewallAction;
-    use unifly_api::{EntityId, PortSpec, TrafficFilterSpec};
+    use unifly_api::{PortSpec, TrafficFilterSpec};
 
     #[test]
     fn policy_filter_input_accepts_single_filter_family() {
@@ -782,31 +780,5 @@ mod tests {
         };
         let err = merge_into_existing("dst", existing, None, Some(port_spec));
         assert!(matches!(err, Err(CliError::Validation { .. })));
-    }
-
-    #[test]
-    fn parse_reorder_zone_pair_requires_both_zones() {
-        let err = parse_reorder_zone_pair(Some("src"), None)
-            .expect_err("missing destination zone should fail");
-        match err {
-            CliError::Validation { field, .. } => assert_eq!(field, "zone-pair"),
-            other => panic!("expected validation error, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn parse_reorder_zone_pair_returns_entity_ids() {
-        let zone_pair = parse_reorder_zone_pair(
-            Some("550e8400-e29b-41d4-a716-446655440000"),
-            Some("550e8400-e29b-41d4-a716-446655440001"),
-        )
-        .expect("zone pair should parse");
-        assert_eq!(
-            zone_pair,
-            (
-                EntityId::from("550e8400-e29b-41d4-a716-446655440000"),
-                EntityId::from("550e8400-e29b-41d4-a716-446655440001"),
-            )
-        );
     }
 }

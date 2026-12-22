@@ -29,6 +29,7 @@ pub(super) async fn handle(args: ConfigArgs, global: &GlobalOpts) -> Result<(), 
             let active_profile = resolve::active_profile_name(global, &cfg);
             let (profile_name, field) = resolve_set_target(&key, &active_profile)?;
 
+            let created = !cfg.profiles.contains_key(&profile_name);
             let profile = cfg
                 .profiles
                 .entry(profile_name.clone())
@@ -86,7 +87,11 @@ pub(super) async fn handle(args: ConfigArgs, global: &GlobalOpts) -> Result<(), 
             }
 
             save_config(&cfg)?;
-            eprintln!("✓ Set {field} on profile '{profile_name}'");
+            if created {
+                eprintln!("✓ Created profile '{profile_name}' and set {field}");
+            } else {
+                eprintln!("✓ Set {field} on profile '{profile_name}'");
+            }
             Ok(())
         }
 

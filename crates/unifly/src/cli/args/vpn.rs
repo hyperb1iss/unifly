@@ -12,10 +12,10 @@ pub struct VpnArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum VpnCommand {
-    /// Manage VPN servers
+    /// List VPN servers, or show one
     Servers(VpnServersArgs),
 
-    /// Manage site-to-site VPN tunnels
+    /// List site-to-site tunnels, or show one
     Tunnels(VpnTunnelsArgs),
 
     /// Show live IPsec tunnel status
@@ -24,29 +24,29 @@ pub enum VpnCommand {
     /// Show VPN subsystem health
     Health,
 
-    /// Manage session site-to-site VPNs
+    /// Manage site-to-site VPNs
     #[command(alias = "s2s")]
     SiteToSite(SiteToSiteVpnArgs),
 
-    /// Manage session remote-access VPN servers
+    /// Manage remote-access VPN servers
     #[command(alias = "ra")]
     RemoteAccess(RemoteAccessVpnArgs),
 
-    /// Manage configured session VPN clients
+    /// Manage VPN client profiles
     Clients(VpnClientsArgs),
 
-    /// View and restart session VPN client connections
+    /// View and restart VPN client connections
     Connections(VpnConnectionsArgs),
 
-    /// Manage WireGuard peers on session remote-access servers
+    /// Manage WireGuard peers on remote-access servers
     #[command(alias = "peer")]
     Peers(VpnPeersArgs),
 
-    /// Inspect session magic site-to-site VPN configs
+    /// View magic site-to-site VPN configs
     #[command(alias = "magic-site-to-site-vpn", alias = "magic-s2s")]
     MagicSiteToSite(MagicSiteToSiteVpnArgs),
 
-    /// Manage session VPN-related site settings
+    /// Manage VPN-related site settings
     Settings(VpnSettingsArgs),
 }
 
@@ -61,6 +61,10 @@ pub struct VpnServersArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum VpnServersCommand {
+    /// List VPN servers (the default)
+    #[command(alias = "ls")]
+    List(ListArgs),
+
     /// Get full details of a VPN server
     Get {
         /// VPN server ID (UUID)
@@ -79,6 +83,10 @@ pub struct VpnTunnelsArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum VpnTunnelsCommand {
+    /// List site-to-site VPN tunnels (the default)
+    #[command(alias = "ls")]
+    List(ListArgs),
+
     /// Get full details of a site-to-site VPN tunnel
     Get {
         /// VPN tunnel ID (UUID)
@@ -99,24 +107,33 @@ pub enum SiteToSiteVpnCommand {
     List(ListArgs),
 
     /// Get a site-to-site VPN record
-    Get { id: String },
+    Get {
+        /// Site-to-site VPN ID
+        id: String,
+    },
 
     /// Create a site-to-site VPN from a JSON file
     Create {
+        /// JSON or JSONC file to read the request from
         #[arg(long, short = 'F')]
         from_file: PathBuf,
     },
 
     /// Update a site-to-site VPN from a JSON file
     Update {
+        /// Site-to-site VPN ID
         id: String,
 
+        /// JSON or JSONC file to read the request from
         #[arg(long, short = 'F')]
         from_file: PathBuf,
     },
 
     /// Delete a site-to-site VPN record
-    Delete { id: String },
+    Delete {
+        /// Site-to-site VPN ID
+        id: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -132,18 +149,24 @@ pub enum RemoteAccessVpnCommand {
     List(ListArgs),
 
     /// Get a remote-access VPN server record
-    Get { id: String },
+    Get {
+        /// Remote-access server ID
+        id: String,
+    },
 
     /// Create a remote-access VPN server from a JSON file
     Create {
+        /// JSON or JSONC file to read the request from
         #[arg(long, short = 'F')]
         from_file: PathBuf,
     },
 
     /// Update a remote-access VPN server from a JSON file
     Update {
+        /// Remote-access server ID
         id: String,
 
+        /// JSON or JSONC file to read the request from
         #[arg(long, short = 'F')]
         from_file: PathBuf,
     },
@@ -153,14 +176,19 @@ pub enum RemoteAccessVpnCommand {
 
     /// Download an OpenVPN client configuration for a remote-access server
     DownloadConfig {
+        /// Remote-access server ID
         id: String,
 
+        /// Where to save the archive
         #[arg(long = "path")]
         path: Option<PathBuf>,
     },
 
     /// Delete a remote-access VPN server record
-    Delete { id: String },
+    Delete {
+        /// Remote-access server ID
+        id: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -176,24 +204,33 @@ pub enum VpnClientsCommand {
     List(ListArgs),
 
     /// Get a configured VPN client record
-    Get { id: String },
+    Get {
+        /// VPN client ID
+        id: String,
+    },
 
     /// Create a configured VPN client from a JSON file
     Create {
+        /// JSON or JSONC file to read the request from
         #[arg(long, short = 'F')]
         from_file: PathBuf,
     },
 
     /// Update a configured VPN client from a JSON file
     Update {
+        /// VPN client ID
         id: String,
 
+        /// JSON or JSONC file to read the request from
         #[arg(long, short = 'F')]
         from_file: PathBuf,
     },
 
     /// Delete a configured VPN client record
-    Delete { id: String },
+    Delete {
+        /// VPN client ID
+        id: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -209,10 +246,16 @@ pub enum VpnConnectionsCommand {
     List(ListArgs),
 
     /// Get a VPN client connection
-    Get { id: String },
+    Get {
+        /// Connection ID
+        id: String,
+    },
 
     /// Restart a VPN client connection
-    Restart { id: String },
+    Restart {
+        /// Connection ID
+        id: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -226,6 +269,7 @@ pub enum VpnPeersCommand {
     /// List WireGuard peers, optionally scoped to one server
     #[command(alias = "ls")]
     List {
+        /// Only this remote-access server
         server_id: Option<String>,
 
         #[command(flatten)]
@@ -233,27 +277,42 @@ pub enum VpnPeersCommand {
     },
 
     /// Get a WireGuard peer from a remote-access server
-    Get { server_id: String, id: String },
+    Get {
+        /// Remote-access server ID
+        server_id: String,
+        /// WireGuard peer ID
+        id: String,
+    },
 
     /// Create a WireGuard peer from a JSON file
     Create {
+        /// Remote-access server ID
         server_id: String,
 
+        /// JSON or JSONC file to read the request from
         #[arg(long, short = 'F')]
         from_file: PathBuf,
     },
 
     /// Update a WireGuard peer from a JSON file
     Update {
+        /// Remote-access server ID
         server_id: String,
+        /// WireGuard peer ID
         id: String,
 
+        /// JSON or JSONC file to read the request from
         #[arg(long, short = 'F')]
         from_file: PathBuf,
     },
 
     /// Delete a WireGuard peer from a remote-access server
-    Delete { server_id: String, id: String },
+    Delete {
+        /// Remote-access server ID
+        server_id: String,
+        /// WireGuard peer ID
+        id: String,
+    },
 
     /// List subnets already consumed by WireGuard peers
     #[command(alias = "existing-subnets")]
@@ -273,7 +332,10 @@ pub enum MagicSiteToSiteVpnCommand {
     List(ListArgs),
 
     /// Get a magic site-to-site VPN config
-    Get { id: String },
+    Get {
+        /// Config ID
+        id: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -290,24 +352,29 @@ pub enum VpnSettingsCommand {
 
     /// Get a specific VPN setting
     Get {
+        /// Setting to use
         #[arg(value_enum)]
         key: VpnSettingKey,
     },
 
-    /// Toggle a VPN setting via session site settings
+    /// Turn a VPN setting on or off
     Set {
+        /// Setting to use
         #[arg(value_enum)]
         key: VpnSettingKey,
 
+        /// true or false
         #[arg(long, action = clap::ArgAction::Set)]
         enabled: bool,
     },
 
     /// Patch a VPN setting from a JSON file
     Patch {
+        /// Setting to use
         #[arg(value_enum)]
         key: VpnSettingKey,
 
+        /// JSON or JSONC file to read the request from
         #[arg(long, short = 'F')]
         from_file: PathBuf,
     },

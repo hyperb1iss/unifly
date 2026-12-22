@@ -14,25 +14,25 @@ pub struct DevicesArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum DevicesCommand {
-    /// Inspect link aggregation groups (Integration API)
+    /// Inspect link aggregation groups
     Lags {
         #[command(subcommand)]
         command: SwitchingCommand,
     },
 
-    /// Inspect multi-chassis link aggregation domains (Integration API)
+    /// Inspect multi-chassis link aggregation domains
     McLagDomains {
         #[command(subcommand)]
         command: SwitchingCommand,
     },
 
-    /// Inspect switch stacks (Integration API)
+    /// Inspect switch stacks
     SwitchStacks {
         #[command(subcommand)]
         command: SwitchingCommand,
     },
 
-    /// List adopted devices
+    /// List devices, including any awaiting adoption
     #[command(alias = "ls")]
     List(ListArgs),
 
@@ -80,7 +80,7 @@ pub enum DevicesCommand {
         /// Device name, ID, IP, or MAC address
         device: String,
 
-        /// Port index to power-cycle
+        /// Port number to power-cycle, starting at 1
         #[arg(value_name = "PORT_IDX")]
         port: u32,
     },
@@ -94,7 +94,7 @@ pub enum DevicesCommand {
     /// List devices pending adoption
     Pending(ListArgs),
 
-    /// Upgrade device firmware (session API)
+    /// Upgrade device firmware
     Upgrade {
         /// Device name, ID, IP, or MAC address
         device: String,
@@ -104,37 +104,36 @@ pub enum DevicesCommand {
         url: Option<String>,
     },
 
-    /// Force re-provision device configuration (session API)
+    /// Force re-provision device configuration
     Provision {
         /// Device name, ID, IP, or MAC address
         device: String,
     },
 
-    /// Run WAN speed test (session API, gateway only)
+    /// Run WAN speed test (gateway only)
     Speedtest,
 
     /// List device tags
     Tags(ListArgs),
 
-    /// List switch ports with VLAN configuration (session API)
+    /// List switch ports with VLAN configuration
     Ports {
         /// Device name, ID, IP, or MAC address
         device: String,
 
-        /// Include the wired clients and adopted devices (APs, downstream
-        /// switches) currently observed on each port. Adds a `connections`
-        /// array in JSON output (with a `kind` discriminator per entry —
-        /// `"client"` or `"device"`) and a `Conns` count column
-        /// (`<clients>/<devices>`) in the table view.
+        /// Show the clients and devices seen on each port
+        ///
+        /// JSON output gains a `connections` array whose entries have a
+        /// `kind` of `client` or `device`. The table gains a `Conns` column
+        /// that counts clients/devices.
         #[arg(long)]
         with_clients: bool,
     },
 
     /// Export switch port configuration as JSONC for `port-set --from-file`
     ///
-    /// Sparse by default — only ports with active overrides are emitted.
-    /// Pass `--all` to emit every port at its current state (useful for
-    /// first-time bootstrapping a config file).
+    /// Only ports with overrides are written. Pass `--all` for every port,
+    /// which is a good start for a new file.
     PortsExport {
         /// Device name, ID, IP, or MAC address
         device: String,
@@ -143,18 +142,16 @@ pub enum DevicesCommand {
         #[arg(long)]
         all: bool,
 
-        /// Annotate each port with `// last-seen <ISO8601>: <mac> (<name>, <kind>)`
-        /// comments for currently-connected wired clients and adopted
-        /// devices. `<kind>` is `client` or `device`. Useful for drift
-        /// detection — the comment block records what was observed on
-        /// each labelled port at export time. The marker prefix
-        /// `// last-seen ` is a stable parse anchor (don't hand-edit
-        /// those lines).
+        /// Add a `// last-seen` comment naming what is connected to each port
+        ///
+        /// Each comment reads `// last-seen <time>: <mac> (<name>, <kind>)`
+        /// with a `kind` of `client` or `device`, so a diff of two exports
+        /// shows what moved. Leave those lines as they are.
         #[arg(long)]
         with_clients: bool,
     },
 
-    /// Configure a switch port (session API)
+    /// Configure a switch port
     PortSet {
         /// Device name, ID, IP, or MAC address
         device: String,
@@ -169,15 +166,15 @@ pub enum DevicesCommand {
         )]
         port: Option<u32>,
 
-        /// Operational mode
+        /// Port mode
         #[arg(long, value_enum, conflicts_with_all = ["from_file", "reset"])]
         mode: Option<PortModeArg>,
 
-        /// Native (untagged) VLAN: network name or session _id
+        /// Native (untagged) VLAN: network name or ID
         #[arg(long, value_name = "NETWORK", conflicts_with_all = ["from_file", "reset"])]
         native_vlan: Option<String>,
 
-        /// Comma-separated list of tagged VLAN networks (names or session _ids)
+        /// Tagged VLANs: network names or IDs, comma-separated
         #[arg(
             long,
             value_name = "NETWORK,...",
@@ -186,7 +183,7 @@ pub enum DevicesCommand {
         )]
         tagged_vlans: Option<Vec<String>>,
 
-        /// User-facing port label
+        /// Port label
         #[arg(long, conflicts_with_all = ["from_file", "reset"])]
         name: Option<String>,
 
@@ -198,17 +195,15 @@ pub enum DevicesCommand {
         #[arg(long, value_enum, conflicts_with_all = ["from_file", "reset"])]
         speed: Option<SpeedArg>,
 
-        /// Apply a multi-port configuration from a JSONC file
-        /// (`{"ports": [{"index": N, ...}, ...]}`). Splice semantics:
-        /// ports not listed are left untouched. Per-port `"reset": true`
-        /// removes that port's override entry.
+        /// Apply ports from a JSONC file; ports not listed are left alone
+        ///
+        /// The file holds `{"ports": [{"index": N, ...}, ...]}`, as
+        /// `ports-export` writes it. `"reset": true` on a port returns it to
+        /// controller defaults.
         #[arg(long, short = 'F', value_name = "FILE")]
         from_file: Option<std::path::PathBuf>,
 
-        /// Remove this port's `port_overrides` entry, returning it to
-        /// controller defaults. Mutually exclusive with the per-field
-        /// flags above. Equivalent to applying
-        /// `{"ports": [{"index": <PORT_IDX>, "reset": true}]}` via `-F`.
+        /// Remove this port's override, returning it to controller defaults
         #[arg(long, conflicts_with = "from_file")]
         reset: bool,
 

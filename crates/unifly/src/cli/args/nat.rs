@@ -85,14 +85,14 @@ pub enum NatPoliciesCommand {
         #[arg(long)]
         description: Option<String>,
 
-        /// Create from JSON/JSONC file
-        #[arg(long, short = 'F', conflicts_with_all = &["name", "nat_type"])]
+        /// Read the request from a JSON or JSONC file
+        #[arg(long, short = 'F', conflicts_with_all = ["name", "nat_type", "interface_id", "protocol", "src_address", "src_port", "dst_address", "dst_port", "translated_address", "translated_port", "enabled", "description"])]
         from_file: Option<PathBuf>,
     },
 
     /// Update a NAT policy
     Update {
-        /// NAT policy ID (UUID or legacy _id)
+        /// NAT policy ID
         id: String,
 
         /// Policy name (the display label; mutually exclusive with --description)
@@ -154,7 +154,7 @@ pub enum NatPoliciesCommand {
 
     /// Delete a NAT policy
     Delete {
-        /// NAT policy ID (UUID)
+        /// NAT policy ID
         id: String,
     },
 }

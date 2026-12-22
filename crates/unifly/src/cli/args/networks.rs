@@ -80,8 +80,8 @@ pub enum NetworksCommand {
         #[arg(long, default_value = "true", action = clap::ArgAction::Set)]
         internet: bool,
 
-        /// Create from JSON file (overrides individual flags)
-        #[arg(long, short = 'F', conflicts_with_all = &["name", "management"])]
+        /// Read the request from a JSON or JSONC file
+        #[arg(long, short = 'F', conflicts_with_all = ["name", "management", "device_id", "vlan", "enabled", "ipv4_host", "dhcp", "dhcp_start", "dhcp_stop", "dhcp_lease", "dns_servers", "zone", "isolated", "internet"])]
         from_file: Option<PathBuf>,
     },
 
@@ -90,7 +90,7 @@ pub enum NetworksCommand {
         /// Network ID (UUID) or name
         id: String,
 
-        /// Load changes from JSON instead of individual flags
+        /// Read the changes from a JSON or JSONC file
         #[arg(long, short = 'F', conflicts_with_all = &["name", "enabled", "vlan", "ipv6", "ipv6_wan"])]
         from_file: Option<PathBuf>,
 

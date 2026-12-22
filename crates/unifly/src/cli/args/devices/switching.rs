@@ -9,5 +9,8 @@ pub enum SwitchingCommand {
     #[command(alias = "ls")]
     List(ListArgs),
     /// Get one record by its Integration API UUID
-    Get { id: String },
+    Get {
+        /// Record ID, from `list`
+        id: String,
+    },
 }

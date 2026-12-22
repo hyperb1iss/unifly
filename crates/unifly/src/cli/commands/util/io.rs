@@ -23,7 +23,10 @@ pub fn confirm(message: &str, yes_flag: bool) -> Result<bool, CliError> {
 }
 
 pub fn read_json_file(path: &Path) -> Result<serde_json::Value, CliError> {
-    let file = std::fs::File::open(path)?;
+    let file = std::fs::File::open(path).map_err(|error| CliError::Validation {
+        field: "from-file".into(),
+        reason: format!("cannot read {}: {error}", path.display()),
+    })?;
     let mut reader = json_comments::StripComments::new(std::io::BufReader::new(file));
     let mut text = String::new();
     reader.read_to_string(&mut text)?;

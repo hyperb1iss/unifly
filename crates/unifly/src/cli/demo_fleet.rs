@@ -14,7 +14,10 @@ use clap::ArgMatches;
 use jiff::Timestamp;
 use unifly_api::{Controller, DEFAULT_DEMO_SEED, DemoFleetOptions};
 
-use crate::cli::args::GlobalOpts;
+use crate::cli::args::{
+    Command, DevicesCommand, FirewallCommand, FirewallPoliciesArgs, FirewallPoliciesCommand,
+    GlobalOpts,
+};
 use crate::cli::error::CliError;
 
 /// Command paths that work with `--demo-fleet`. Each reads the controller's
@@ -59,6 +62,9 @@ pub const SUPPORTED: &[&str] = &[
     "sites list",
 ];
 
+/// Writes the demo fleet can preview, though never make.
+const PREVIEWS: &str = "devices port-set --dry-run, firewall policies create --dry-run";
+
 /// Commands that never need a controller and run normally.
 const LOCAL: &[&str] = &["completions", "skill", "tui"];
 
@@ -89,6 +95,22 @@ pub fn command_path(matches: &ArgMatches) -> String {
 pub fn supports(path: &str) -> bool {
     let top = path.split(' ').next().unwrap_or_default();
     SUPPORTED.contains(&path) || LOCAL.contains(&top)
+}
+
+/// Whether `command` only previews a write the demo fleet can work out.
+pub fn previews(command: &Command) -> bool {
+    match command {
+        Command::Devices(args) => {
+            matches!(args.command, DevicesCommand::PortSet { dry_run: true, .. })
+        }
+        Command::Firewall(args) => matches!(
+            &args.command,
+            FirewallCommand::Policies(FirewallPoliciesArgs {
+                command: FirewallPoliciesCommand::Create { dry_run: true, .. },
+            })
+        ),
+        _ => false,
+    }
 }
 
 /// Where demo mode was switched on.
@@ -132,7 +154,7 @@ pub fn refuse_demo(path: &str, switch: &DemoSwitch) -> CliError {
 pub fn refuse(path: &str) -> CliError {
     CliError::DemoUnavailable {
         command: path.to_owned(),
-        supported: SUPPORTED.join(", "),
+        supported: format!("{}, {PREVIEWS}", SUPPORTED.join(", ")),
     }
 }
 
@@ -149,7 +171,7 @@ pub fn controller(global: &GlobalOpts) -> Controller {
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
+    use clap::{CommandFactory, Parser};
 
     use super::*;
     use crate::cli::args::Cli;
@@ -204,6 +226,21 @@ mod tests {
             observed_at().strftime("%Y-%m-%dT%H:%MZ").to_string(),
             "2026-03-18T15:30Z"
         );
+    }
+
+    #[test]
+    fn previews_run_and_the_writes_behind_them_do_not() {
+        let command = |line: &str| Cli::parse_from(line.split(' ')).command;
+        let create = "unifly firewall policies create --name lab --action block \
+                      --source-zone Internal --dest-zone External";
+        assert!(previews(&command(&format!("{create} --dry-run"))));
+        assert!(!previews(&command(create)));
+        assert!(previews(&command(
+            "unifly devices port-set sw-core 3 --name lab --dry-run"
+        )));
+        assert!(!previews(&command(
+            "unifly devices port-set sw-core 3 --name lab"
+        )));
     }
 
     #[test]
