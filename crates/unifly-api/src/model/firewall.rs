@@ -110,6 +110,8 @@ pub enum TrafficFilter {
     /// Catch-all for filter types not yet modeled.
     Other {
         raw_type: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ports: Option<PortSpec>,
     },
 }
 
@@ -190,7 +192,7 @@ impl TrafficFilter {
                     format!("domain({} +{} more)", domains[0], domains.len() - 1)
                 }
             }
-            Self::Other { raw_type } => format!("({raw_type})"),
+            Self::Other { raw_type, .. } => format!("({raw_type})"),
         }
     }
 }
@@ -332,14 +334,18 @@ pub struct FirewallGroup {
 /// ACL Rule action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AclAction {
+    #[serde(alias = "ALLOW", alias = "allow")]
     Allow,
+    #[serde(alias = "BLOCK", alias = "block")]
     Block,
 }
 
 /// ACL Rule type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AclRuleType {
+    #[serde(alias = "IPV4", alias = "ipv4")]
     Ipv4,
+    #[serde(alias = "MAC", alias = "mac")]
     Mac,
 }
 
@@ -355,9 +361,50 @@ pub struct AclRule {
     pub action: AclAction,
     pub source_summary: Option<String>,
     pub destination_summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_filter: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination_filter: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enforcing_device_filter: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protocol_filter: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_id_filter: Option<serde_json::Value>,
     pub origin: Option<EntityOrigin>,
 
     #[serde(skip)]
     #[allow(dead_code)]
     pub(crate) source: DataSource,
+}
+
+impl AclRule {
+    /// Protocol, network and device restrictions beyond the two endpoints.
+    pub fn scope_summary(&self) -> String {
+        fn strings(value: &serde_json::Value) -> String {
+            match value {
+                serde_json::Value::String(text) => text.clone(),
+                serde_json::Value::Array(items) if !items.is_empty() => {
+                    items.iter().map(strings).collect::<Vec<_>>().join(", ")
+                }
+                _ => "unknown".into(),
+            }
+        }
+
+        let mut scope = Vec::new();
+        if let Some(protocols) = &self.protocol_filter {
+            scope.push(strings(protocols));
+        }
+        if let Some(network) = &self.network_id_filter {
+            scope.push(format!("network {}", strings(network)));
+        }
+        if let Some(devices) = &self.enforcing_device_filter {
+            scope.push(format!("devices {}", strings(&devices["deviceIds"])));
+        }
+        if scope.is_empty() {
+            "All".into()
+        } else {
+            scope.join(" / ")
+        }
+    }
 }

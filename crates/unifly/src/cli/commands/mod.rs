@@ -17,6 +17,7 @@ pub mod firewall;
 pub mod hotspot;
 pub mod nat;
 pub mod networks;
+mod policy_refs;
 pub mod radius;
 pub mod settings;
 pub mod sites;

@@ -46,6 +46,7 @@ pub const SUPPORTED: &[&str] = &[
     "firewall policies get",
     "firewall zones list",
     "firewall zones get",
+    "firewall zones refs",
     "nat policies list",
     "nat policies get",
     "acl list",

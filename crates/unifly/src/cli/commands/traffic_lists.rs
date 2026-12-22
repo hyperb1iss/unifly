@@ -88,6 +88,13 @@ pub async fn handle(
             Ok(())
         }
 
+        TrafficListsCommand::Refs { id } => {
+            use super::policy_refs::{self, Target};
+            let records = controller.fetch_traffic_matching_lists().await?;
+            let target = util::lookup::resolve(&records, &id)?;
+            policy_refs::show(controller, Target::TrafficList(&target.id), global).await
+        }
+
         TrafficListsCommand::Create {
             from_file,
             name,

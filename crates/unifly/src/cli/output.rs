@@ -280,7 +280,7 @@ pub fn print_output(output: &str, quiet: bool) {
 
 // ── Format-specific renderers ────────────────────────────────────────
 
-fn render_table<R: Tabled>(rows: &[R]) -> String {
+pub(crate) fn render_table<R: Tabled>(rows: &[R]) -> String {
     Table::new(rows).with(Style::rounded()).to_string()
 }
 

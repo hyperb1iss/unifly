@@ -675,6 +675,10 @@ impl Sanitizer {
     pub fn sanitize_acl_rule(&self, rule: &AclRule) -> AclRule {
         let mut r = rule.clone();
         r.name = self.sanitize_name(&r.name);
+        r.source_filter = None;
+        r.destination_filter = None;
+        r.enforcing_device_filter = None;
+        r.network_id_filter = None;
         r.source_summary = r.source_summary.as_ref().map(|s| self.sanitize_text(s));
         r.destination_summary = r
             .destination_summary

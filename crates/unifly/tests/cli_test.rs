@@ -10,6 +10,12 @@ mod guest_access;
 #[path = "cli/doctor.rs"]
 mod doctor;
 
+#[path = "cli/acl.rs"]
+mod acl;
+
+#[path = "cli/policy_refs.rs"]
+mod policy_refs;
+
 #[path = "cli/port_preview.rs"]
 mod port_preview;
 
@@ -27,6 +33,9 @@ mod wifi_native;
 
 #[path = "cli/firewall_identifiers.rs"]
 mod firewall_identifiers;
+
+#[path = "cli/firewall_preview.rs"]
+mod firewall_preview;
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use predicates::prelude::*;
@@ -1147,20 +1156,28 @@ fn test_system_backup_download_command_parses() {
 }
 
 #[test]
-fn test_acl_create_requires_zone_flags() {
-    let output = unifly_cmd()
+fn test_acl_create_requires_rule_type_and_rejects_firewall_zones() {
+    unifly_cmd()
         .args(["acl", "create", "--name", "test", "--action", "allow"])
-        .output()
-        .unwrap();
-    assert!(
-        !output.status.success(),
-        "Expected failure when source/dest zone flags are missing"
-    );
-    let text = combined_output(&output);
-    assert!(
-        text.contains("--source-zone") || text.contains("--dest-zone"),
-        "Expected error about missing zone flags:\n{text}"
-    );
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--rule-type"));
+    unifly_cmd()
+        .args([
+            "acl",
+            "create",
+            "--name",
+            "test",
+            "--action",
+            "allow",
+            "--rule-type",
+            "ipv4",
+            "--source-zone",
+            "iot",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--source-zone"));
 }
 
 #[test]
@@ -1175,9 +1192,9 @@ fn test_acl_create_command_parses_with_required_flags() {
             "allow",
             "--rule-type",
             "ipv4",
-            "--source-zone",
+            "--source-network",
             "00000000-0000-0000-0000-000000000001",
-            "--dest-zone",
+            "--destination-network",
             "00000000-0000-0000-0000-000000000002",
         ])
         .assert()

@@ -1,6 +1,11 @@
-use crate::command::{Command, CommandResult};
+use crate::command::{
+    ChangePreview, Command, CommandResult, CreateFirewallPolicyRequest, TrafficFilterSpec,
+    UpdateFirewallPolicyRequest,
+};
+use crate::controller::{Controller, integration_site_context};
 use crate::core_error::CoreError;
-use crate::model::FirewallAction;
+use crate::integration_types::{FirewallPolicyCreateUpdate, FirewallPolicyResponse};
+use crate::model::{EntityId, FirewallAction};
 
 use super::super::{CommandContext, build_endpoint_json, require_integration, require_uuid};
 
@@ -12,38 +17,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
     match cmd {
         Command::CreateFirewallPolicy(req) => {
             let (ic, sid) = require_integration(integration, site_id, "CreateFirewallPolicy")?;
-            let action_str = match req.action {
-                FirewallAction::Allow => "ALLOW",
-                FirewallAction::Block => "BLOCK",
-                FirewallAction::Reject => "REJECT",
-            };
-            let source =
-                build_endpoint_json(&req.source_zone_id.to_string(), req.source_filter.as_ref())?;
-            let destination = build_endpoint_json(
-                &req.destination_zone_id.to_string(),
-                req.destination_filter.as_ref(),
-            )?;
-            let ip_version = req.ip_version.as_deref().unwrap_or("IPV4_AND_IPV6");
-            let action = if req.action == FirewallAction::Allow {
-                let allow_return = req.allow_return_traffic.unwrap_or(false);
-                serde_json::json!({ "type": action_str, "allowReturnTraffic": allow_return })
-            } else {
-                serde_json::json!({ "type": action_str })
-            };
-            let body = crate::integration_types::FirewallPolicyCreateUpdate {
-                name: req.name,
-                description: req.description,
-                enabled: req.enabled,
-                action,
-                source,
-                destination,
-                ip_protocol_scope: serde_json::json!({ "ipVersion": ip_version }),
-                logging_enabled: req.logging_enabled,
-                report_flow_enabled: req.report_flow_enabled,
-                ipsec_filter: None,
-                schedule: None,
-                connection_state_filter: req.connection_states,
-            };
+            let body = create_body(req)?;
             let resp = ic.create_firewall_policy(&sid, &body).await?;
             if resp.id.is_none() {
                 return Err(CoreError::ValidationFailed {
@@ -76,7 +50,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             // only. Sent there, `enabled` is at best ignored, so a change
             // to it replaces the policy with itself instead.
             if enabled.is_some() {
-                let update = crate::command::UpdateFirewallPolicyRequest {
+                let update = UpdateFirewallPolicyRequest {
                     enabled,
                     logging_enabled: logging,
                     report_flow_enabled,
@@ -150,6 +124,117 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
     }
 }
 
+impl Controller {
+    /// Prepare the POST body without creating a policy.
+    pub fn preview_firewall_policy_create(
+        req: CreateFirewallPolicyRequest,
+    ) -> Result<ChangePreview, CoreError> {
+        Ok(ChangePreview {
+            before: None,
+            after: policy_json(create_body(req)?)?,
+        })
+    }
+
+    /// Read the policy and prepare the same full replacement as an update.
+    pub async fn preview_firewall_policy_update(
+        &self,
+        id: &EntityId,
+        update: UpdateFirewallPolicyRequest,
+    ) -> Result<ChangePreview, CoreError> {
+        let uuid = require_uuid(id)?;
+        let (client, site) =
+            integration_site_context(self, "preview_firewall_policy_update").await?;
+        let existing = client.get_firewall_policy(&site, &uuid).await?;
+        let mut before = policy_json(&existing)?;
+        if let Some(fields) = before.as_object_mut() {
+            fields.retain(|key, value| {
+                !(matches!(key.as_str(), "id" | "index" | "metadata")
+                    || (key == "description" && value.is_null()))
+            });
+        }
+        Ok(ChangePreview {
+            before: Some(before),
+            after: policy_json(update_body(existing, update)?)?,
+        })
+    }
+}
+
+fn policy_json(value: impl serde::Serialize) -> Result<serde_json::Value, CoreError> {
+    serde_json::to_value(value).map_err(|error| CoreError::ValidationFailed {
+        message: format!("invalid firewall policy: {error}"),
+    })
+}
+
+fn action_name(action: FirewallAction) -> &'static str {
+    match action {
+        FirewallAction::Allow => "ALLOW",
+        FirewallAction::Block => "BLOCK",
+        FirewallAction::Reject => "REJECT",
+    }
+}
+
+fn policy_action(
+    kind: &str,
+    allow_return: Option<bool>,
+    previous: Option<&serde_json::Value>,
+) -> Result<serde_json::Value, CoreError> {
+    if kind != "ALLOW" && allow_return == Some(true) {
+        return Err(CoreError::ValidationFailed {
+            message: "Only Allow actions support return traffic".into(),
+        });
+    }
+    // Carry any other settings on an unchanged action. A different action
+    // starts fresh so a previous policy cannot opt it into return traffic.
+    let mut action = previous
+        .filter(|old| old["type"] == kind)
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({ "type": kind }));
+    if kind == "ALLOW" {
+        let allow = allow_return
+            .or_else(|| action["allowReturnTraffic"].as_bool())
+            .unwrap_or(false);
+        action["allowReturnTraffic"] = serde_json::json!(allow);
+    }
+    Ok(action)
+}
+
+fn ip_version(value: &str) -> Result<&str, CoreError> {
+    match value {
+        "IPV4_ONLY" | "IPV4" => Ok("IPV4"),
+        "IPV6_ONLY" | "IPV6" => Ok("IPV6"),
+        "IPV4_AND_IPV6" => Ok("IPV4_AND_IPV6"),
+        _ => Err(CoreError::ValidationFailed {
+            message: "firewall IP version must be IPV4, IPV6 or IPV4_AND_IPV6".into(),
+        }),
+    }
+}
+
+fn create_body(req: CreateFirewallPolicyRequest) -> Result<FirewallPolicyCreateUpdate, CoreError> {
+    let source = build_endpoint_json(
+        &require_uuid(&req.source_zone_id)?.to_string(),
+        req.source_filter.as_ref(),
+    )?;
+    let destination = build_endpoint_json(
+        &require_uuid(&req.destination_zone_id)?.to_string(),
+        req.destination_filter.as_ref(),
+    )?;
+    let version = ip_version(req.ip_version.as_deref().unwrap_or("IPV4_AND_IPV6"))?;
+    Ok(FirewallPolicyCreateUpdate {
+        name: req.name,
+        description: req.description,
+        enabled: req.enabled,
+        action: policy_action(action_name(req.action), req.allow_return_traffic, None)?,
+        source,
+        destination,
+        ip_protocol_scope: serde_json::json!({ "ipVersion": version }),
+        logging_enabled: req.logging_enabled,
+        report_flow_enabled: req.report_flow_enabled,
+        ipsec_filter: None,
+        schedule: None,
+        connection_state_filter: req.connection_states,
+    })
+}
+
 /// Replace a firewall policy with itself plus `update`: the PUT takes the
 /// whole policy, so every field the request does not name goes back as the
 /// controller returned it.
@@ -157,77 +242,42 @@ async fn update_policy(
     ic: &crate::integration::IntegrationClient,
     sid: &uuid::Uuid,
     uuid: &uuid::Uuid,
-    update: crate::command::UpdateFirewallPolicyRequest,
+    update: UpdateFirewallPolicyRequest,
 ) -> Result<(), CoreError> {
     let existing = ic.get_firewall_policy(sid, uuid).await?;
+    let payload = update_body(existing, update)?;
+    ic.update_firewall_policy(sid, uuid, &payload).await?;
+    Ok(())
+}
 
-    let source = if let Some(ref spec) = update.source_filter {
-        let zone_id = existing
-            .source
-            .as_ref()
-            .and_then(|s| s.zone_id)
-            .map(|u| u.to_string())
-            .unwrap_or_default();
-        build_endpoint_json(&zone_id, Some(spec))?
-    } else {
-        existing_endpoint_json(&existing.source, "source")?
-    };
+fn update_body(
+    existing: FirewallPolicyResponse,
+    update: UpdateFirewallPolicyRequest,
+) -> Result<FirewallPolicyCreateUpdate, CoreError> {
+    let source = update_endpoint(
+        &existing.source,
+        "source",
+        update.source_filter.as_ref(),
+        update.merge_source_filter,
+    )?;
+    let destination = update_endpoint(
+        &existing.destination,
+        "destination",
+        update.destination_filter.as_ref(),
+        update.merge_destination_filter,
+    )?;
 
-    let destination = if let Some(ref spec) = update.destination_filter {
-        let zone_id = existing
-            .destination
-            .as_ref()
-            .and_then(|d| d.zone_id)
-            .map(|u| u.to_string())
-            .unwrap_or_default();
-        build_endpoint_json(&zone_id, Some(spec))?
-    } else {
-        existing_endpoint_json(&existing.destination, "destination")?
-    };
-
-    // Always reconstruct the action payload so that legacy `DROP`
-    // values from older unifly versions are normalized to `BLOCK`
-    // even when the caller did not touch the action field. Echoing
-    // back `existing.action` verbatim would re-send `DROP`, which
-    // the integration API rejects.
-    let action_type: String = if let Some(action) = update.action {
-        match action {
-            FirewallAction::Allow => "ALLOW",
-            FirewallAction::Block => "BLOCK",
-            FirewallAction::Reject => "REJECT",
-        }
-        .to_owned()
-    } else {
-        // Refuse to default to ALLOW if the controller's stored
-        // action shape is unrecognizable. A silent fallback would
-        // promote a Block/Reject policy to Allow on any field-only
-        // update, which is a security-relevant mutation.
-        let existing_type = existing
-            .action
-            .get("type")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| CoreError::ValidationFailed {
-                message: "existing firewall policy has no recognizable action type; specify --action explicitly".into(),
-            })?;
-        if existing_type == "DROP" {
-            "BLOCK".to_owned()
-        } else {
-            existing_type.to_owned()
-        }
-    };
-
-    let action = if action_type == "ALLOW" {
-        let allow_return = update.allow_return_traffic.unwrap_or_else(|| {
-            existing
-                .action
-                .get("allowReturnTraffic")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false)
-        });
-        serde_json::json!({ "type": action_type, "allowReturnTraffic": allow_return })
-    } else {
-        serde_json::json!({ "type": action_type })
-    };
+    // A default action could turn a malformed Block policy into an Allow.
+    let kind = update
+        .action
+        .map(action_name)
+        .or_else(|| existing.action.get("type")?.as_str())
+        .ok_or_else(|| CoreError::ValidationFailed {
+            message: "existing firewall policy has no recognizable action type".into(),
+        })?;
+    // Older controllers used DROP for BLOCK.
+    let kind = if kind == "DROP" { "BLOCK" } else { kind };
+    let action = policy_action(kind, update.allow_return_traffic, Some(&existing.action))?;
 
     // A new IP version is set on the scope as fetched. The scope also
     // carries the policy's protocol filter, and replacing it whole would
@@ -235,7 +285,8 @@ async fn update_policy(
     let mut ip_protocol_scope = existing
         .ip_protocol_scope
         .unwrap_or_else(|| serde_json::json!({ "ipVersion": "IPV4_AND_IPV6" }));
-    if let Some(ref version) = update.ip_version {
+    if let Some(version) = update.ip_version.as_deref() {
+        let version = ip_version(version)?;
         match ip_protocol_scope.as_object_mut() {
             Some(scope) => {
                 scope.insert("ipVersion".into(), serde_json::json!(version));
@@ -256,7 +307,7 @@ async fn update_policy(
             })
     });
 
-    let payload = crate::integration_types::FirewallPolicyCreateUpdate {
+    Ok(FirewallPolicyCreateUpdate {
         name: update.name.unwrap_or(existing.name),
         description: update.description.or(existing.description),
         enabled: update.enabled.unwrap_or(existing.enabled),
@@ -273,21 +324,26 @@ async fn update_policy(
             .map(ToOwned::to_owned),
         schedule: existing.extra.get("schedule").cloned(),
         connection_state_filter,
-    };
-
-    ic.update_firewall_policy(sid, uuid, &payload).await?;
-    Ok(())
+    })
 }
 
 /// Reads remain forward-compatible, but an unknown tagged filter has already
 /// lost its body during decoding and cannot safely be echoed in a PUT.
-fn existing_endpoint_json(
+fn update_endpoint(
     endpoint: &impl serde::Serialize,
     side: &str,
+    filter: Option<&TrafficFilterSpec>,
+    merge: bool,
 ) -> Result<serde_json::Value, CoreError> {
-    let value = serde_json::to_value(endpoint).map_err(|error| CoreError::ValidationFailed {
-        message: format!("invalid existing firewall {side}: {error}"),
-    })?;
+    let mut value = policy_json(endpoint)?;
+    let zone = value["zoneId"]
+        .as_str()
+        .ok_or_else(|| CoreError::ValidationFailed {
+            message: format!("existing firewall {side} has no zone ID"),
+        })?;
+    if filter.is_some() && !merge {
+        return build_endpoint_json(zone, filter);
+    }
     if contains_unknown_filter(&value) {
         return Err(CoreError::ValidationFailed {
             message: format!(
@@ -295,7 +351,43 @@ fn existing_endpoint_json(
             ),
         });
     }
-    Ok(value)
+    let Some(spec) = filter else {
+        return Ok(value);
+    };
+    let mut next = build_endpoint_json(zone, Some(spec))?;
+    let Some(old) = value.get_mut("trafficFilter") else {
+        return Ok(next);
+    };
+    let patch = &mut next["trafficFilter"];
+    let port_only = matches!(spec, TrafficFilterSpec::Port { .. });
+    // A shorthand cannot express negation or a change from a special
+    // selector (e.g. VPN) to an address. Require an explicit filter then.
+    if (patch.get("portFilter").is_some() && old["portFilter"]["matchOpposite"] == true)
+        || (!port_only
+            && (!matches!(
+                old["type"].as_str(),
+                Some("IP_ADDRESS" | "NETWORK" | "PORT")
+            ) || old["networkFilter"]["matchOpposite"] == true
+                || old["ipAddressFilter"]["matchOpposite"] == true))
+    {
+        return Err(CoreError::ValidationFailed {
+            message: format!(
+                "cannot safely edit this {side} filter with shorthand. Supply a full {side}_filter in --from-file"
+            ),
+        });
+    }
+    if port_only {
+        old["portFilter"] = patch["portFilter"].take();
+        return Ok(value);
+    }
+    for key in ["portFilter", "macAddressFilter"] {
+        if patch.get(key).is_none()
+            && let Some(field) = old.get_mut(key)
+        {
+            patch[key] = field.take();
+        }
+    }
+    Ok(next)
 }
 
 fn contains_unknown_filter(value: &serde_json::Value) -> bool {

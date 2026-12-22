@@ -67,7 +67,7 @@ pub use transport::{TlsMode, TransportConfig};
 
 // ── Domain re-exports ────────────────────────────────────────────
 pub use command::requests::*;
-pub use command::{Command, CommandResult};
+pub use command::{ChangePreview, Command, CommandResult};
 pub use config::{AuthCredentials, ControllerConfig, TlsVerification};
 pub use controller::{
     ApplyPortsSummary, ConnectionState, Controller, EventHistoryQuery, PortProfileUpdate,

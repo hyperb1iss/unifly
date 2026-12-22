@@ -7,7 +7,7 @@
   "logging_enabled": true,
   "allow_return_traffic": false,
   "description": "Contain IoT devices to their own zone",
-  "ip_version": "IPV4_ONLY",
+  "ip_version": "IPV4",
   "connection_states": ["NEW", "ESTABLISHED"],
   "source_filter": {
     "type": "network",

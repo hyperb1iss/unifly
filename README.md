@@ -201,11 +201,15 @@ owner console, is visible to the API key.
 
 ```bash
 unifly config cloud-setup
-unifly cloud hosts
-unifly cloud sites
-unifly cloud switch default
-unifly --profile cloud-home networks list
+# Replace cloud-home with the profile name printed by setup.
+unifly -p cloud-home cloud whoami
+unifly -p cloud-home cloud hosts
+unifly -p cloud-home cloud sites
+unifly -p cloud-home networks list
 ```
+
+Fleet commands use the selected cloud profile or an explicit Site Manager
+key. Saved LAN keys stay on the local controller.
 
 If the API key can see more than one console, `unifly cloud ...` still works
 without `host_id`, but controller-bound commands such as `devices list` need a
@@ -245,6 +249,22 @@ Tables for people, JSON and plain IDs for scripts, and names that resolve wherev
 <p align="center">
   <img src="docs/images/cli-pipeline.png" alt="unifly CLI in a terminal: a devices table, clients per SSID from JSON piped through jq, enabled firewall policies, and a recent events table" width="900">
 </p>
+
+### Preview a change
+
+Check which firewall policies use a zone or traffic list, including disabled
+policies. A preview shows what the controller would receive.
+
+```bash
+unifly firewall zones refs Guest
+unifly traffic-lists refs "Admin ports"
+unifly firewall policies update "$POLICY_ID" --report-flow true --dry-run
+unifly acl update "$RULE_ID" --destination-port 443 --dry-run -o json
+```
+
+Review the changes before running the same command without `--dry-run`.
+A reference scan covers firewall policies only. Other features may still
+depend on the zone or list.
 
 ### Commands
 

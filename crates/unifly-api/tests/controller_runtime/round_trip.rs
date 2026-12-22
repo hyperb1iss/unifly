@@ -86,7 +86,7 @@ async fn disabling_an_ipv4_acl_rule_keeps_its_protocol_filter() {
             "ipAddressesOrSubnets": ["10.0.50.0/24"],
             "portFilter": [80, 443],
         },
-        "enforcingDeviceFilter": {"deviceIds": [uuid::Uuid::from_u128(0xd1)]},
+        "enforcingDeviceFilter": {"type":"DEVICES","deviceIds": [uuid::Uuid::from_u128(0xd1)]},
         "metadata": {"origin": "USER_DEFINED"},
     });
     let route = integration_route(&format!("acl-rules/{id}"));

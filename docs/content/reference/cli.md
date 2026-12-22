@@ -218,7 +218,8 @@ unifly firewall policies list
 unifly firewall policies get <ID|NAME>
 unifly firewall policies create --name "Block IoT" --action block \
   --source-zone <ID> --dest-zone <ID>
-unifly firewall policies create -F policy.json
+unifly firewall policies create -F policy.json --dry-run
+unifly firewall policies update <ID> --report-flow true --dry-run -o json
 unifly firewall policies update <ID> -F policy.json
 unifly firewall policies patch <ID> --enabled false    # Quick toggle
 unifly firewall policies patch <ID> --logging true     # Toggle logging
@@ -228,9 +229,22 @@ unifly firewall policies reorder --source-zone <ID> --dest-zone <ID> --get
 unifly firewall policies reorder --source-zone <ID> --dest-zone <ID> --set <ID1,ID2,...>
 ```
 
+Use `--dry-run` on `create` or `update` with either flags or a JSON file. The
+table shows changed fields. JSON and YAML include the full proposed request
+in `after`. The `before` field holds the current settings for updates and
+`null` for creates. Plain output lists changed field names. A preview can
+read the controller to resolve names or load the current policy. It sends
+no changes and cannot predict whether the controller will accept them.
+With `--after-system`, placement happens separately after creation.
+
 Gotchas: `patch` is the fast path for toggling `enabled`, `logging`, or `reportFlowEnabled`. Use `update` for other fields. `reorder` with `--get` shows current order; `--set` applies a new order. First-match wins, so ordering matters.
 
 The `--report-flow true|false` flag also works on create and update.
+
+On update, a port flag keeps the existing address restrictions. An address
+flag keeps the ports. File shorthands such as `dst_port` work the same way.
+To replace an entire filter or change a negated condition, specify
+`source_filter` or `destination_filter` in a file and preview it first.
 New allow policies leave mirrored return traffic disabled unless
 `--allow-return-traffic true` is explicit. External and gateway destination
 zones reject mirrored return policies on Network 11.
@@ -240,11 +254,17 @@ zones reject mirrored return policies on Network 11.
 ```bash
 unifly firewall zones list
 unifly firewall zones get <ID|NAME>
+unifly firewall zones refs Guest
 unifly firewall zones create --name "IoT Zone" --networks <ID1,ID2>
 unifly firewall zones create -F zone.json
 unifly firewall zones update <ID> --networks <ID1,ID2>
 unifly firewall zones delete <ID>
 ```
+
+The `refs` command lists firewall policies that use the zone as a source,
+a destination or both. Disabled policies count too. Use `-o plain` for one
+policy ID per line. An empty result says nothing about other dependencies,
+such as networks assigned to the zone.
 
 ### Groups
 
@@ -279,17 +299,59 @@ NAT types: `masquerade` (outgoing interface address), `source` (explicit rewrite
 
 ## ACL
 
+Use `--dry-run` to preview a create or update. With `-o json`, `before`
+contains the current writable fields (null on create) and `after` is the
+request body. Remove `--dry-run` to apply the change.
+
 ```bash
 unifly acl list
 unifly acl get <ID|NAME>
-unifly acl create --name "Block printer" --rule-type ipv4 --action block \
-  --source-zone <ID> --dest-zone <ID>
-unifly acl create -F acl.json
-unifly acl update <ID> -F acl.json
+unifly acl create --name "Block DNS" --rule-type ipv4 --action block \
+  --source-ip 192.0.2.0/24 --destination-port 53 --protocol TCP,UDP --dry-run
+unifly acl create --name "Allow printer" --rule-type mac --action allow \
+  --network <NETWORK_UUID> --source-mac aa:bb:cc:00:11:22 --dry-run
+unifly acl update <ID> --destination-port 80,443 --protocol TCP --dry-run
+unifly acl create -F acl.json --dry-run
+unifly acl update <ID> -F changes.json --dry-run
 unifly acl delete <ID>
 unifly acl reorder --get                        # Current order
 unifly acl reorder --set <ID1,ID2,...>          # Apply new order
 ```
+
+For IPv4, choose network UUIDs (`--source-network`, `--destination-network`)
+or addresses and CIDRs (`--source-ip`, `--destination-ip`) on each side.
+Both support port lists. A port alone matches any address on create. On
+update, a port flag keeps the current address selector. MAC rules require
+a network UUID and accept `--source-mac` and `--destination-mac`. Changing
+a MAC address matches the full address unless the replacement filter sets
+`prefixLength` in a file. Use
+`--device` to restrict enforcement to specific switch UUIDs. Separate
+multiple values with commas. Omitted filters on create leave that part
+of the rule unrestricted.
+
+Files use Network ACL field names. For example, `acl.json` can contain
+the following IPv4 rule.
+
+```json
+{
+  "name": "Block DNS",
+  "type": "IPV4",
+  "action": "BLOCK",
+  "enabled": true,
+  "sourceFilter": {
+    "type": "IP_ADDRESSES_OR_SUBNETS",
+    "ipAddressesOrSubnets": ["192.0.2.0/24"]
+  },
+  "destinationFilter": { "type": "PORTS", "portFilter": [53] },
+  "protocolFilter": ["TCP", "UDP"]
+}
+```
+
+Update files contain only the fields to change. An explicit `PORTS`
+endpoint replaces any address selector. Omit unchanged filters instead
+of passing null. When migrating from 0.16, replace firewall zone flags
+with the relevant network or address selectors. Zone IDs and network
+IDs refer to different objects.
 
 ## DNS
 
@@ -309,13 +371,18 @@ Use lowercase record types (`a`, `aaaa`, `cname`, `mx`, `txt`, `srv`, `forward`)
 ```bash
 unifly traffic-lists list
 unifly traffic-lists get <ID|NAME>
+unifly traffic-lists refs "Admin ports" -o json
 unifly traffic-lists create --name "Ad servers" --list-type ipv4 --items "1.2.3.4,5.6.7.8"
 unifly traffic-lists create -F list.json
 unifly traffic-lists update <ID> -F list.json
 unifly traffic-lists delete <ID>
 ```
 
-List types: `ports`, `ipv4`, `ipv6`. Referenced by firewall policies, NAT, and ACLs.
+Choose `ports`, `ipv4` or `ipv6` for the list type. Before deleting a list,
+use `refs` to find source and destination IP or port filters in firewall
+policies. The scan includes negated matches and disabled policies. Check
+the exit status before reading an empty result. The scan does not cover
+other products or policy types.
 
 ## Events
 

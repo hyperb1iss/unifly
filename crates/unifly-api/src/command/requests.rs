@@ -3,6 +3,7 @@
 // Every Command variant that previously took `serde_json::Value`
 // now uses one of these strongly-typed request structs instead.
 
+mod acl;
 mod dns;
 mod network;
 mod policy;
@@ -11,16 +12,18 @@ mod traffic;
 mod vouchers;
 mod vpn;
 
+pub use acl::{
+    AclDeviceFilter, AclEndpoint, AclProtocol, CreateAclRuleRequest, UpdateAclRuleRequest,
+};
 pub use dns::{CreateDnsPolicyRequest, UpdateDnsPolicyRequest};
 pub use network::{
     CreateNetworkRequest, CreateWifiBroadcastRequest, DhcpUpdate, UpdateNetworkRequest,
     UpdateWifiBroadcastRequest,
 };
 pub use policy::{
-    CreateAclRuleRequest, CreateFirewallGroupRequest, CreateFirewallPolicyRequest,
-    CreateFirewallZoneRequest, CreateNatPolicyRequest, PortSpec, TrafficFilterSpec,
-    UpdateAclRuleRequest, UpdateFirewallGroupRequest, UpdateFirewallPolicyRequest,
-    UpdateFirewallZoneRequest, UpdateNatPolicyRequest,
+    CreateFirewallGroupRequest, CreateFirewallPolicyRequest, CreateFirewallZoneRequest,
+    CreateNatPolicyRequest, PortSpec, TrafficFilterSpec, UpdateFirewallGroupRequest,
+    UpdateFirewallPolicyRequest, UpdateFirewallZoneRequest, UpdateNatPolicyRequest,
 };
 pub use ports::{ApplyPortEntry, ApplyPortsRequest};
 pub use traffic::{CreateTrafficMatchingListRequest, UpdateTrafficMatchingListRequest};

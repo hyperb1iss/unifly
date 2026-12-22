@@ -41,31 +41,14 @@ pub(super) async fn handle(
             Ok(())
         }
 
-        AclCommand::Create {
-            from_file,
-            name,
-            rule_type,
-            action,
-            source_zone,
-            dest_zone,
-            protocol,
-            source_port,
-            destination_port,
-        } => {
-            let req = if let Some(path) = from_file.as_ref() {
-                serde_json::from_value(util::read_json_file(path)?)?
-            } else {
-                build_acl_create_request(
-                    name,
-                    rule_type,
-                    action,
-                    source_zone,
-                    dest_zone,
-                    protocol,
-                    source_port,
-                    destination_port,
-                )?
-            };
+        AclCommand::Create(args) => {
+            let dry_run = args.dry_run;
+            let req = build_acl_create_request(args)?;
+            if dry_run {
+                let preview = Controller::preview_acl_create(req)?;
+                output::print_output(&util::render_change_preview(&preview, global), global.quiet);
+                return Ok(());
+            }
             let result = controller.execute(CoreCommand::CreateAclRule(req)).await?;
             if let unifly_api::CommandResult::AclRule(rule) = result {
                 let rule = std::sync::Arc::new(rule);
@@ -85,39 +68,17 @@ pub(super) async fn handle(
             Ok(())
         }
 
-        AclCommand::Update {
-            id,
-            name,
-            rule_type,
-            action,
-            source_zone,
-            dest_zone,
-            protocol,
-            source_port,
-            destination_port,
-            enabled,
-            from_file,
-        } => {
-            let update = if let Some(path) = from_file.as_ref() {
-                serde_json::from_value(util::read_json_file(path)?)?
-            } else {
-                build_acl_update_request(
-                    name,
-                    rule_type,
-                    action.as_ref(),
-                    source_zone,
-                    dest_zone,
-                    protocol,
-                    source_port,
-                    destination_port,
-                    enabled,
-                )?
-            };
+        AclCommand::Update(args) => {
+            let dry_run = args.dry_run;
+            let id = EntityId::from(args.id);
+            let update = build_acl_update_request(args)?;
+            if dry_run {
+                let preview = controller.preview_acl_update(&id, update).await?;
+                output::print_output(&util::render_change_preview(&preview, global), global.quiet);
+                return Ok(());
+            }
             controller
-                .execute(CoreCommand::UpdateAclRule {
-                    id: EntityId::from(id),
-                    update,
-                })
+                .execute(CoreCommand::UpdateAclRule { id, update })
                 .await?;
             if !global.quiet {
                 eprintln!("ACL rule updated");

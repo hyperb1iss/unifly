@@ -93,8 +93,11 @@ pub(super) struct UpdatePolicyInput {
 impl UpdatePolicyInput {
     pub(super) fn into_request(self) -> UpdateFirewallPolicyRequest {
         debug_assert!(!self.filters.has_group_refs());
-        let (source_filter, destination_filter) = self.filters.into_filters();
         UpdateFirewallPolicyRequest {
+            merge_source_filter: self.filters.merge_source,
+            merge_destination_filter: self.filters.merge_destination,
+            source_filter: self.filters.source_filter,
+            destination_filter: self.filters.destination_filter,
             name: self.name,
             action: self.action,
             allow_return_traffic: self.allow_return_traffic,
@@ -102,8 +105,6 @@ impl UpdatePolicyInput {
             description: self.description,
             ip_version: self.ip_version,
             connection_states: self.connection_states,
-            source_filter,
-            destination_filter,
             logging_enabled: self.logging_enabled,
             report_flow_enabled: self.report_flow_enabled,
         }
@@ -112,6 +113,10 @@ impl UpdatePolicyInput {
 
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct PolicyFilterInput {
+    #[serde(skip)]
+    merge_source: bool,
+    #[serde(skip)]
+    merge_destination: bool,
     #[serde(default)]
     source_filter: Option<TrafficFilterSpec>,
     #[serde(default)]
@@ -138,6 +143,10 @@ pub(super) struct PolicyFilterInput {
     src_address_group: Option<String>,
     #[serde(default)]
     dst_address_group: Option<String>,
+
+    // Serde cannot combine deny_unknown_fields with a flattened filter.
+    #[serde(flatten)]
+    unknown: serde_json::Map<String, serde_json::Value>,
 }
 
 impl PolicyFilterInput {
@@ -172,6 +181,15 @@ impl PolicyFilterInput {
     }
 
     pub(super) fn resolve_inline_filters(&mut self) -> Result<(), CliError> {
+        if let Some(key) = self.unknown.keys().next() {
+            return Err(CliError::Validation {
+                field: "from-file".into(),
+                reason: format!("unknown firewall policy field {key:?}"),
+            });
+        }
+        // Only a complete filter in a file requests a wholesale replacement.
+        self.merge_source = self.source_filter.is_none();
+        self.merge_destination = self.destination_filter.is_none();
         self.source_filter = resolve_filter_side(
             "src",
             self.source_filter.take(),
