@@ -61,6 +61,7 @@ async fn disruptive_commands_ask_before_they_run() {
         vec!["vpn", "remote-access", "delete", RECORD],
         vec!["vpn", "clients", "delete", RECORD],
         vec!["vpn", "peers", "delete", RECORD, RECORD],
+        vec!["vpn", "connections", "restart", RECORD],
     ] {
         let (code, stderr) = refused(&server, &args);
         assert_eq!(code, Some(2), "{args:?}: {stderr}");

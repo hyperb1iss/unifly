@@ -21,7 +21,8 @@ These prompt, and exit 2 without a terminal unless you pass `--yes`:
 
 - every `delete`, plus `devices remove`, `clients forget`, `admin revoke`,
   `hotspot purge`, `alarms archive-all`, and the `hotspot guests` writes;
-- `devices restart`, `upgrade`, `provision`, and `port-cycle`;
+- `devices restart`, `upgrade`, `provision`, and `port-cycle`, and
+  `vpn connections restart`;
 - `devices port-set` when it applies a file, a reset, or a trunk that allows all
   VLANs;
 - `system reboot` and `system poweroff`.

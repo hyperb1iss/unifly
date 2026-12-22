@@ -587,6 +587,9 @@ async fn handle_connections(
             Ok(())
         }
         VpnConnectionsCommand::Restart { id } => {
+            if !util::confirm(&format!("Restart VPN connection {id}?"), global.yes)? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::RestartVpnClientConnection {
                     id: EntityId::Legacy(id),
