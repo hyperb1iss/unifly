@@ -8,6 +8,7 @@ pub(crate) mod clients;
 pub(crate) mod devices;
 pub(crate) mod history;
 mod policy;
+pub(crate) mod services;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -15,6 +16,7 @@ use jiff::Timestamp;
 
 use super::catalog::{self, NETWORKS, NetworkSpec, SITE_NAME};
 use super::rng::DemoRng;
+use crate::integration_types::DnsPolicyResponse;
 use crate::model::common::DataSource;
 use crate::model::{
     AclRule, Client, Device, DhcpConfig, EntityId, EntityOrigin, Event, FirewallPolicy,
@@ -60,6 +62,8 @@ pub(crate) struct Fleet {
     pub policies: Vec<FirewallPolicy>,
     pub acls: Vec<AclRule>,
     pub nat: Vec<NatPolicy>,
+    /// Local DNS records, in the shape the Integration API lists them.
+    pub dns: Vec<DnsPolicyResponse>,
     pub devices: Vec<Device>,
     pub clients: Vec<DemoClient>,
     /// Mobile clients that are out of range right now and may come back.
@@ -97,6 +101,7 @@ impl Fleet {
             policies: Vec::new(),
             acls: Vec::new(),
             nat: Vec::new(),
+            dns: Vec::new(),
             devices: Vec::new(),
             clients: Vec::new(),
             away: Vec::new(),
@@ -109,6 +114,7 @@ impl Fleet {
         clients::build(&mut fleet, &mut rng.fork(5));
         devices::finish(&mut fleet);
         history::build(&mut fleet, &mut rng.fork(6));
+        services::build(&mut fleet, &mut rng.fork(7));
 
         let device_count = u32::try_from(fleet.devices.len()).ok();
         let client_count = u32::try_from(fleet.clients.len()).ok();

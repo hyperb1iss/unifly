@@ -13,6 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::fleet::{AP_BASE, Fleet};
 use super::rng::DemoRng;
+use crate::convert::dns_policy_from_integration;
 use crate::model::{
     Client, Device, Event, FirewallPolicy, HealthSummary, MacAddress, WifiBroadcast,
 };
@@ -228,7 +229,14 @@ impl Simulation {
             zones: Some(fleet.zones.clone()),
             acls: Some(fleet.acls.clone()),
             nat: Some(fleet.nat.clone()),
-            dns: Some(Vec::new()),
+            dns: Some(
+                fleet
+                    .dns
+                    .iter()
+                    .cloned()
+                    .filter_map(dns_policy_from_integration)
+                    .collect(),
+            ),
             vouchers: Some(Vec::new()),
             sites: vec![fleet.site.clone()],
             // A refresh lists events without firewall blocks, which are

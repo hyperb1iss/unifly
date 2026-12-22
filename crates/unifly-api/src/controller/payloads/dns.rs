@@ -140,7 +140,7 @@ fn validate_dns_policy_fields(
     Ok(())
 }
 
-pub(in super::super) fn build_create_dns_policy_fields(
+pub(crate) fn build_create_dns_policy_fields(
     req: &crate::command::CreateDnsPolicyRequest,
 ) -> Result<serde_json::Map<String, serde_json::Value>, CoreError> {
     let mut fields = serde_json::Map::new();
@@ -220,7 +220,7 @@ pub(in super::super) fn build_create_dns_policy_fields(
     Ok(fields)
 }
 
-pub(in super::super) fn build_update_dns_policy_fields(
+pub(crate) fn build_update_dns_policy_fields(
     existing: &crate::integration_types::DnsPolicyResponse,
     update: &crate::command::UpdateDnsPolicyRequest,
 ) -> Result<serde_json::Map<String, serde_json::Value>, CoreError> {

@@ -36,6 +36,8 @@ mod support;
 #[cfg(feature = "demo")]
 pub(crate) use commands::fixed_ip;
 pub use event_history::EventHistoryQuery;
+#[cfg(feature = "demo")]
+pub(crate) use payloads::dns as dns_fields;
 pub use ports::{ApplyPortsSummary, PortChange, PortProfileUpdate};
 
 use self::support::{

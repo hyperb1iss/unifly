@@ -1,5 +1,5 @@
 pub(super) mod acl;
-mod dns;
+pub(crate) mod dns;
 mod network;
 mod traffic;
 

@@ -23,6 +23,7 @@ pub(crate) mod fleet;
 mod ports;
 mod queries;
 mod rng;
+mod services;
 pub(crate) mod sim;
 #[cfg(test)]
 mod tests;
