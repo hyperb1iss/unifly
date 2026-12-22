@@ -1,91 +1,182 @@
 ## Start here
 
-Use unifly to inspect and manage UniFi Network infrastructure. This guide is
-embedded in the installed binary. Command discovery comes from the same Clap
-schema that parses commands; operational guidance is maintained with the code.
+Use unifly to inspect and manage UniFi Network infrastructure. This guide
+ships inside the installed binary, so it matches that binary's commands.
 
-Load only the detail needed for the task:
+**This page is enough for most read-only questions.** Pick a command below,
+take its field names from the cheat sheet, and answer. Every other topic costs
+context, so load one only when the task reaches it:
 
-| Command                                    | When to use it                                                  |
-| ------------------------------------------ | --------------------------------------------------------------- |
-| `unifly skill commands`                    | Discover all commands and read operational gotchas              |
-| `unifly skill concepts`                    | Choose auth, target a site, understand IDs and JSON field names |
-| `unifly skill workflows`                   | Diagnose connectivity or plan configuration changes             |
-| `unifly skill examples`                    | List configuration and payload templates                        |
-| `unifly skill examples switch-ports.jsonc` | Print one template verbatim for saving to a file                |
-| `unifly <command> --help`                  | Check exact flags, defaults, accepted values, and subcommands   |
+- `unifly skill workflows`: plan a change, prove isolation or exposure, trace
+  an outage, or write a monitor.
+- `unifly skill commands`: notes per command family, mostly about writes, plus
+  every command path. It is by far the longest, so read one section
+  (`unifly skill commands | sed -n '/^## Firewall/,/^## /p'`) or one family's
+  paths (`unifly skill commands | grep 'unifly vpn'`).
+- `unifly skill concepts`: set up access, handle secrets, parse stats rows, or
+  use the raw `api` command.
+- `unifly skill examples`: list payload templates; add a name to print one.
+- `unifly <command> --help`: exact flags, defaults, and accepted values.
 
-All skill topics work offline without credentials or a configured controller.
-Output is plain Markdown (or the raw example), regardless of `--output`.
+## Pick the command
+
+Add `-o json` to each of these, because the user's config can change the default
+format. Add `-p PROFILE` or `-s SITE` when the user names a controller or site.
+
+- Is anything wrong? `system health` (WAN latency and speed test included),
+  `alarms list`, and `devices list --all` for any `state` other than `Online`.
+- What happened, and when? `events list --within 48 --limit 1000` (hours,
+  newest first).
+- What did an outage affect? `devices get NAME`, then the events around its
+  `last_seen` and the switch port it hangs from.
+- Why did a client drop or roam? `clients diagnose NAME --since 24h`. It already
+  merges events, roams, and the current connection.
+- Clients by SSID, AP, band, VLAN, or signal? `clients list --all`.
+- AP radios, channel load, firmware, or uptime? `devices list --all`.
+- What is on a switch port? `devices ports SWITCH --with-clients`.
+- Who is using the bandwidth now? `clients list --all`, ranked by `bandwidth`;
+  `stats gateway --interval 5m` for WAN totals.
+- Can one network reach another? `networks list --all` for each one's zone,
+  then `firewall audit --source-zone ZONE` and `acl list --all`.
+- What is reachable from the internet? `nat policies list --all` and
+  `firewall audit --source-zone External`.
+- What depends on this record? `networks refs`, `firewall zones refs`, or
+  `traffic-lists refs`.
+- What would this change do? `--dry-run` on `devices port-set`,
+  `acl create|update`, and `firewall policies create|update`.
+- What can this profile reach? `doctor`.
+
+Names match exactly, ignoring case. A device takes a name, ID, IP, or MAC; a
+client also takes its hostname. `clients find TEXT` matches substrings.
+
+## Read the output
+
+- Save a big list once and query the file:
+  `unifly clients list --all -o json > clients.json`. Lists are JSON arrays.
+- Lists stop at 25 rows unless you pass `--all`; `events list` and `alarms list`
+  stop at 100. `hotspot list` has no `--all`, so raise its `--limit`.
+- `--filter "state.eq('Offline')"` takes one `eq`, `contains`, or `in`
+  expression. A misspelled field matches nothing and still exits 0.
+- A client's `name` is often `null`. Label clients with
+  `.name // .hostname // .mac`, and guard before `test()` or `contains()`.
+- Timestamps are UTC. Bandwidth is bytes per second (`* 8 / 1e6` for Mbps). The
+  output does not say whether a client's `tx` is its upload or its download, so
+  rank by the sum.
+- Check the exit status before trusting an empty result: a failed read never
+  proves that a rule, client, or reference is absent. `0` is success, `1`
+  general failure, `2` usage or an unanswered confirmation, `3`
+  authentication, `4` not found, `5` unsupported with this access, `6`
+  conflict, `7` connection or TLS, `8` timeout.
+
+## JSON field names
+
+Each line names a record and its keys; `[]` marks the elements of an array.
+Keys are snake_case, and the controller's wire names (`uplink`, `radio_table`,
+`datetime`, `msg`) do not appear. For a record not listed, read its keys with
+`jq '.[0] | keys'`.
+
+```text
+device: id mac ip name model serial device_type state firmware_version
+  firmware_updatable adopted_at last_seen client_count uplink_device_id
+  uplink_device_mac uplink_port_idx uplink_medium ports radios stats
+  ipv6_addresses wan_ipv6
+device.ports[]: index name state speed_mbps max_speed_mbps connector poe
+device.radios[]: frequency_ghz channel channel_width_mhz wlan_standard
+  channel_utilization_pct tx_retries_pct
+device.stats: uptime_secs cpu_utilization_pct memory_utilization_pct
+  load_average_1m load_average_5m load_average_15m last_heartbeat
+  uplink_bandwidth
+device.stats.uplink_bandwidth: tx_bytes_per_sec rx_bytes_per_sec
+client: id mac ip name hostname client_type connected_at uplink_device_id
+  uplink_device_mac switch_port network_id network_name vlan is_guest
+  blocked tx_bytes rx_bytes bandwidth os_name device_class use_fixedip
+  fixed_ip wireless ipv6_addresses
+client.bandwidth: tx_bytes_per_sec rx_bytes_per_sec
+client.wireless: ssid bssid channel frequency_ghz signal_dbm noise_dbm
+  satisfaction tx_rate_kbps rx_rate_kbps
+event: id timestamp category severity event_type raw_key message
+  device_mac client_mac site_id
+alarm: id timestamp category severity message archived device_mac site_id
+health[]: subsystem status num_adopted num_sta tx_bytes_r rx_bytes_r
+  latency wan_ip gateways extra
+wan: id name ip gateway dns
+switch_port: index name link_state mode native_network_name native_vlan_id
+  tagged_network_names tagged_vlan_ids tagged_all poe_mode speed_setting
+  link_speed_mbps stp_state connections
+switch_port.connections[]: kind mac ip name vlan_id
+diagnosis: conclusion current timeline gaps unavailable_sources since
+network: id name enabled management vlan_id subnet gateway_ip dhcp
+  firewall_zone_id isolation_enabled internet_access_enabled
+wifi: id name enabled security broadcast_type network_id frequencies_ghz
+zone: id name network_ids origin
+policy: id name enabled index action source destination source_summary
+  destination_summary protocol_summary connection_states ip_version
+  logging_enabled origin
+audit: source_zone destination_zone findings policy
+nat: id name enabled nat_type protocol src_address src_port dst_address
+  dst_port translated_address translated_port interface_id rule_index
+acl: id name enabled index rule_type action source_summary
+  destination_summary origin
+```
+
+- `switch_port` rows come from `devices ports`, with `connections` only under
+  `--with-clients`. `diagnosis` comes from `clients diagnose`, and `audit` rows
+  from `firewall audit`. The rest match their `list` and `get` commands.
+- Join a client to its AP or switch on `uplink_device_mac`, the other device's
+  `mac`. A policy carries only zone IDs (`source.zone_id`); `firewall audit`
+  adds both zone names.
+- Enum values are PascalCase: `device_type` is `Gateway`, `Switch`,
+  `AccessPoint`, or `Other`; `state` is `Online`, `Offline`, `Updating`,
+  `PendingAdoption`, and so on; `client_type` is `Wired`, `Wireless`, `Vpn`,
+  `Teleport`, or `Unknown`; `severity` is `Info`, `Warning`, `Error`, or
+  `Critical`; `action` is `Allow`, `Block`, or `Reject`; `nat_type` is
+  `Masquerade`, `Source`, or `Destination`.
+- These are lowercase: health `status` (`ok` when healthy), port `mode`
+  (`access`, `trunk`), `poe_mode`, `uplink_medium`, and `connections[].kind`
+  (`client`, `device`).
+- `wireless` is `null` for wired clients. On cloud or Integration-only access it
+  can be `null` for any client, as can `bandwidth`, the byte counters, and
+  `uplink_device_mac`. Tell wired from wireless by `client_type`.
 
 ## Work against the right controller
 
-Confirm the intended profile and site from the user's request. Select them with
-`-p <profile>` and `-s <site>`. The environment prefix is `UNIFI_`, not `UNIFLY_`;
-`UNIFLY_THEME` is a separate theme setting. Use `config profiles` and `config
-show` for stored settings (every output format masks stored secrets), but
-account for CLI and environment overrides yourself.
-Never print secret environment variables or credential files into the conversation.
+Take the profile and site from the user's request. `config profiles` lists
+profiles, and `config show` prints them with secrets masked. Never print
+credential files or secret environment variables. The profile's `auth_mode`
+decides what works:
 
-| Profile auth mode | Available access                                                |
-| ----------------- | --------------------------------------------------------------- |
-| `integration`     | Integration API and, on UniFi OS, Session HTTP using an API key |
-| `session`         | Session HTTP and WebSocket using username/password              |
-| `hybrid`          | Both APIs plus the session cookie needed for WebSocket          |
-| `cloud`           | Site Manager fleet queries and connector-routed Integration API |
+- `integration`: an API key. Integration API and, on UniFi OS, Session HTTP.
+- `session`: username and password. Session HTTP and live events.
+- `hybrid`: both of the above.
+- `cloud`: `cloud` fleet reads and the Integration API, nothing that needs
+  Session.
 
-The API path matters more than the command family: NAT and switch port
-configuration use Session HTTP, while device removal and PoE cycling use the
-Integration API. Cloud access cannot run Session-only operations. Streaming
-`events watch` needs session or hybrid authentication; an API key alone is
-insufficient. See `unifly skill concepts` for the detailed boundaries.
+Events, alarms, stats, health, NAT, switch port settings, and site settings
+need Session HTTP. `events watch` needs a password (`session` or `hybrid`).
+After an exit 3 or 5, run `doctor -o json` and read `capabilities` before
+changing credentials. If no profile exists, have the user run
+`unifly config init`, or `unifly config cloud-setup` for Site Manager, and type
+the credentials in themselves.
 
-For an offline trial, run `unifly --demo-fleet devices list`, then
-`unifly --demo-fleet devices get ap-dock`. The demo includes an offline AP.
-Keep `--demo-fleet` on every command. The `--demo` flag alone can still
-connect to a real controller.
+## Change something
 
-For a new local profile, have the user run `unifly tui` for a connection test
-and site picker, or `unifly config init` for CLI setup. For Site Manager,
-use `unifly config cloud-setup`. Ask the user to enter credentials in the
-wizard. Preserve TLS verification and use a custom CA where appropriate.
+1. Read the record and note its ID and current values.
+2. Preview with `--dry-run -o json` where the command has it. Elsewhere, show
+   the user the exact command or payload and what it replaces.
+3. Apply only what the user authorized. `--yes` skips the CLI's prompt; it does
+   not grant permission. Complex payloads go in `-F FILE`, and `list` output is
+   not a valid write payload.
+4. Read the record back and compare the fields you meant to change. After a
+   timeout or an unclear failure, read before retrying, because a second create
+   makes a duplicate.
 
-## Inspect, act, verify
+Creates print the new record on stdout, so `-o plain` captures its ID.
 
-1. Read the relevant command help before constructing a request. For an audit of
-   the CLI itself, use help and source inspection only; a trial mutation can
-   reach a real controller.
-2. Start with a read appropriate to the target: `unifly -p home system health
--o json` for local Session HTTP, or `unifly -p cloud cloud hosts -o json` for
-   cloud fleet access. A cloud connector read can use `networks list`.
-3. Inspect existing objects and capture their IDs. Prefer `-o json` for analysis.
-   Use `--all` when the command supports it to avoid truncated inventory; other
-   commands have their own limits (check help).
-4. Apply the user's authorized change. Complex writes often accept `--from-file`;
-   use `unifly skill examples` for starting payloads, replacing all placeholders.
-   A JSON export is not automatically a valid write payload.
-5. Re-fetch the affected entity and verify the intended fields. After an
-   ambiguous failure, inspect state before retrying a create or destructive
-   operation. An accepted asynchronous action is not evidence of completion.
+## Demo fleet
 
-Carry existing user authorization forward. For changes whose target or impact
-is still unclear, resolve that uncertainty before executing. The `--yes` flag
-skips CLI confirmation; it does not supply authorization. Preview bulk deletes,
-firewall order changes, and connectivity-breaking edits before applying them.
-
-## Output and automation
-
-Most list/get commands support JSON, compact JSON, YAML, table, and plain output.
-Check command-specific exceptions in `unifly skill commands`. Compact JSON emits
-one JSON value (a list is an array), not one line per entity. Use `jq -c '.[]'`
-when you need one entity per line. Events watch emits individual event values.
-
-Create commands generally emit the created entity on stdout and confirmation on
-stderr. With `-o plain`, supported entity creates emit a bare ID. Site creation
-and system backup creation return no record. A successful create whose response
-cannot be rendered warns on stderr but still exits zero; inspect state before
-repeating it. VPN output redacts secrets and cannot be blindly round-tripped.
-
-Keep diagnostics from stderr when a command fails. Exit codes distinguish usage,
-authentication, missing resources, unsupported operations, connection failures,
-and timeouts. Use `unifly skill concepts` for the mapping and recovery guidance.
+`unifly --demo-fleet COMMAND` answers from a synthetic, offline network: a safe
+place to try a read or a filter. Commands it cannot answer exit 5 with "not
+available in demo mode". If you see that without passing the flag,
+`UNIFI_DEMO_FLEET` is set, and the user needs to hear that the data is
+fictional. The separate `--demo` flag redacts a real network in the TUI; it
+does not make a command safe or offline.
