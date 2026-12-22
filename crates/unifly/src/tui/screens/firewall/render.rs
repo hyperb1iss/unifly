@@ -5,8 +5,8 @@ mod rules;
 use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
-use ratatui::widgets::{Block, BorderType, Borders, Cell, Row};
+use ratatui::style::Style;
+use ratatui::widgets::{Block, BorderType, Borders, Cell};
 
 use crate::tui::action::FirewallSubTab;
 use crate::tui::theme;
@@ -173,26 +173,6 @@ impl FirewallScreen {
     }
 }
 
-/// Row style for a table row, highlighted when selected.
-fn row_style(is_selected: bool) -> Style {
-    if is_selected {
-        theme::table_selected()
-    } else {
-        theme::table_row()
-    }
-}
-
-/// Style for a rule or zone name, bold on the selected row.
-fn name_style(is_selected: bool) -> Style {
-    Style::default()
-        .fg(theme::accent_secondary())
-        .add_modifier(if is_selected {
-            Modifier::BOLD
-        } else {
-            Modifier::empty()
-        })
-}
-
 /// The ✓/✗ cell for whether a rule is enabled.
 fn enabled_cell(enabled: bool) -> Cell<'static> {
     let (glyph, color) = if enabled {
@@ -208,12 +188,4 @@ fn enabled_cell(enabled: bool) -> Cell<'static> {
 fn position_label(is_selected: bool, position: usize) -> String {
     let prefix = if is_selected { "▸" } else { " " };
     format!("{prefix}{position}")
-}
-
-fn header_row(labels: &[&'static str]) -> Row<'static> {
-    Row::new(
-        labels
-            .iter()
-            .map(|label| Cell::from(*label).style(theme::table_header())),
-    )
 }

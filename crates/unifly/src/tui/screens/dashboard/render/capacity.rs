@@ -41,7 +41,7 @@ fn usage_line(label: &str, pct: Option<f64>, bar_width: u16) -> Line<'static> {
     Line::from(vec![
         name,
         Span::styled(filled, Style::default().fg(color)),
-        Span::styled(empty, Style::default().fg(theme::border_unfocused())),
+        Span::styled(empty, Style::default().fg(theme::bg_highlight())),
         Span::styled(
             format!(" {pct:>5.1}%"),
             Style::default().fg(theme::text_secondary()),

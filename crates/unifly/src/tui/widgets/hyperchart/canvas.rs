@@ -1,6 +1,6 @@
 //! Canvas renderer for hero HyperChart panels.
 
-use jiff::Timestamp;
+use jiff::{Timestamp, tz::TimeZone};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -289,20 +289,34 @@ fn x_labels(x_axis: XAxis, bounds: PlotBounds) -> Vec<(f64, String)> {
             let x = bounds.x_min + (bounds.x_max - bounds.x_min) * t;
             (
                 x,
-                format_x_label(x_axis, x, bounds.x_max, idx + 1 == X_AXIS_TICK_COUNT),
+                format_x_label(x_axis, x, bounds, idx + 1 == X_AXIS_TICK_COUNT),
             )
         })
         .collect()
 }
 
-fn format_x_label(x_axis: XAxis, x: f64, x_max: f64, is_last: bool) -> String {
+/// The longest window whose axis reads as clock times. Past it one time of
+/// day comes round more than once, so the ticks name dates.
+const CLOCK_AXIS_SECONDS: f64 = 36.0 * 3_600.0;
+
+/// A tick on an axis spanning `span` seconds, in the reader's own time.
+fn clock_label(time: Timestamp, span: f64, timezone: &TimeZone) -> String {
+    let format = if span > CLOCK_AXIS_SECONDS {
+        "%b %-d"
+    } else {
+        "%H:%M"
+    };
+    timezone.to_datetime(time).strftime(format).to_string()
+}
+
+fn format_x_label(x_axis: XAxis, x: f64, bounds: PlotBounds, is_last: bool) -> String {
     match x_axis {
         XAxis::Hidden => String::new(),
         XAxis::Relative { sample_interval } => {
             if is_last {
                 return "now".into();
             }
-            let seconds = ((x_max - x) * sample_interval.as_secs_f64()).round();
+            let seconds = ((bounds.x_max - x) * sample_interval.as_secs_f64()).round();
             format_relative_offset(seconds)
         }
         XAxis::Epoch => {
@@ -314,7 +328,7 @@ fn format_x_label(x_axis: XAxis, x: f64, x_max: f64, is_last: bool) -> String {
             let epoch = x.round() as i64;
             Timestamp::from_second(epoch).map_or_else(
                 |_| format!("{x:.0}"),
-                |time| time.strftime("%H:%M").to_string(),
+                |time| clock_label(time, bounds.x_max - bounds.x_min, &TimeZone::system()),
             )
         }
     }

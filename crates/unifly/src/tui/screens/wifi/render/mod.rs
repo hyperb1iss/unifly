@@ -326,8 +326,8 @@ impl WifiScreen {
         let (message, color) = self.health_summary();
         let style = match color {
             Some(color) => Style::default()
-                .fg(theme::bg_base())
-                .bg(color)
+                .fg(color)
+                .bg(theme::bg_highlight())
                 .add_modifier(Modifier::BOLD),
             None => Style::default().fg(theme::text_muted()),
         };

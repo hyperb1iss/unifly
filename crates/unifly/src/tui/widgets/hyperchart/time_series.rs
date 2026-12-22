@@ -408,8 +408,14 @@ mod tests {
         let buf = render_chart(widget, 80, 16);
         let text = buffer_text(&buf);
 
-        assert!(text.contains("01:00"));
-        assert!(text.contains("02:00"));
+        for epoch in [3_600, 7_200] {
+            let time = jiff::Timestamp::from_second(epoch).expect("epoch");
+            let label = jiff::tz::TimeZone::system()
+                .to_datetime(time)
+                .strftime("%H:%M")
+                .to_string();
+            assert!(text.contains(&label), "{label} missing from {text}");
+        }
     }
 
     #[test]

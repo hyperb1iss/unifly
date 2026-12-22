@@ -314,7 +314,7 @@ impl EventsScreen {
         let mut lines = vec![columns.line(
             ["  ", "Time", "Severity", "Category", "Message"],
             [theme::table_header(); 4],
-            false,
+            true,
         )];
         let mut hits = self.hits.borrow_mut();
         let timezone = TimeZone::system();

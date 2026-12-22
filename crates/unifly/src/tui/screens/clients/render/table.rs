@@ -18,7 +18,7 @@ use crate::tui::screens::clients::commands::is_authorized;
 use crate::tui::screens::clients::state::Fetch;
 use crate::tui::screens::clients::view::{FILTER_LABELS, client_name, empty_note};
 use crate::tui::screens::devices::grid;
-use crate::tui::table::{Column, plan_columns};
+use crate::tui::table::{Column, header_row, marker, plan_columns};
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Hint};
 use crate::tui::widgets::{bytes_fmt, sub_tabs, toolbar};
@@ -247,9 +247,9 @@ fn render_client_table(
         .map(|client| ClientCells::new(&screen.links, client, layout))
         .collect();
 
-    let mut headers = vec!["Type", "Name", "IP"];
+    let mut headers = vec![" Type", "Name", "IP"];
     let mut columns = vec![
-        Column::fixed(4).tight(),
+        Column::fixed(5).tight(),
         Column::fit("Name", cells.iter().map(|c| &c.name), 32).shrink_to(10),
         Column::fit("IP", cells.iter().map(|c| &c.ip), 39).shrink_to(15),
     ];
@@ -276,11 +276,7 @@ fn render_client_table(
         Column::fit("Duration", cells.iter().map(|c| &c.duration), 8),
     ]);
 
-    let header = Row::new(
-        headers
-            .into_iter()
-            .map(|label| Cell::from(label).style(theme::table_header())),
-    );
+    let header = header_row(headers);
     let widths = plan_columns(&columns, area.width);
     let rows: Vec<Row> = filtered
         .iter()
@@ -293,9 +289,7 @@ fn render_client_table(
         .collect();
 
     let len = rows.len();
-    let table = Table::new(rows, widths)
-        .header(header)
-        .row_highlight_style(theme::table_selected());
+    let table = Table::new(rows, widths).header(header);
 
     let state = screen
         .table_state
@@ -317,7 +311,6 @@ const BLOCKED_MARKER: &str = "\u{2298}";
 /// The Type cell: the cursor, the client's kind, and a mark when it is
 /// blocked.
 fn type_cell(is_selected: bool, client: &Client) -> Line<'static> {
-    let prefix = if is_selected { "▸" } else { " " };
     let (kind, color) = if client.is_guest {
         ("G", theme::warning())
     } else {
@@ -329,10 +322,10 @@ fn type_cell(is_selected: bool, client: &Client) -> Line<'static> {
             _ => ("?", theme::text_secondary()),
         }
     };
-    let mut spans = vec![Span::styled(
-        format!("{prefix}{kind}"),
-        Style::default().fg(color),
-    )];
+    let mut spans = vec![
+        marker(is_selected),
+        Span::styled(kind, Style::default().fg(color)),
+    ];
     if client.blocked {
         spans.push(Span::styled(
             BLOCKED_MARKER,
@@ -363,13 +356,7 @@ fn render_table_row(is_selected: bool, client: &Client, cells: ClientCells) -> R
         }
     });
 
-    let name_style = Style::default()
-        .fg(theme::accent_secondary())
-        .add_modifier(if is_selected {
-            Modifier::BOLD
-        } else {
-            Modifier::empty()
-        });
+    let name_style = theme::row_name(is_selected);
 
     let mut row = vec![
         Cell::from(type_cell(is_selected, client)),
@@ -391,11 +378,7 @@ fn render_table_row(is_selected: bool, client: &Client, cells: ClientCells) -> R
         Cell::from(cells.duration),
     ]);
 
-    Row::new(row).style(if is_selected {
-        theme::table_selected()
-    } else {
-        theme::table_row()
-    })
+    Row::new(row).style(theme::row_style(is_selected))
 }
 
 #[cfg(test)]

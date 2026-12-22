@@ -3,7 +3,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::Span;
 use ratatui::widgets::{Cell, Paragraph, Row, Table};
 
@@ -14,7 +14,7 @@ use super::detail::list_rows;
 use super::grid::{self, DASH};
 use crate::tui::screens::devices::DevicesScreen;
 use crate::tui::screens::devices::detail::{Detail, Profiles, ordered_ports};
-use crate::tui::table::{Column, plan_columns};
+use crate::tui::table::{Column, header_row, marker, plan_columns};
 use crate::tui::theme;
 use crate::tui::widgets::hyperchart::SwitchFaceplate;
 
@@ -268,27 +268,19 @@ fn render_list(
         .map(|(index, cells)| {
             let is_selected = index == selected;
             let mut row = vec![
-                Cell::from(if is_selected { "▸" } else { " " }),
+                Cell::from(marker(is_selected)),
                 Cell::from(cells.index.clone()),
                 Cell::from(grid::clipped(&widths, 2, cells.name.clone(), 0))
-                    .style(Style::default().fg(theme::accent_secondary())),
+                    .style(theme::row_name(is_selected)),
                 Cell::from(cells.link.clone()).style(Style::default().fg(cells.link_color)),
                 Cell::from(cells.poe.clone()).style(Style::default().fg(cells.poe_color)),
             ];
             row.extend((0..extra_headers.len()).map(|at| Cell::from(extra(cells, at))));
-            Row::new(row).style(if is_selected {
-                theme::table_selected().add_modifier(Modifier::BOLD)
-            } else {
-                theme::table_row()
-            })
+            Row::new(row).style(theme::row_style(is_selected))
         })
         .collect();
 
-    let header = Row::new(
-        headers
-            .into_iter()
-            .map(|label| Cell::from(label).style(theme::table_header())),
-    );
+    let header = header_row(headers);
     let table = Table::new(rows, widths).header(header);
     let len = cells.len();
     let drawn = detail

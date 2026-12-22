@@ -6,9 +6,9 @@ use ratatui::style::Style;
 use ratatui::widgets::{Cell, Row, Table};
 use unifly_api::model::{AclAction, AclRuleType, NatPolicy};
 
-use super::{enabled_cell, header_row, name_style, position_label, row_style};
+use super::{enabled_cell, position_label};
 use crate::tui::screens::firewall::FirewallScreen;
-use crate::tui::table::{Column, plan_columns};
+use crate::tui::table::{Column, header_row, plan_columns};
 use crate::tui::theme;
 use crate::tui::widgets::detail_grid::NONE;
 
@@ -42,7 +42,15 @@ impl FirewallScreen {
             Column::fit("Source", cells.iter().map(|c| &c[4]), 32).shrink_to(8),
             Column::fit("Destination", cells.iter().map(|c| &c[5]), 32).shrink_to(11),
         ];
-        let header = header_row(&["#", "On", "Name", "Type", "Action", "Source", "Destination"]);
+        let header = header_row([
+            " #",
+            "On",
+            "Name",
+            "Type",
+            "Action",
+            "Source",
+            "Destination",
+        ]);
 
         let rows: Vec<Row> = self
             .acl_rules
@@ -59,21 +67,19 @@ impl FirewallScreen {
                     Row::new(vec![
                         Cell::from(number),
                         enabled_cell(rule.enabled),
-                        Cell::from(name).style(name_style(is_selected)),
+                        Cell::from(name).style(theme::row_name(is_selected)),
                         Cell::from(kind),
                         Cell::from(action).style(Style::default().fg(action_color)),
                         Cell::from(source),
                         Cell::from(destination),
                     ])
-                    .style(row_style(is_selected))
+                    .style(theme::row_style(is_selected))
                 },
             )
             .collect();
 
         let len = rows.len();
-        let table = Table::new(rows, plan_columns(&columns, area.width))
-            .header(header)
-            .row_highlight_style(theme::table_selected());
+        let table = Table::new(rows, plan_columns(&columns, area.width)).header(header);
 
         let state = self
             .acl_scroll
@@ -111,8 +117,8 @@ impl FirewallScreen {
             Column::fit("Destination", cells.iter().map(|c| &c[4]), 48).shrink_to(11),
             Column::fit("Translation", cells.iter().map(|c| &c[5]), 48).shrink_to(11),
         ];
-        let header = header_row(&[
-            "#",
+        let header = header_row([
+            " #",
             "On",
             "Name",
             "Type",
@@ -130,9 +136,7 @@ impl FirewallScreen {
             .collect();
 
         let len = rows.len();
-        let table = Table::new(rows, plan_columns(&columns, area.width))
-            .header(header)
-            .row_highlight_style(theme::table_selected());
+        let table = Table::new(rows, plan_columns(&columns, area.width)).header(header);
 
         let state = self
             .nat_scroll
@@ -146,13 +150,13 @@ fn nat_row(is_selected: bool, policy: &NatPolicy, cells: [String; 6]) -> Row<'st
     Row::new(vec![
         Cell::from(number),
         enabled_cell(policy.enabled),
-        Cell::from(name).style(name_style(is_selected)),
+        Cell::from(name).style(theme::row_name(is_selected)),
         Cell::from(kind),
         Cell::from(protocol),
         Cell::from(destination),
         Cell::from(translation).style(Style::default().fg(theme::accent_tertiary())),
     ])
-    .style(row_style(is_selected))
+    .style(theme::row_style(is_selected))
 }
 
 /// `address:port` for a NAT match or translation, `*` standing in for a

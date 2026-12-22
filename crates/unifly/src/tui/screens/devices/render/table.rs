@@ -10,7 +10,7 @@ use unifly_api::{Device, DeviceState};
 
 use crossterm::event::KeyCode;
 
-use crate::tui::table::{Column, plan_columns};
+use crate::tui::table::{Column, header_row, marker, plan_columns};
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Click, Hint};
 use crate::tui::widgets::{bytes_fmt, status_indicator, sub_tabs, toolbar};
@@ -301,11 +301,7 @@ fn render_device_table(
         Column::fit("Uptime", cells.iter().map(|c| &c.uptime), 8).at_least(7),
     ]);
 
-    let header = Row::new(
-        headers
-            .into_iter()
-            .map(|label| Cell::from(label).style(theme::table_header())),
-    );
+    let header = header_row(headers);
     let widths = plan_columns(&columns, area.width);
     let rows: Vec<Row> = filtered
         .iter()
@@ -321,9 +317,7 @@ fn render_device_table(
         .collect();
 
     let len = rows.len();
-    let table = Table::new(rows, widths)
-        .header(header)
-        .row_highlight_style(theme::table_selected());
+    let table = Table::new(rows, widths).header(header);
 
     let state = screen.table_state.with_selected(selected_index);
     let state = screen.table_scroll.render(frame, table, area, &state, len);
@@ -352,7 +346,6 @@ fn render_table_row(
     cells: DeviceCells,
     wide: bool,
 ) -> Row<'static> {
-    let prefix = if is_selected { "▸" } else { " " };
     let status = status_indicator::status_char(device.state);
     let status_color = match device.state {
         DeviceState::Online => theme::success(),
@@ -363,17 +356,14 @@ fn render_table_row(
         _ => theme::warning(),
     };
 
-    let name_style = Style::default()
-        .fg(theme::accent_secondary())
-        .add_modifier(if is_selected {
-            Modifier::BOLD
-        } else {
-            Modifier::empty()
-        });
+    let name_style = theme::row_name(is_selected);
 
     let update = cells.update_available;
     let mut row = vec![
-        Cell::from(format!("{prefix}{status}")).style(Style::default().fg(status_color)),
+        Cell::from(Line::from(vec![
+            marker(is_selected),
+            Span::styled(status, Style::default().fg(status_color)),
+        ])),
         Cell::from(with_marker(cells.name, update && !wide)).style(name_style),
         Cell::from(cells.model),
         Cell::from(cells.ip).style(Style::default().fg(theme::accent_tertiary())),
@@ -391,11 +381,7 @@ fn render_table_row(
         Cell::from(cells.uptime),
     ]);
 
-    Row::new(row).style(if is_selected {
-        theme::table_selected()
-    } else {
-        theme::table_row()
-    })
+    Row::new(row).style(theme::row_style(is_selected))
 }
 
 /// Hints for the device commands `device` can take in its state and under

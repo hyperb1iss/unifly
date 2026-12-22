@@ -23,7 +23,7 @@ use crate::tui::screens::wifi::ssid_detail::Setting;
 use crate::tui::screens::wifi::state::{
     band_from_frequency, display_client_name, display_device_name, neighbor_name,
 };
-use crate::tui::table::{Column, plan_columns};
+use crate::tui::table::{Column, header_row, plan_columns};
 use crate::tui::theme;
 
 /// Panel width below which the AP table folds its three band columns into
@@ -142,7 +142,7 @@ impl WifiScreen {
             .collect();
 
         let mut headers = vec![
-            sorted_header("AP", sort, WifiSortField::Name),
+            sorted_header(" AP", sort, WifiSortField::Name),
             sorted_header("Clients", sort, WifiSortField::Clients),
             sorted_header("Health", sort, WifiSortField::Health),
         ];
@@ -190,10 +190,10 @@ impl WifiScreen {
                     let is_selected = index == selected;
                     let name_style = if focus == Some(&ap.id) {
                         Style::default()
-                            .fg(theme::accent_secondary())
+                            .fg(theme::accent_tertiary())
                             .add_modifier(Modifier::BOLD)
                     } else {
-                        Style::default()
+                        theme::row_name(is_selected)
                     };
                     let mut cells = vec![
                         Cell::from(fit(&widths, 0, format!("{}{name}", marker(is_selected))))
@@ -209,15 +209,13 @@ impl WifiScreen {
                         };
                         Cell::from(label).style(style)
                     }));
-                    Row::new(cells).style(row_style(is_selected))
+                    Row::new(cells).style(theme::row_style(is_selected))
                 },
             )
             .collect();
 
         let len = rows.len();
-        let table = Table::new(rows, widths)
-            .header(header_row(&headers))
-            .row_highlight_style(theme::table_selected());
+        let table = Table::new(rows, widths).header(header_row(headers.iter().map(String::as_str)));
 
         let state = self
             .ap_scroll
@@ -307,7 +305,7 @@ impl WifiScreen {
             rates,
         } = self.client_cells(&clients);
 
-        let mut headers = vec![sorted_header("Client", sort, WifiSortField::Name)];
+        let mut headers = vec![sorted_header(" Client", sort, WifiSortField::Name)];
         let mut columns = vec![Column::fit(&headers[0], &names, 32).pad(1).shrink_to(10)];
         if detailed {
             headers.push("AP".to_owned());
@@ -342,7 +340,7 @@ impl WifiScreen {
                 let name_style = if client.blocked {
                     Style::default().fg(theme::error())
                 } else {
-                    Style::default()
+                    theme::row_name(is_selected)
                 };
 
                 let name = fit(&widths, 0, format!("{}{name}", marker(is_selected)));
@@ -363,14 +361,12 @@ impl WifiScreen {
                 if detailed {
                     cells.push(Cell::from(rate));
                 }
-                Row::new(cells).style(row_style(is_selected))
+                Row::new(cells).style(theme::row_style(is_selected))
             })
             .collect();
 
         let len = rows.len();
-        let table = Table::new(rows, widths)
-            .header(header_row(&headers))
-            .row_highlight_style(theme::table_selected());
+        let table = Table::new(rows, widths).header(header_row(headers.iter().map(String::as_str)));
 
         let state = self
             .client_scroll
@@ -425,7 +421,7 @@ impl WifiScreen {
             5
         };
         let headers = [
-            "SSID", "State", "Clients", "Security", "Bands", "Network", "Hidden",
+            " SSID", "State", "Clients", "Security", "Bands", "Network", "Hidden",
         ]
         .map(str::to_owned);
         let limits = [(32, 10), (5, 5), (7, 7), (20, 8), (16, 16), (24, 7), (6, 6)];
@@ -460,19 +456,19 @@ impl WifiScreen {
                             state_style
                         } else if muted {
                             Style::default().fg(theme::text_muted())
+                        } else if column == 0 {
+                            theme::row_name(index == selected)
                         } else {
                             Style::default()
                         };
                         Cell::from(fit(&widths, column, text)).style(style)
                     });
-                Row::new(row).style(row_style(index == selected))
+                Row::new(row).style(theme::row_style(index == selected))
             })
             .collect();
 
         let len = rows.len();
-        let table = Table::new(rows, widths)
-            .header(header_row(headers))
-            .row_highlight_style(theme::table_selected());
+        let table = Table::new(rows, widths).header(header_row(headers.iter().map(String::as_str)));
 
         let state = self
             .ssid_scroll
@@ -515,7 +511,7 @@ impl WifiScreen {
         // The BSSID is the widest and least read, so it is the first to go
         // when the panel is narrow.
         let headers = [
-            sorted_header("SSID", sort, WifiSortField::Name),
+            sorted_header(" SSID", sort, WifiSortField::Name),
             sorted_header("Ch", sort, WifiSortField::Channel),
             sorted_header("Signal", sort, WifiSortField::Signal),
             sorted_header("Security", sort, WifiSortField::Security),
@@ -548,19 +544,19 @@ impl WifiScreen {
                         Style::default().fg(theme::warning())
                     } else if column == 0 && hidden {
                         Style::default().fg(theme::text_muted())
+                    } else if column == 0 {
+                        theme::row_name(index == selected)
                     } else {
                         Style::default()
                     };
                     Cell::from(fit(&widths, column, text)).style(style)
                 });
-                Row::new(row).style(row_style(index == selected))
+                Row::new(row).style(theme::row_style(index == selected))
             })
             .collect();
 
         let len = rows.len();
-        let table = Table::new(rows, widths)
-            .header(header_row(&headers))
-            .row_highlight_style(theme::table_selected());
+        let table = Table::new(rows, widths).header(header_row(headers.iter().map(String::as_str)));
 
         let state =
             self.neighbor_scroll
@@ -575,9 +571,9 @@ impl WifiScreen {
         }
         let rows = &self.roam_rows;
 
-        let headers = ["Time", "Event", "From", "To", "Signal", "Radio"].map(str::to_owned);
+        let headers = [" Time", "Event", "From", "To", "Signal", "Radio"].map(str::to_owned);
         let columns = [
-            Column::fit("Time", rows.iter().map(|r| &r.time), 14),
+            Column::fit(" Time", rows.iter().map(|r| &r.time), 14).pad(1),
             Column::fit("Event", rows.iter().map(|r| &r.event), 24).shrink_to(8),
             Column::fit("From", rows.iter().map(|r| &r.from_ap), 24).shrink_to(8),
             Column::fit("To", rows.iter().map(|r| &r.to_ap), 24).shrink_to(8),
@@ -592,21 +588,20 @@ impl WifiScreen {
             .enumerate()
             .map(|(index, row)| {
                 Row::new(vec![
-                    Cell::from(row.time.clone()),
+                    Cell::from(format!("{}{}", marker(index == selected), row.time)),
                     Cell::from(fit(&widths, 1, row.event.clone())),
                     Cell::from(fit(&widths, 2, row.from_ap.clone())),
                     Cell::from(fit(&widths, 3, row.to_ap.clone())),
                     Cell::from(row.signal.clone()),
                     Cell::from(row.radio.clone()),
                 ])
-                .style(row_style(index == selected))
+                .style(theme::row_style(index == selected))
             })
             .collect();
 
         let len = table_rows.len();
-        let table = Table::new(table_rows, widths)
-            .header(header_row(&headers))
-            .row_highlight_style(theme::table_selected());
+        let table =
+            Table::new(table_rows, widths).header(header_row(headers.iter().map(String::as_str)));
 
         let state = self
             .roam_scroll
@@ -673,22 +668,6 @@ fn compact_channels(bands: &[Vec<String>; 3]) -> String {
 
 fn marker(is_selected: bool) -> &'static str {
     if is_selected { "▸" } else { " " }
-}
-
-fn row_style(is_selected: bool) -> Style {
-    if is_selected {
-        theme::table_selected()
-    } else {
-        theme::table_row()
-    }
-}
-
-fn header_row(labels: &[String]) -> Row<'static> {
-    Row::new(
-        labels
-            .iter()
-            .map(|label| Cell::from(label.clone()).style(theme::table_header())),
-    )
 }
 
 #[cfg(test)]

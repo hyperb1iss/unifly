@@ -361,7 +361,7 @@ fn top_clients_keep_a_gap_before_their_bars_and_rank_only_measured_ones() {
         .expect("clients");
 
     let text = draw(&screen, 120, 40);
-    assert!(text.contains("dailies-review █"), "{text}");
+    assert!(text.contains("dailies-review ▄"), "{text}");
     assert!(!text.contains("idle-printer"), "{text}");
 
     screen

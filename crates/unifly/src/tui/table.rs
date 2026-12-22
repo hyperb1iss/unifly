@@ -9,10 +9,27 @@ use std::cell::Cell;
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::widgets::{Table, TableState};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Row, Table, TableState};
 
 pub use columns::{Column, plan_columns};
 pub use selection::reselect;
+
+use crate::tui::theme;
+
+/// A table's header. The style is set on the row, not its cells, so the
+/// rule under it runs unbroken across the gaps between columns.
+pub fn header_row<'a, T: Into<Line<'a>>>(labels: impl IntoIterator<Item = T>) -> Row<'a> {
+    Row::new(labels.into_iter().map(Into::into)).style(theme::table_header())
+}
+
+/// The cursor column of a list row, in the cursor's own color.
+pub fn marker(is_selected: bool) -> Span<'static> {
+    Span::styled(
+        if is_selected { "\u{25B8}" } else { " " },
+        theme::row_name(is_selected),
+    )
+}
 
 /// Where a table scrolled to on the last frame.
 ///

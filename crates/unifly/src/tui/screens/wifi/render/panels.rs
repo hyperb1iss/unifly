@@ -23,6 +23,7 @@ use crate::tui::screens::wifi::state::{
     band_from_frequency, display_client_name, display_device_name,
 };
 use crate::tui::theme;
+use crate::tui::widgets::bytes_fmt;
 use crate::tui::widgets::hyperchart::{HeatmapCell, HyperHeatmap};
 use crate::tui::widgets::signal_bars;
 
@@ -37,15 +38,6 @@ fn muted() -> Style {
 
 fn secondary() -> Style {
     Style::default().fg(theme::text_secondary())
-}
-
-fn gauge_fill(value: u8, width: usize) -> String {
-    let filled = (usize::from(value.min(100)) * width) / 100;
-    format!(
-        "{}{}",
-        "█".repeat(filled),
-        "░".repeat(width.saturating_sub(filled))
-    )
 }
 
 fn percent(value: Option<f64>) -> String {
@@ -80,14 +72,15 @@ impl WifiScreen {
         let clients = self.ap_clients(ap);
         let mut lines = vec![ap_heading(ap)];
         lines.push(match self.ap_health(ap) {
-            Some(health) => Line::from(vec![
-                Span::styled(" Health  ", muted()),
-                Span::styled(
-                    gauge_fill(health, 18),
-                    Style::default().fg(health_color(Some(health))),
-                ),
-                Span::styled(format!(" {health}/100"), secondary()),
-            ]),
+            Some(health) => {
+                let (filled, track) = bytes_fmt::fmt_pct_bar(f64::from(health), 18);
+                Line::from(vec![
+                    Span::styled(" Health  ", muted()),
+                    Span::styled(filled, Style::default().fg(health_color(Some(health)))),
+                    Span::styled(track, Style::default().fg(theme::bg_highlight())),
+                    Span::styled(format!(" {health}/100"), secondary()),
+                ])
+            }
             None if self.session_missing() => Line::from(vec![
                 Span::styled(" Health  ", muted()),
                 Span::styled("needs a direct controller session", secondary()),

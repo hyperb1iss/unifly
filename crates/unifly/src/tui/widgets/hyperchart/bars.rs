@@ -1,6 +1,6 @@
 //! Ranked horizontal bar list widget.
 //!
-//! Renders a list of labelled rows with filled-block bars sized proportionally
+//! Renders a list of labelled rows with half-height bars sized proportionally
 //! to either the max-observed value ([`Denominator::MaxObserved`]) or the sum
 //! of all values ([`Denominator::Total`]). Handles byte formatting, percentage
 //! formatting, or plain integer counts.
@@ -174,13 +174,10 @@ impl Widget for HyperBars<'_> {
         let gutter = 2 + rank_width + self.label_width + 1 + 1 + value_width;
         let bar_budget = usize::from(inner.width).saturating_sub(gutter);
 
-        let colors = theme::chart_series();
-
         let mut lines: Vec<Line> = Vec::with_capacity(max_rows);
         for (idx, row) in self.rows.iter().enumerate().take(max_rows) {
             let bar_width = u16::try_from(bar_budget).unwrap_or(u16::MAX);
-            let bar = fractional_bar(row.value, denom_value, bar_width);
-            let color = colors[idx % colors.len()];
+            let bar = bytes_fmt::fmt_traffic_bar(row.value, denom_value, bar_width);
 
             let display_label: String = row.label.chars().take(self.label_width).collect();
 
@@ -206,7 +203,10 @@ impl Widget for HyperBars<'_> {
                     Style::default().fg(theme::text_secondary()),
                 ));
             }
-            spans.push(Span::styled(bar, Style::default().fg(color)));
+            spans.push(Span::styled(
+                bar,
+                Style::default().fg(theme::accent_primary()),
+            ));
             spans.push(Span::styled(
                 format!(" {value_str}"),
                 Style::default().fg(theme::text_secondary()),
@@ -216,19 +216,6 @@ impl Widget for HyperBars<'_> {
 
         Paragraph::new(lines).render(inner, buf);
     }
-}
-
-fn fractional_bar(value: u64, max_value: u64, width: u16) -> String {
-    let bar = bytes_fmt::fmt_traffic_bar(value, max_value, width);
-    if value == 0 || bar.chars().any(|ch| ch != ' ') {
-        return bar;
-    }
-
-    let mut chars: Vec<char> = bar.chars().collect();
-    if let Some(first) = chars.first_mut() {
-        *first = '▏';
-    }
-    chars.into_iter().collect()
 }
 
 #[cfg(test)]
@@ -284,8 +271,8 @@ mod tests {
         let second_row: String = (0..buf.area().width)
             .filter_map(|x| buf.cell((x, 2)).map(|c| c.symbol().to_string()))
             .collect();
-        let first_row_bars = first_row.matches('█').count();
-        let second_row_bars = second_row.matches('█').count();
+        let first_row_bars = first_row.matches('▄').count();
+        let second_row_bars = second_row.matches('▄').count();
         assert!(
             first_row_bars > second_row_bars,
             "first row bars ({first_row_bars}) should exceed second row bars ({second_row_bars})"
@@ -319,13 +306,5 @@ mod tests {
             .collect();
         assert!(rendered.contains("70%"), "expected 70% in rendered output");
         assert!(rendered.contains("30%"), "expected 30% in rendered output");
-    }
-
-    #[test]
-    fn fractional_bar_preserves_tiny_non_zero_values() {
-        let bar = fractional_bar(1, 1_000, 8);
-
-        assert!(bar.starts_with('▏'));
-        assert_eq!(bar.chars().count(), 8);
     }
 }

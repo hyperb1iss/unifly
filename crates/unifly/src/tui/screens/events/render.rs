@@ -199,7 +199,10 @@ impl EventsScreen {
                 format!("{:<CATEGORY_COLUMNS$}", "Category"),
                 theme::table_header(),
             ),
-            Span::styled("Message", theme::table_header()),
+            Span::styled(
+                format!("{:<message_columns$}", "Message"),
+                theme::table_header(),
+            ),
         ])];
 
         let mut hits = self.hits.borrow_mut();

@@ -30,13 +30,6 @@ pub fn derive_tokens(theme: &mut opaline::Theme) {
     theme.register_default_token("unifly.client_gradient.start", accent_primary.darken(0.93));
     theme.register_default_token("unifly.client_gradient.end", accent_primary.darken(0.45));
 
-    // Chart series — ordered standard tokens for multi-line graphs
-    theme.register_default_token("unifly.chart.0", theme.color(tokens::ACCENT_SECONDARY));
-    theme.register_default_token("unifly.chart.1", theme.color(tokens::ACCENT_TERTIARY));
-    theme.register_default_token("unifly.chart.2", theme.color(tokens::ACCENT_PRIMARY));
-    theme.register_default_token("unifly.chart.3", theme.color(tokens::SUCCESS));
-    theme.register_default_token("unifly.chart.4", theme.color(tokens::WARNING));
-    theme.register_default_token("unifly.chart.5", theme.color(tokens::INFO));
     theme.register_default_token("unifly.wifi.your_ap", theme.color(tokens::ACCENT_PRIMARY));
     theme.register_default_token("unifly.wifi.neighbor", theme.color(tokens::TEXT_MUTED));
     theme.register_default_token("unifly.wifi.conflict", theme.color(tokens::WARNING));
@@ -142,18 +135,6 @@ pub fn client_gradient_endpoints() -> (Color, Color) {
     )
 }
 
-pub fn chart_series() -> [Color; 6] {
-    let th = t();
-    [
-        th.color("unifly.chart.0").into(),
-        th.color("unifly.chart.1").into(),
-        th.color("unifly.chart.2").into(),
-        th.color("unifly.chart.3").into(),
-        th.color("unifly.chart.4").into(),
-        th.color("unifly.chart.5").into(),
-    ]
-}
-
 pub fn wifi_your_ap() -> Color {
     t().color("unifly.wifi.your_ap").into()
 }
@@ -194,10 +175,11 @@ pub fn border_default() -> Style {
     Style::default().fg(border_unfocused())
 }
 
-/// Table header row.
+/// Table header row: bright labels over a quiet rule.
 pub fn table_header() -> Style {
     Style::default()
         .fg(accent_secondary())
+        .underline_color(border_unfocused())
         .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
 }
 
@@ -206,12 +188,35 @@ pub fn table_row() -> Style {
     Style::default().fg(text_secondary())
 }
 
-/// Selected / highlighted table row.
+/// The base style of a selected row. Cells that carry meaning in their
+/// color (a state, a signal, an action) keep it on top of this, so
+/// selecting a row never hides what it says.
 pub fn table_selected() -> Style {
     Style::default()
-        .fg(accent_primary())
+        .fg(text_primary())
         .bg(bg_highlight())
         .add_modifier(Modifier::BOLD)
+}
+
+/// The name an entity's row leads with, in the cursor's color when the
+/// row is selected.
+pub fn row_name(is_selected: bool) -> Style {
+    if is_selected {
+        Style::default()
+            .fg(accent_primary())
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(accent_secondary())
+    }
+}
+
+/// A list row's base style.
+pub fn row_style(is_selected: bool) -> Style {
+    if is_selected {
+        table_selected()
+    } else {
+        table_row()
+    }
 }
 
 /// Active tab in the tab bar.

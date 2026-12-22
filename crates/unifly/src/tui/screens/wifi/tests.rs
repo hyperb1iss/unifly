@@ -1735,7 +1735,7 @@ fn the_health_line_has_a_row_only_on_the_overview() {
     let banner = "2 access points";
     let rows = render_lines(103, 20, |frame, area| screen.render(frame, area));
     assert!(rows[2].contains(banner), "{rows:#?}");
-    assert!(rows[3].starts_with("\u{2502}AP"), "{rows:#?}");
+    assert!(rows[3].starts_with("\u{2502} AP"), "{rows:#?}");
 
     for (tab, header) in [
         (WifiSubTab::Clients, "Client"),
@@ -1752,7 +1752,7 @@ fn the_health_line_has_a_row_only_on_the_overview() {
     // The table starts right under the toolbar.
     screen.apply_action(&Action::WifiSubTab(WifiSubTab::Clients));
     let rows = render_lines(103, 20, |frame, area| screen.render(frame, area));
-    assert!(rows[2].starts_with("\u{2502}Client"), "{rows:#?}");
+    assert!(rows[2].starts_with("\u{2502} Client"), "{rows:#?}");
 }
 
 /// The toolbar row, without the screen's frame.

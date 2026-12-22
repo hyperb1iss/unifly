@@ -1,13 +1,13 @@
 use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Row, Table};
 
 use unifly_api::Network;
 
 use crate::tui::screens::networks::NetworksScreen;
-use crate::tui::table::{Column, plan_columns};
+use crate::tui::table::{Column, header_row, plan_columns};
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Hint};
 use crate::tui::widgets::detail_grid::{NONE, render_empty, render_panel, split_detail};
@@ -121,11 +121,7 @@ fn render_table(screen: &NetworksScreen, frame: &mut Frame, area: Rect) {
         Column::fit("Type", cells.iter().map(|c| c.management), 12),
         Column::fit("IPv6", cells.iter().map(|c| &c.ipv6), 18),
     ];
-    let header = Row::new(
-        ["Name", "VLAN", "Gateway", "Subnet", "DHCP", "Type", "IPv6"]
-            .into_iter()
-            .map(|label| Cell::from(label).style(theme::table_header())),
-    );
+    let header = header_row([" Name", "VLAN", "Gateway", "Subnet", "DHCP", "Type", "IPv6"]);
     let rows: Vec<Row> = cells
         .into_iter()
         .enumerate()
@@ -133,9 +129,7 @@ fn render_table(screen: &NetworksScreen, frame: &mut Frame, area: Rect) {
         .collect();
 
     let len = rows.len();
-    let table = Table::new(rows, plan_columns(&columns, area.width))
-        .header(header)
-        .row_highlight_style(theme::table_selected());
+    let table = Table::new(rows, plan_columns(&columns, area.width)).header(header);
 
     let state = screen
         .table_scroll
@@ -193,13 +187,11 @@ fn render_table_row(is_selected: bool, cells: NetworkCells) -> Row<'static> {
             theme::text_muted()
         }
     };
-    let name_style = Style::default()
-        .fg(color(theme::accent_secondary()))
-        .add_modifier(if is_selected {
-            Modifier::BOLD
-        } else {
-            Modifier::empty()
-        });
+    let name_style = if is_selected {
+        theme::row_name(true)
+    } else {
+        Style::default().fg(color(theme::accent_secondary()))
+    };
     let address = Style::default().fg(color(theme::accent_tertiary()));
     let row_style = if is_selected {
         theme::table_selected()

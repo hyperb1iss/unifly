@@ -11,10 +11,10 @@ use ratatui::widgets::{Cell, Paragraph, Row, Table};
 use unifly_api::EntityId;
 use unifly_api::model::{FirewallAction, FirewallPolicy, FirewallZone};
 
-use super::{enabled_cell, header_row, name_style, position_label, row_style};
+use super::{enabled_cell, position_label};
 use crate::tui::screens::firewall::FirewallScreen;
 use crate::tui::screens::firewall::reorder::{Stage, is_fixed};
-use crate::tui::table::{Column, plan_columns};
+use crate::tui::table::{Column, header_row, plan_columns};
 use crate::tui::theme;
 use crate::tui::widgets::click::Click;
 use crate::tui::widgets::detail_grid::NONE;
@@ -124,8 +124,8 @@ impl FirewallScreen {
             Column::fit("Destination", cells.iter().map(|c| &c.destination), 32).shrink_to(11),
         ];
         let widths = plan_columns(&columns, area.width);
-        let header = header_row(&[
-            "#",
+        let header = header_row([
+            " #",
             "On",
             "",
             "Name",
@@ -208,7 +208,7 @@ impl FirewallScreen {
             Column::fit("Policies", cells.iter().map(|c| &c[1]), 8),
             Column::fit("Networks", cells.iter().map(|c| &c[2]), 80).shrink_to(10),
         ];
-        let header = header_row(&["Name", "Policies", "Networks"]);
+        let header = header_row([" Name", "Policies", "Networks"]);
 
         let rows: Vec<Row> = cells
             .into_iter()
@@ -216,18 +216,16 @@ impl FirewallScreen {
             .map(|(index, [name, policies, networks])| {
                 let is_selected = index == selected_idx;
                 Row::new(vec![
-                    Cell::from(name).style(name_style(is_selected)),
+                    Cell::from(name).style(theme::row_name(is_selected)),
                     Cell::from(policies),
                     Cell::from(networks).style(Style::default().fg(theme::text_secondary())),
                 ])
-                .style(row_style(is_selected))
+                .style(theme::row_style(is_selected))
             })
             .collect();
 
         let len = rows.len();
-        let table = Table::new(rows, plan_columns(&columns, area.width))
-            .header(header)
-            .row_highlight_style(theme::table_selected());
+        let table = Table::new(rows, plan_columns(&columns, area.width)).header(header);
 
         let state = self
             .zone_scroll
@@ -343,12 +341,12 @@ fn policy_row(is_selected: bool, cells: PolicyCells) -> Row<'static> {
             .fg(theme::warning())
             .add_modifier(Modifier::BOLD),
         Some(false) => muted,
-        None => row_style(is_selected),
+        None => theme::row_style(is_selected),
     };
     let name = if cells.moving.is_some() {
         style
     } else {
-        name_style(is_selected)
+        theme::row_name(is_selected)
     };
     let action = if cells.moving == Some(false) {
         muted

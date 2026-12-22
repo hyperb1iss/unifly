@@ -15,7 +15,7 @@ use crate::tui::screens::devices::DevicesScreen;
 use crate::tui::screens::devices::commands::device_name;
 use crate::tui::screens::devices::detail::Detail;
 use crate::tui::screens::devices::view::counted;
-use crate::tui::table::{Column, plan_columns};
+use crate::tui::table::{Column, header_row, marker, plan_columns};
 use crate::tui::theme;
 
 /// Width from which the list has room for a MAC column.
@@ -73,9 +73,9 @@ pub(super) fn render(
         .map(|(index, cells)| {
             let is_selected = index == selected;
             let mut row = vec![
-                Cell::from(if is_selected { "▸" } else { " " }),
+                Cell::from(marker(is_selected)),
                 Cell::from(grid::clipped(&widths, 1, cells.name, 0))
-                    .style(Style::default().fg(theme::accent_secondary())),
+                    .style(theme::row_name(is_selected)),
                 Cell::from(cells.ip).style(Style::default().fg(theme::accent_tertiary())),
             ];
             if show_mac {
@@ -88,19 +88,11 @@ pub(super) fn render(
             if show_signal {
                 row.push(Cell::from(cells.signal).style(Style::default().fg(cells.signal_color)));
             }
-            Row::new(row).style(if is_selected {
-                theme::table_selected()
-            } else {
-                theme::table_row()
-            })
+            Row::new(row).style(theme::row_style(is_selected))
         })
         .collect();
 
-    let header = Row::new(
-        headers
-            .into_iter()
-            .map(|label| Cell::from(label).style(theme::table_header())),
-    );
+    let header = header_row(headers);
     let len = rows.len();
     let table = Table::new(rows, widths).header(header);
     let drawn = detail
