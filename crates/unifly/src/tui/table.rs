@@ -5,6 +5,7 @@
 mod columns;
 mod groups;
 mod selection;
+mod sheet;
 
 use std::cell::Cell;
 
@@ -16,6 +17,7 @@ use ratatui::widgets::{Row, Table, TableState};
 pub use columns::{Column, plan_columns};
 pub use groups::{day_label, group_row};
 pub use selection::reselect;
+pub use sheet::Sheet;
 
 use crate::tui::theme;
 

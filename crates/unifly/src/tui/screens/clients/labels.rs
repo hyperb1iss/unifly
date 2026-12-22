@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use unifly_api::model::PortState;
 use unifly_api::{Client, ClientType, Device, EntityId, MacAddress, Network};
 
 /// Device and network names keyed the ways a client refers to them.
@@ -19,6 +20,10 @@ pub(super) struct LinkIndex {
     network_by_id: HashMap<EntityId, String>,
     /// The first network in list order carrying each VLAN.
     network_by_vlan: HashMap<u16, String>,
+    /// What each switch port with a link runs at, in Mbps, by the switch's
+    /// MAC and the port's index.
+    speed_by_port: HashMap<(MacAddress, u32), u32>,
+    device_mac_by_id: HashMap<EntityId, MacAddress>,
 }
 
 impl LinkIndex {
@@ -26,7 +31,16 @@ impl LinkIndex {
     pub(super) fn set_devices(&mut self, devices: &[Arc<Device>]) {
         self.device_by_mac.clear();
         self.device_by_id.clear();
+        self.device_mac_by_id.clear();
+        self.speed_by_port.clear();
         for device in devices {
+            self.device_mac_by_id
+                .insert(device.id.clone(), device.mac.clone());
+            self.speed_by_port
+                .extend(device.ports.iter().filter_map(|port| {
+                    let speed = port.speed_mbps.filter(|_| port.state == PortState::Up)?;
+                    Some(((device.mac.clone(), port.index), speed))
+                }));
             let name = device
                 .name
                 .clone()
@@ -72,6 +86,21 @@ impl LinkIndex {
                     .and_then(|vlan| self.network_by_vlan.get(&vlan).cloned())
             })
             .or_else(|| client.vlan.map(|vlan| format!("VLAN {vlan}")))
+    }
+
+    /// The speed a wired client's switch port runs at, in Mbps. `None`
+    /// when the controller names no port, or its switch reports no speed.
+    pub(super) fn port_speed(&self, client: &Client) -> Option<u32> {
+        if client.client_type != ClientType::Wired {
+            return None;
+        }
+        let switch = match &client.uplink_device_id {
+            Some(id) => self.device_mac_by_id.get(id)?,
+            None => client.uplink_device_mac.as_ref()?,
+        };
+        self.speed_by_port
+            .get(&(switch.clone(), client.switch_port?))
+            .copied()
     }
 
     /// Where the client connects: the access point's name for a wireless

@@ -9,7 +9,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Cell, Row, Table};
+use ratatui::widgets::{Block, BorderType, Borders};
 
 use unifly_api::{Client, ClientType};
 
@@ -18,10 +18,10 @@ use crate::tui::screens::clients::commands::is_authorized;
 use crate::tui::screens::clients::state::Fetch;
 use crate::tui::screens::clients::view::{FILTER_LABELS, client_name, empty_note};
 use crate::tui::screens::devices::grid;
-use crate::tui::table::{Column, header_row, marker, plan_columns};
+use crate::tui::table::{Sheet, marker};
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Hint};
-use crate::tui::widgets::{bytes_fmt, sub_tabs, toolbar};
+use crate::tui::widgets::{bytes_fmt, signal_bars, sub_tabs, toolbar};
 
 pub(super) fn render_screen(screen: &ClientsScreen, frame: &mut Frame, area: Rect) {
     screen.hits.borrow_mut().clear();
@@ -175,151 +175,157 @@ pub(super) fn command_hints(screen: &ClientsScreen, client: &Client) -> Vec<(u8,
     hints
 }
 
-/// Table width from which the Clients table adds its Network and Uplink columns:
-/// a 120-column terminal, less the screen border.
-const WIDE_TABLE: u16 = 118;
-
-/// Table width below which the MAC column steps aside so client names
-/// keep their room: a 90-column terminal, less the screen border.
-const MAC_TABLE: u16 = 88;
-
-/// Header of the traffic column: bytes since the client connected, sent
-/// then received.
-const TRAFFIC_HEADER: &str = "TX/RX total";
-
-/// One client's table cells as text, measured once for column sizing and
-/// then styled into a row. Cells of columns the layout hides stay `None`
-/// and are never computed.
-struct ClientCells {
-    name: String,
-    ip: String,
-    mac: Option<String>,
-    network: Option<String>,
-    uplink: Option<String>,
-    traffic: String,
-    duration: String,
+/// The quiet dash of a value the controller did not report.
+fn dash() -> Line<'static> {
+    Line::styled(grid::DASH, Style::default().fg(theme::text_muted()))
 }
 
-impl ClientCells {
-    fn new(links: &LinkIndex, client: &Client, layout: ClientColumns) -> Self {
-        let dash = || "─".to_owned();
-        Self {
-            name: client_name(client).to_owned(),
-            ip: client
-                .primary_address()
-                .map_or_else(|| "─".into(), |client_ip| client_ip.to_string()),
-            mac: layout.mac.then(|| client.mac.to_string()),
-            network: layout
-                .wide
-                .then(|| links.network_label(client).unwrap_or_else(dash)),
-            uplink: layout
-                .wide
-                .then(|| links.uplink_label(client).unwrap_or_else(dash)),
-            traffic: match (client.tx_bytes, client.rx_bytes) {
-                (None, None) => dash(),
-                (tx, rx) => bytes_fmt::fmt_tx_rx(tx.unwrap_or(0), rx.unwrap_or(0)),
-            },
-            duration: client.connected_at.map_or_else(
-                || "─".into(),
-                |ts| {
-                    let dur = jiff::Timestamp::now().duration_since(ts);
-                    let secs = u64::try_from(dur.as_secs().max(0)).unwrap_or_default();
-                    bytes_fmt::fmt_uptime(secs)
-                },
-            ),
-        }
-    }
+fn known(value: Option<String>) -> Line<'static> {
+    value.map_or_else(dash, Line::from)
 }
 
+/// The Clients table: what tells the clients apart, then what each is
+/// doing, with more of both where the width allows.
 fn render_client_table(
     screen: &ClientsScreen,
     frame: &mut Frame,
     area: Rect,
     filtered: &[&Arc<Client>],
-    selected_idx: usize,
+    selected: usize,
 ) {
-    let layout = ClientColumns {
-        mac: area.width >= MAC_TABLE,
-        wide: area.width >= WIDE_TABLE,
-    };
-    let cells: Vec<ClientCells> = filtered
-        .iter()
-        .map(|client| ClientCells::new(&screen.links, client, layout))
-        .collect();
+    let len = filtered.len();
+    let selected = selected.min(len.saturating_sub(1));
+    let now = jiff::Timestamp::now();
 
-    let mut headers = vec![" Type", "Name", "IP"];
-    let mut columns = vec![
-        Column::fixed(5).tight(),
-        Column::fit("Name", cells.iter().map(|c| &c.name), 32).shrink_to(10),
-        Column::fit("IP", cells.iter().map(|c| &c.ip), 39).shrink_to(15),
-    ];
-    if layout.mac {
-        headers.push("MAC");
-        columns.push(Column::fixed(17));
-    }
-    if layout.wide {
-        headers.extend(["Network", "Uplink"]);
-        columns.extend([
-            Column::fit(
-                "Network",
-                cells.iter().filter_map(|c| c.network.as_ref()),
-                20,
+    let mut sheet = Sheet::new(len, Some(selected));
+    identity_columns(&mut sheet, screen, filtered, selected);
+    sheet
+        .column("Link", |row| link_cell(&screen.links, filtered[row]))
+        .at_least(8)
+        .number();
+    let rate = |bytes_per_sec: u64| Some(bytes_fmt::fmt_bits_short(bytes_per_sec));
+    sheet
+        .column("TX bps", move |row| {
+            known(
+                filtered[row]
+                    .bandwidth
+                    .and_then(|now| rate(now.tx_bytes_per_sec)),
             )
-            .shrink_to(8),
-            Column::fit("Uplink", cells.iter().filter_map(|c| c.uplink.as_ref()), 32).shrink_to(10),
-        ]);
-    }
-    headers.extend(["Signal", TRAFFIC_HEADER, "Duration"]);
-    columns.extend([
-        Column::fixed(6),
-        Column::fit(TRAFFIC_HEADER, cells.iter().map(|c| &c.traffic), 15).at_least(11),
-        Column::fit("Duration", cells.iter().map(|c| &c.duration), 8),
-    ]);
-
-    let header = header_row(headers);
-    let widths = plan_columns(&columns, area.width);
-    let rows: Vec<Row> = filtered
-        .iter()
-        .zip(cells)
-        .enumerate()
-        .map(|(index, (client, mut cells))| {
-            cells.name = grid::clipped(&widths, 1, cells.name, 0);
-            render_table_row(index == selected_idx, client, cells)
         })
-        .collect();
+        .rank(3)
+        .number();
+    sheet
+        .column("RX bps", move |row| {
+            known(
+                filtered[row]
+                    .bandwidth
+                    .and_then(|now| rate(now.rx_bytes_per_sec)),
+            )
+        })
+        .rank(3)
+        .number();
+    sheet
+        .column("TX total", |row| {
+            known(filtered[row].tx_bytes.map(bytes_fmt::fmt_bytes_short))
+        })
+        .number();
+    sheet
+        .column("RX total", |row| {
+            known(filtered[row].rx_bytes.map(bytes_fmt::fmt_bytes_short))
+        })
+        .number();
+    sheet
+        .column("Duration", move |row| {
+            known(filtered[row].connected_at.map(|since| {
+                let secs = now.duration_since(since).as_secs().max(0);
+                bytes_fmt::fmt_uptime(u64::try_from(secs).unwrap_or_default())
+            }))
+        })
+        .number();
 
-    let len = rows.len();
-    let table = Table::new(rows, widths).header(header);
-
-    let state = screen
-        .table_state
-        .with_selected(Some(selected_idx.min(len.saturating_sub(1))));
+    let table = sheet.lay_out(area.width).into_table();
+    let state = screen.table_state.with_selected(Some(selected));
     let state = screen.table_scroll.render(frame, table, area, &state, len);
     screen.hits.borrow_mut().push_table_rows(area, &state, len);
 }
 
-/// Optional columns the Clients table has room for.
-#[derive(Clone, Copy)]
-struct ClientColumns {
-    mac: bool,
-    wide: bool,
+/// The columns that say which client it is and where it connects.
+fn identity_columns<'a>(
+    sheet: &mut Sheet<'a>,
+    screen: &'a ClientsScreen,
+    filtered: &'a [&Arc<Client>],
+    selected: usize,
+) {
+    sheet.column(" Type", move |row| {
+        type_cell(row == selected, filtered[row])
+    });
+    sheet
+        .column("Name", move |row| {
+            let name = client_name(filtered[row]).to_owned();
+            Line::styled(name, theme::row_name(row == selected))
+        })
+        .max(32)
+        .shrink_to(10);
+    sheet
+        .column("IP", |row| {
+            let address = Style::default().fg(theme::accent_tertiary());
+            filtered[row]
+                .primary_address()
+                .map_or_else(dash, |ip| Line::styled(ip.to_string(), address))
+        })
+        .max(39)
+        .shrink_to(15);
+    sheet
+        .column("MAC", |row| filtered[row].mac.to_string())
+        .rank(2);
+    sheet
+        .column("Network", |row| {
+            known(screen.links.network_label(filtered[row]))
+        })
+        .max(20)
+        .rank(1);
+    sheet
+        .column("Uplink", |row| {
+            known(screen.links.uplink_label(filtered[row]))
+        })
+        .max(32)
+        .rank(1);
+    sheet
+        .column("SSID", |row| {
+            let radio = filtered[row].wireless.as_ref();
+            known(radio.and_then(|radio| radio.ssid.clone()))
+        })
+        .max(20)
+        .rank(4);
+    sheet
+        .column("Radio", |row| known(radio_label(filtered[row])))
+        .rank(5);
+}
+
+/// The band and channel of a wireless client.
+fn radio_label(client: &Client) -> Option<String> {
+    let radio = client.wireless.as_ref()?;
+    let band = radio.frequency_ghz.map(|ghz| format!("{ghz} GHz"));
+    let channel = radio.channel.map(|channel| format!("ch {channel}"));
+    let parts: Vec<String> = band.into_iter().chain(channel).collect();
+    (!parts.is_empty()).then(|| parts.join(" \u{00B7} "))
 }
 
 /// Marks a blocked client in the Type cell.
-const BLOCKED_MARKER: &str = "\u{2298}";
+const BLOCKED_MARKER: &str = " \u{2298}";
 
 /// The Type cell: the cursor, the client's kind, and a mark when it is
 /// blocked.
 fn type_cell(is_selected: bool, client: &Client) -> Line<'static> {
     let (kind, color) = if client.is_guest {
-        ("G", theme::warning())
+        ("Guest", theme::warning())
     } else {
         match client.client_type {
-            ClientType::Wireless => ("W", theme::accent_secondary()),
-            ClientType::Wired => ("E", theme::text_secondary()),
-            ClientType::Vpn => ("V", theme::accent_primary()),
-            ClientType::Teleport => ("T", theme::accent_tertiary()),
-            _ => ("?", theme::text_secondary()),
+            ClientType::Wireless => ("WiFi", theme::accent_secondary()),
+            ClientType::Wired => ("Wired", theme::text_secondary()),
+            ClientType::Vpn => ("VPN", theme::accent_primary()),
+            ClientType::Teleport => ("Teleport", theme::accent_tertiary()),
+            _ => ("Unknown", theme::text_secondary()),
         }
     };
     let mut spans = vec![
@@ -337,48 +343,20 @@ fn type_cell(is_selected: bool, client: &Client) -> Line<'static> {
     Line::from(spans)
 }
 
-fn render_table_row(is_selected: bool, client: &Client, cells: ClientCells) -> Row<'static> {
-    let signal_dbm = client
+/// How good the client's link is: the signal of a wireless one, and the
+/// speed its switch port runs at for a wired one.
+fn link_cell(links: &LinkIndex, client: &Client) -> Line<'static> {
+    let signal = client
         .wireless
         .as_ref()
         .and_then(|wireless| wireless.signal_dbm);
-    let (signal, signal_color) = signal_dbm.map_or(("····", theme::border_unfocused()), |dbm| {
-        if dbm >= -50 {
-            ("▂▄▆█", theme::success())
-        } else if dbm >= -60 {
-            ("▂▄▆ ", theme::accent_secondary())
-        } else if dbm >= -70 {
-            ("▂▄  ", theme::warning())
-        } else if dbm >= -80 {
-            ("▂   ", theme::accent_tertiary())
-        } else {
-            ("·   ", theme::error())
-        }
-    });
-
-    let name_style = theme::row_name(is_selected);
-
-    let mut row = vec![
-        Cell::from(type_cell(is_selected, client)),
-        Cell::from(cells.name).style(name_style),
-        Cell::from(cells.ip).style(Style::default().fg(theme::accent_tertiary())),
-    ];
-    if let Some(mac) = cells.mac {
-        row.push(Cell::from(mac));
-    }
-    if let (Some(network), Some(uplink)) = (cells.network, cells.uplink) {
-        row.extend([
-            Cell::from(network),
-            Cell::from(uplink).style(Style::default().fg(theme::text_secondary())),
+    if let Some(dbm) = signal {
+        return Line::from(vec![
+            signal_bars::signal_span(Some(dbm)),
+            Span::raw(format!("{dbm:>4}")),
         ]);
     }
-    row.extend([
-        Cell::from(signal).style(Style::default().fg(signal_color)),
-        Cell::from(cells.traffic),
-        Cell::from(cells.duration),
-    ]);
-
-    Row::new(row).style(theme::row_style(is_selected))
+    known(links.port_speed(client).map(bytes_fmt::fmt_link_speed))
 }
 
 #[cfg(test)]
@@ -389,7 +367,7 @@ mod tests {
     use serde_json::json;
     use unifly_api::Client;
 
-    use super::{ClientCells, ClientColumns, status_hints};
+    use super::status_hints;
     use crate::tui::action::{Access, Action};
     use crate::tui::screens::clients::ClientsScreen;
     use crate::tui::screens::devices::fixtures::{client, network, switch, wireless};
@@ -474,51 +452,78 @@ mod tests {
     }
 
     #[test]
-    fn wide_table_adds_network_and_uplink_and_keeps_values_whole() {
+    fn a_wider_table_adds_network_and_uplink_and_then_the_mac() {
+        let whole = [
+            "Type ",
+            "dailies-review-station",
+            "151.4G",
+            "352.0G",
+            "Render",
+            "sw-core port 14",
+            "RX total",
+        ];
         for width in [120, 183] {
             let text = render(width);
-            for expected in [
-                "Type ",
-                "dailies-review-station",
-                "151.4G/352.0G",
-                "82:8b:02:66:7c:28",
-                "Render",
-                "sw-core port 14",
-                "TX/RX total",
-            ] {
+            for expected in whole {
                 assert!(text.contains(expected), "missing {expected:?}:\n{text}");
             }
+        }
+        assert!(render(183).contains("82:8b:02:66:7c:28"));
+    }
+
+    #[test]
+    fn the_type_is_a_word_and_a_wired_client_shows_its_port_speed() {
+        let screen = screen_of(vec![
+            client(1, "alpha", &wireless(-55, "aa:bb:cc:dd:ee:02")),
+            // Odd ports of the fixture switch run at a gigabit, and the
+            // even ones have no link.
+            client(
+                2,
+                "bravo",
+                &json!({ "uplink_device_mac": "aa:bb:cc:dd:ee:02", "switch_port": 7 }),
+            ),
+            client(
+                3,
+                "charlie",
+                &json!({ "uplink_device_mac": "aa:bb:cc:dd:ee:02", "switch_port": 8 }),
+            ),
+            client(4, "delta", &json!({ "is_guest": true })),
+        ]);
+        for width in [80, 183] {
+            let rows = draw(&screen, width, 12);
+            let row = |name: &str| {
+                rows.iter()
+                    .find(|row| row.contains(name))
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            assert!(row("alpha").contains("WiFi "), "{rows:#?}");
+            assert!(row("alpha").contains("▂▄▆  -55"), "{rows:#?}");
+            assert!(row("bravo").contains("Wired "), "{rows:#?}");
+            assert!(row("bravo").contains("1 Gbps"), "{rows:#?}");
+            assert!(!row("charlie").contains("bps"), "{rows:#?}");
+            assert!(row("delta").contains("Guest "), "{rows:#?}");
         }
     }
 
     #[test]
-    fn hidden_columns_are_never_resolved() {
-        let screen = screen();
-        let client = screen.clients.first().expect("fixture client");
-
-        let narrow = ClientColumns {
-            mac: false,
-            wide: false,
-        };
-        let cells = ClientCells::new(&screen.links, client, narrow);
-        assert_eq!(cells.mac, None);
-        assert_eq!(cells.network, None);
-        assert_eq!(cells.uplink, None);
-
-        let wide = ClientColumns {
-            mac: true,
-            wide: true,
-        };
-        let cells = ClientCells::new(&screen.links, client, wide);
-        assert_eq!(cells.mac.as_deref(), Some("82:8b:02:66:7c:28"));
-        assert_eq!(cells.network.as_deref(), Some("Render"));
-        assert_eq!(cells.uplink.as_deref(), Some("sw-core port 14"));
+    fn a_very_wide_table_adds_the_radio_and_the_live_rates() {
+        let mut fields = wireless(-55, "aa:bb:cc:dd:ee:02");
+        fields["bandwidth"] = json!({ "tx_bytes_per_sec": 250_000, "rx_bytes_per_sec": 1_000_000 });
+        let screen = screen_of(vec![client(1, "alpha", &fields)]);
+        let wide = draw(&screen, 183, 10).join("\n");
+        for expected in ["Harbor", "5 GHz · ch 44", "TX bps", "2M", "8M"] {
+            assert!(wide.contains(expected), "missing {expected}:\n{wide}");
+        }
+        let narrow = draw(&screen, 100, 10).join("\n");
+        assert!(!narrow.contains("TX bps"), "{narrow}");
+        assert!(narrow.contains("TX total"), "{narrow}");
     }
 
     #[test]
     fn narrow_table_favours_names_over_the_mac() {
         let text = render(80);
-        for expected in ["dailies-review-station", "10.40.20.40", "151.4G/352.0G"] {
+        for expected in ["dailies-review-station", "10.40.20.40", "151.4G", "352.0G"] {
             assert!(text.contains(expected), "missing {expected:?}:\n{text}");
         }
         assert!(

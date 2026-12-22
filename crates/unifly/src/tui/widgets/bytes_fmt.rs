@@ -51,6 +51,22 @@ pub fn fmt_rate(bytes_per_sec: u64) -> String {
     }
 }
 
+/// A byte rate as compact bits per second for a table cell: "14M",
+/// "543K".
+#[allow(clippy::cast_precision_loss, clippy::as_conversions)]
+pub fn fmt_bits_short(bytes_per_sec: u64) -> String {
+    fmt_rate_axis(bytes_per_sec as f64)
+}
+
+/// The speed a link runs at: "1 Gbps", "2.5 Gbps", "100 Mbps".
+pub fn fmt_link_speed(mbps: u32) -> String {
+    if mbps >= 1000 {
+        format!("{} Gbps", f64::from(mbps) / 1000.0)
+    } else {
+        format!("{mbps} Mbps")
+    }
+}
+
 /// Compact rate for chart Y-axis labels: "50M", "1.2G", "500K".
 /// Input is bytes/sec — converted to bits for display.
 pub fn fmt_rate_axis(bytes_per_sec: f64) -> String {
