@@ -25,9 +25,13 @@ subsystem health:
 unifly -p home system health -o json | jq '.[] | {subsystem, status}'
 ```
 
-For a cloud profile, use `unifly -p cloud cloud hosts -o json` for fleet
-access or an Integration-backed list for the selected connector. Cloud
-mode cannot run Session health or raw API commands.
+For Site Manager, substitute the user's cloud profile name for `cloud`.
+Confirm the console with `unifly -p cloud cloud hosts -o json`, then verify
+the connector and site with `unifly -p cloud doctor -o json` before reading
+`unifly -p cloud devices list -o json`. A fleet response alone does not
+confirm site access. Use a direct profile for Session health or raw API
+commands. The `cloud switch` command changes the saved site. Use `--site`
+for a one-off query.
 
 ## Apply a prepared payload and capture its ID
 

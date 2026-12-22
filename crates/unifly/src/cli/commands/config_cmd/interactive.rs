@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::io::IsTerminal;
-use std::time::Duration;
 
 use dialoguer::{Confirm, Input, Select};
 use opaline::adapters::owo_colors::OwoThemeExt;
@@ -8,12 +7,11 @@ use owo_colors::OwoColorize;
 use secrecy::{ExposeSecret, SecretString};
 use unifly_api::integration_types::SiteResponse;
 use unifly_api::site_manager_types::Host;
-use unifly_api::{
-    ControllerPlatform, CoreError, IntegrationClient, SiteManagerClient, TlsMode, TransportConfig,
-};
+use unifly_api::{SiteManagerClient, TransportConfig};
 
 use crate::cli::args::{ColorMode, GlobalOpts};
-use crate::cli::error::CliError;
+use crate::cli::commands::cloud;
+use crate::cli::error::{CliError, shell_quote};
 use crate::cli::output;
 use crate::config::{Config, Profile, setup_address};
 
@@ -119,10 +117,6 @@ fn prompt_err(error: impl std::fmt::Display) -> CliError {
     }
 }
 
-fn cloud_api_error(error: unifly_api::Error) -> CliError {
-    CliError::from(CoreError::from(error))
-}
-
 /// Store a secret through the same keyring path and error classification
 /// the TUI uses. The CLI never falls back on its own: when no keyring is
 /// usable it says so, and plaintext storage stays an explicit choice.
@@ -190,46 +184,6 @@ fn store_secret(key: &str, label: &str) -> Result<(), CliError> {
         });
     }
     write_keyring_secret(&secret, key, "secret")
-}
-
-fn build_transport(timeout_secs: u64) -> TransportConfig {
-    TransportConfig {
-        tls: TlsMode::System,
-        timeout: Duration::from_secs(timeout_secs),
-        cookie_jar: None,
-    }
-}
-
-fn build_site_manager_client(
-    controller: &str,
-    api_key: &SecretString,
-    timeout_secs: u64,
-) -> Result<SiteManagerClient, CliError> {
-    let transport = build_transport(timeout_secs);
-    SiteManagerClient::from_api_key(controller, api_key, &transport).map_err(cloud_api_error)
-}
-
-fn cloud_connector_url(controller: &str, host_id: &str) -> String {
-    format!(
-        "{}/v1/connector/consoles/{host_id}",
-        controller.trim_end_matches('/')
-    )
-}
-
-fn build_cloud_integration_client(
-    controller: &str,
-    host_id: &str,
-    api_key: &SecretString,
-    timeout_secs: u64,
-) -> Result<IntegrationClient, CliError> {
-    let transport = build_transport(timeout_secs);
-    IntegrationClient::from_api_key(
-        &cloud_connector_url(controller, host_id),
-        api_key,
-        &transport,
-        ControllerPlatform::Cloud,
-    )
-    .map_err(cloud_api_error)
 }
 
 /// Guess whether a controller URL points at a LAN device that will present
@@ -321,7 +275,7 @@ fn site_choice_label(site: &SiteResponse) -> String {
     }
 }
 
-fn prompt_cloud_api_key(_ui: &WizardUi) -> Result<CloudApiKeySetup, CliError> {
+fn prompt_cloud_api_key() -> Result<CloudApiKeySetup, CliError> {
     if let Ok(api_key) = std::env::var("UNIFI_API_KEY")
         && !api_key.trim().is_empty()
     {
@@ -403,10 +357,10 @@ fn select_site_internal_reference(
     sites: &[SiteResponse],
 ) -> Result<String, CliError> {
     match sites {
-        [] => {
-            ui.warning("No sites were returned by the connector; falling back to default");
-            Ok("default".into())
-        }
+        [] => Err(CliError::Validation {
+            field: "site".into(),
+            reason: "The connector returned no sites. Check the console is online and the key has Network access, then run unifly config cloud-setup again.".into(),
+        }),
         [site] => {
             ui.success(&format!(
                 "Using site {}",
@@ -734,7 +688,62 @@ pub(super) fn run_init(global: &GlobalOpts) -> Result<(), CliError> {
     Ok(())
 }
 
-#[allow(clippy::too_many_lines)]
+fn cloud_setup_url(controller: Option<&str>) -> Result<&str, CliError> {
+    let base = controller
+        .unwrap_or(crate::config::DEFAULT_CLOUD_CONTROLLER_URL)
+        .trim()
+        .trim_end_matches('/');
+    if base.contains(['@', '?', '#']) {
+        return Err(CliError::InvalidConfig {
+            message: "Use the Site Manager API base URL without credentials, query or fragment."
+                .into(),
+        });
+    }
+    crate::cli::commands::util::require_http_url(base)?;
+    Ok(base
+        .strip_suffix("/v1")
+        .filter(|prefix| !prefix.ends_with('/'))
+        .unwrap_or(base))
+}
+
+/// Verify fleet and Network access before prompting for a profile name
+/// or touching the keyring.
+async fn choose_cloud_profile(
+    ui: &WizardUi,
+    controller: &str,
+    key: &SecretString,
+    transport: &TransportConfig,
+) -> Result<(String, Profile), CliError> {
+    let site_manager =
+        SiteManagerClient::from_api_key(controller, key, transport).map_err(cloud::api_error)?;
+    ui.step("Checking which consoles this API key can see...");
+    let hosts = site_manager.list_hosts().await.map_err(cloud::api_error)?;
+    let host = select_host(ui, &hosts)?;
+    ui.step(&format!(
+        "Reading sites from {}...",
+        ui.accent(&host.display_name())
+    ));
+    let sites = cloud::connector_sites(controller, &host.id, key, transport).await?;
+    let site = select_site_internal_reference(ui, &sites)?;
+    let profile = Profile {
+        controller: controller.into(),
+        site,
+        auth_mode: "cloud".into(),
+        api_key: None,
+        api_key_env: None,
+        host_id: Some(host.id.clone()),
+        host_id_env: None,
+        username: None,
+        password: None,
+        totp_env: None,
+        totp_command: None,
+        ca_cert: None,
+        insecure: None,
+        timeout: None,
+    };
+    Ok((host.display_name(), profile))
+}
+
 pub(super) async fn run_cloud_setup(global: &GlobalOpts) -> Result<(), CliError> {
     // Load before any prompt, so a config file that cannot be loaded stops
     // the wizard before it asks for anything.
@@ -742,10 +751,8 @@ pub(super) async fn run_cloud_setup(global: &GlobalOpts) -> Result<(), CliError>
     let mut secrets = PendingSecrets::default();
     let ui = WizardUi::new(global);
     let config_path = crate::config::config_path();
-    let controller = global
-        .controller
-        .clone()
-        .unwrap_or_else(|| crate::config::DEFAULT_CLOUD_CONTROLLER_URL.into());
+    let controller = cloud_setup_url(global.controller.as_deref())?;
+    let transport = cloud::cloud_transport(global, None, Some(cfg.defaults.timeout));
 
     ui.banner(
         "UniFi CLI • cloud setup",
@@ -755,62 +762,24 @@ pub(super) async fn run_cloud_setup(global: &GlobalOpts) -> Result<(), CliError>
         "Config path",
         &ui.accent(&config_path.display().to_string()),
     );
-    ui.meta("API base", &ui.accent(&controller));
+    ui.meta("API base", &ui.accent(controller));
     eprintln!();
 
-    let api_key_setup = prompt_cloud_api_key(&ui)?;
-    let site_manager = build_site_manager_client(
-        &controller,
-        &api_key_setup.secret,
-        global.timeout_secs(None, None),
-    )?;
-
-    ui.step("Checking which consoles this API key can see...");
-    let hosts = site_manager.list_hosts().await.map_err(cloud_api_error)?;
-    let host = select_host(&ui, &hosts)?;
-
-    ui.step(&format!(
-        "Reading sites from {}...",
-        ui.accent(&host.display_name())
-    ));
-    let integration = build_cloud_integration_client(
-        &controller,
-        &host.id,
-        &api_key_setup.secret,
-        global.timeout_secs(None, None),
-    )?;
-    let sites = integration
-        .paginate_all(50, |offset, limit| integration.list_sites(offset, limit))
-        .await
-        .map_err(cloud_api_error)?;
-    let site = select_site_internal_reference(&ui, &sites)?;
-
-    let suggested_profile = next_available_profile_name(&host.display_name(), &cfg.profiles);
+    let api_key_setup = prompt_cloud_api_key()?;
+    let (console, mut profile) =
+        choose_cloud_profile(&ui, controller, &api_key_setup.secret, &transport).await?;
+    let suggested_profile = next_available_profile_name(&console, &cfg.profiles);
     let profile_name = prompt_profile_name(&ui, &suggested_profile, &cfg.profiles)?;
-    let (api_key, api_key_env) = persist_cloud_api_key(&mut secrets, &profile_name, &api_key_setup);
-
+    (profile.api_key, profile.api_key_env) =
+        persist_cloud_api_key(&mut secrets, &profile_name, &api_key_setup);
     let make_default = confirm_make_default(&cfg, &profile_name)?;
-
+    let host_id = profile.host_id.clone().unwrap_or_default();
+    let site = profile.site.clone();
     let stored = finish_wizard(
         &config_path,
         &crate::config::OsKeyring,
         &profile_name,
-        Profile {
-            controller: controller.clone(),
-            site: site.clone(),
-            auth_mode: "cloud".into(),
-            api_key,
-            api_key_env,
-            host_id: Some(host.id.clone()),
-            host_id_env: None,
-            username: None,
-            password: None,
-            totp_env: None,
-            totp_command: None,
-            ca_cert: None,
-            insecure: None,
-            timeout: None,
-        },
+        profile,
         make_default,
         secrets,
     )?;
@@ -821,8 +790,8 @@ pub(super) async fn run_cloud_setup(global: &GlobalOpts) -> Result<(), CliError>
     }
     ui.success("Cloud profile written");
     ui.meta("Profile", &ui.accent(&profile_name));
-    ui.meta("Console", &ui.accent(&host.display_name()));
-    ui.meta("Host ID", &ui.detail_id(&host.id));
+    ui.meta("Console", &ui.accent(&console));
+    ui.meta("Host ID", &ui.detail_id(&host_id));
     ui.meta("Site", &ui.accent(&site));
     ui.meta(
         "Config path",
@@ -838,12 +807,12 @@ pub(super) async fn run_cloud_setup(global: &GlobalOpts) -> Result<(), CliError>
     }
 
     eprintln!();
-    ui.meta(
-        "Try",
-        &ui.keyword(&format!("unifly -p {profile_name} devices list")),
-    );
-    ui.meta("Cloud", &ui.keyword("unifly cloud hosts"));
-    ui.meta("TUI", &ui.keyword(&format!("unifly -p {profile_name} tui")));
+    let command = format!("unifly -p {}", shell_quote(&profile_name));
+    ui.meta("Check", &ui.keyword(&format!("{command} doctor")));
+    ui.meta("Try", &ui.keyword(&format!("{command} devices list")));
+    ui.meta("Cloud", &ui.keyword(&format!("{command} cloud hosts")));
+    #[cfg(feature = "tui")]
+    ui.meta("TUI", &ui.keyword(&format!("{command} tui")));
 
     Ok(())
 }
@@ -871,7 +840,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::{
-        add_profile, cloud_connector_url, finish_wizard, likely_self_signed,
+        add_profile, cloud_setup_url, finish_wizard, likely_self_signed,
         next_available_profile_name, slugify_profile_name,
     };
     use crate::cli::commands::config_cmd::pending_secrets::PendingSecrets;
@@ -1031,15 +1000,138 @@ mod tests {
         assert!(!likely_self_signed("https://controller.example.com:8443"));
     }
 
+    #[tokio::test]
+    async fn cloud_wizard_profile_opens_the_selected_site_in_cli_and_dashboard() {
+        use clap::{CommandFactory, FromArgMatches};
+        use secrecy::SecretString;
+        use serde_json::json;
+        use unifly_api::{Controller, TlsVerification};
+        use wiremock::matchers::{header, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        use super::{
+            ApiKeyStorage, CloudApiKeySetup, WizardUi, choose_cloud_profile, cloud,
+            persist_cloud_api_key,
+        };
+        use crate::cli::args::Cli;
+        use crate::config::{ConnectionUsage, load_config_from, resolve::resolve_startup};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/hosts"))
+            .and(header("X-API-KEY", "fixture-key"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data":[{"id":"console","name":"My Console"}]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(
+                "/v1/connector/consoles/console/proxy/network/integration/v1/sites",
+            ))
+            .and(header("X-API-KEY", "fixture-key"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "offset": 0, "limit": 50, "count": 1, "totalCount": 1,
+                "data": [{
+                    "id": "550e8400-e29b-41d4-a716-446655440000",
+                    "internalReference": "branch",
+                    "name": "Branch Office"
+                }]
+            })))
+            .expect(3)
+            .mount(&server)
+            .await;
+
+        let matches = Cli::command()
+            .mut_args(|arg| arg.env(None::<&str>))
+            .try_get_matches_from(["unifly", "-p", "branch", "devices", "list"])
+            .expect("arguments");
+        let flags = Cli::from_arg_matches(&matches).expect("CLI").global;
+        let ui = WizardUi {
+            theme: crate::cli::output::load_theme(Some("silkcircuit-neon")),
+            enabled: false,
+        };
+        let setup = CloudApiKeySetup {
+            secret: SecretString::from("fixture-key"),
+            storage: ApiKeyStorage::Plaintext,
+        };
+        let transport = cloud::cloud_transport(&flags, None, Some(5));
+        let base = format!("{}/v1/", server.uri());
+        let (console, mut profile) = choose_cloud_profile(
+            &ui,
+            cloud_setup_url(Some(&base)).expect("base"),
+            &setup.secret,
+            &transport,
+        )
+        .await
+        .expect("selected site");
+        assert_eq!(console, "My Console");
+        let mut secrets = PendingSecrets::default();
+        (profile.api_key, profile.api_key_env) =
+            persist_cloud_api_key(&mut secrets, "branch", &setup);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = dir.path().join("config.toml");
+        std::fs::write(
+            &config,
+            "default_profile = 'home'\n[defaults]\ninsecure = true\n\
+             [profiles.home]\ncontroller = 'https://home.invalid'\n",
+        )
+        .expect("fixture");
+        finish_wizard(&config, &NoSecrets, "branch", profile, false, secrets).expect("save");
+        let cfg = load_config_from(&config).expect("reload");
+        assert_eq!(cfg.default_profile.as_deref(), Some("home"));
+        assert_eq!(cfg.profiles["branch"].host_id.as_deref(), Some("console"));
+        for usage in [ConnectionUsage::Command, ConnectionUsage::Interactive] {
+            let connection = resolve_startup(&cfg, &flags, usage).await.expect("resolve");
+            assert_eq!(connection.site, "branch");
+            assert!(matches!(connection.tls, TlsVerification::SystemDefaults));
+            assert!(!connection.websocket_enabled);
+            let controller = Controller::new(connection);
+            controller.connect_lightweight().await.expect("connector");
+            assert!(controller.has_integration_access().await);
+            assert!(!controller.has_session_access().await);
+            controller.disconnect().await;
+        }
+        server.verify().await;
+    }
+
     #[test]
-    fn cloud_connector_url_points_at_selected_console() {
+    fn cloud_wizard_does_not_invent_a_default_site() {
+        let ui = super::WizardUi {
+            theme: crate::cli::output::load_theme(Some("silkcircuit-neon")),
+            enabled: false,
+        };
+        let err = super::select_site_internal_reference(&ui, &[]).expect_err("no site");
+        assert!(err.to_string().contains("Network access"));
+    }
+
+    #[test]
+    fn setup_accepts_site_manager_base_and_versioned_urls() {
         assert_eq!(
-            cloud_connector_url("https://api.ui.com", "host-123"),
-            "https://api.ui.com/v1/connector/consoles/host-123"
+            cloud_setup_url(None).expect("default"),
+            "https://api.ui.com"
         );
-        assert_eq!(
-            cloud_connector_url("https://api.ui.com/", "host-123"),
-            "https://api.ui.com/v1/connector/consoles/host-123"
-        );
+        for url in [
+            "https://api.ui.com/",
+            "https://api.ui.com/v1",
+            "https://api.ui.com/v1/",
+        ] {
+            assert_eq!(
+                cloud_setup_url(Some(url)).expect("valid base"),
+                "https://api.ui.com"
+            );
+        }
+    }
+
+    #[test]
+    fn setup_rejects_credentials_in_the_base_url_before_the_first_prompt() {
+        for url in [
+            "https://name:fixture-secret@api.ui.com",
+            "https://api.ui.com/?key=fixture-secret",
+        ] {
+            let err = cloud_setup_url(Some(url)).expect_err("secret in URL");
+            assert!(!err.to_string().contains("fixture-secret"));
+        }
     }
 }

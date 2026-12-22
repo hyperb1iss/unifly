@@ -244,3 +244,92 @@ async fn explicit_direct_keys_never_post_saved_passwords_or_discover_cloud_hosts
     );
     server.verify().await;
 }
+
+#[tokio::test]
+async fn cloud_hosts_never_reuses_a_saved_local_key() {
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/hosts"))
+        .and(header("X-API-KEY", "cloud-fixture"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data":[{"id":"known-console"}]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (home, _) = fixture(
+        "[profiles.default]\ncontroller = 'https://lan.invalid'\napi_key = 'local-fixture'\n",
+    );
+    let output = command(home.path())
+        .args(["--controller", &server.uri(), "cloud", "hosts"])
+        .output()
+        .expect("fleet request without cloud credentials");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cloud-setup"));
+    assert!(
+        server
+            .received_requests()
+            .await
+            .expect("requests")
+            .is_empty()
+    );
+
+    command(home.path())
+        .env("UNIFI_API_KEY", "cloud-fixture")
+        .args([
+            "--controller",
+            &server.uri(),
+            "cloud",
+            "hosts",
+            "-o",
+            "plain",
+        ])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("known-console"));
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn cloud_switch_requires_a_unique_name_and_prefers_the_canonical_site() {
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/connector/consoles/console/proxy/network/integration/v1/sites"))
+        .and(header("X-API-KEY","cloud-fixture"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "offset":0,"limit":50,"count":3,"totalCount":3,
+            "data":[
+                {"id":"550e8400-e29b-41d4-a716-446655440000","internalReference":"west","name":"east"},
+                {"id":"550e8400-e29b-41d4-a716-446655440001","internalReference":"east","name":"Office"},
+                {"id":"550e8400-e29b-41d4-a716-446655440002","internalReference":"lab","name":"Office"}
+            ]
+        }))).expect(2).mount(&server).await;
+    let (home, config_path) = fixture(&format!(
+        "[profiles.office]\ncontroller = '{}'\nauth_mode='cloud'\nhost_id='console'\napi_key='cloud-fixture'\nsite='west'\n",
+        server.uri()
+    ));
+    let before = std::fs::read_to_string(&config_path).expect("before");
+    command(home.path())
+        .args(["-p", "office", "cloud", "switch", "Office"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("multiple sites"));
+    assert_eq!(
+        std::fs::read_to_string(&config_path).expect("unchanged"),
+        before
+    );
+    command(home.path())
+        .args(["-p", "office", "cloud", "switch", "east"])
+        .assert()
+        .success();
+    let config: toml::Value =
+        toml::from_str(&std::fs::read_to_string(&config_path).expect("after")).expect("config");
+    assert_eq!(config["profiles"]["office"]["site"].as_str(), Some("east"));
+    server.verify().await;
+}
