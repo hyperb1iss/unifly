@@ -3,6 +3,7 @@
 //! a scroll position that lasts from frame to frame.
 
 mod columns;
+mod groups;
 mod selection;
 
 use std::cell::Cell;
@@ -13,6 +14,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Row, Table, TableState};
 
 pub use columns::{Column, plan_columns};
+pub use groups::{day_label, group_row};
 pub use selection::reselect;
 
 use crate::tui::theme;

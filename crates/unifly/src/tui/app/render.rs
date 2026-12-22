@@ -78,7 +78,9 @@ impl App {
         let tab_area = layout[1];
         let status_area = layout[2];
 
-        if let Some(screen) = self.screens.get(&self.active_screen) {
+        if let Some(panel) = &mut self.diagnosis {
+            panel.render(frame, content_area);
+        } else if let Some(screen) = self.screens.get(&self.active_screen) {
             screen.render(frame, content_area);
         }
 
@@ -113,10 +115,6 @@ impl App {
     /// centered in `content`: the frame without its tab and status bars,
     /// which stay whole under one.
     fn render_overlays(&mut self, frame: &mut Frame, area: Rect, content: Rect) {
-        if let Some(panel) = &mut self.diagnosis {
-            panel.render(frame, area);
-            return;
-        }
         if let Some(confirm) = &self.pending_confirm {
             let prompt = self.shown_text(&confirm.prompt);
             let detail = confirm.detail.as_deref().map(|text| self.shown_text(text));
@@ -150,20 +148,27 @@ impl App {
         }
 
         if self.help_visible {
-            let screen_keys = self
-                .screens
-                .get(&self.active_screen)
-                .map(|screen| screen.help())
-                .unwrap_or_default();
+            let screen_keys = if self.diagnosis.is_some() {
+                super::diagnosis::HELP.to_vec()
+            } else {
+                self.screens
+                    .get(&self.active_screen)
+                    .map(|screen| screen.help())
+                    .unwrap_or_default()
+            };
             let searches = self.active_screen_searches();
             let owned = |(key, label): (&'static str, &str)| (key, label.to_owned());
             let global: Vec<(&'static str, String)> =
                 if self.fills_frame() || self.active_screen_captures_input() {
                     FORM_KEYS.iter().copied().map(owned).collect()
                 } else {
+                    let taken = match self.diagnosis {
+                        Some(_) => super::diagnosis::TAKEN,
+                        None => &[],
+                    };
                     GLOBAL_KEYS
                         .iter()
-                        .filter(|(key, _)| searches || *key != "/")
+                        .filter(|(key, _)| (searches || *key != "/") && !taken.contains(key))
                         .filter_map(|row| match *row {
                             COPY_KEY => self.copy_help(),
                             row => Some(owned(row)),
@@ -378,11 +383,14 @@ impl App {
         // on a terminal wide enough to hold a screen's main actions beside
         // it. The width decides, not what the actions are, so the keys at
         // the right never shift as the selection or the screen changes.
-        let mut offered = self
-            .screens
-            .get(&self.active_screen)
-            .map(|screen| screen.hints())
-            .unwrap_or_default();
+        let mut offered = if self.diagnosis.is_some() {
+            super::diagnosis::Panel::hints()
+        } else {
+            self.screens
+                .get(&self.active_screen)
+                .map(|screen| screen.hints())
+                .unwrap_or_default()
+        };
         if !self.active_screen_captures_input() && !self.copyable().is_empty() {
             offered.push((u8::MAX, Hint::action("y", "copy", Action::CopySelection(0))));
         }

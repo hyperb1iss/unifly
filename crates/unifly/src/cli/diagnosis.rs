@@ -1,11 +1,12 @@
 //! Read-only client evidence shared by the CLI and terminal dashboard.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::net::IpAddr;
 use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use serde_json::Value;
 use unifly_api::model::WirelessInfo;
 use unifly_api::{
@@ -18,55 +19,139 @@ const ROAM_LIMIT: u32 = 1_000;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Diagnosis {
-    site: String,
+    pub site: String,
     pub mac: MacAddress,
     #[serde(serialize_with = "unifly_api::model::timestamp::serialize")]
-    since: Timestamp,
+    pub since: Timestamp,
     #[serde(serialize_with = "unifly_api::model::timestamp::serialize")]
-    observed_at: Timestamp,
-    current: Option<Current>,
-    timeline: Vec<Observation>,
-    unavailable_sources: Vec<String>,
-    gaps: Vec<String>,
-    conclusion: String,
+    pub observed_at: Timestamp,
+    pub current: Option<Current>,
+    pub timeline: Vec<Observation>,
+    pub unavailable_sources: Vec<String>,
+    pub gaps: Vec<Gap>,
+    pub conclusion: Conclusion,
 }
 
 #[derive(Debug, Serialize)]
-struct Current {
-    name: Option<String>,
-    addresses: Vec<IpAddr>,
+pub(crate) struct Current {
+    pub name: Option<String>,
+    pub addresses: Vec<IpAddr>,
     #[serde(serialize_with = "unifly_api::model::timestamp::optional")]
-    connected_at: Option<Timestamp>,
+    pub connected_at: Option<Timestamp>,
     #[serde(flatten)]
-    link: Link,
+    pub link: Link,
     #[serde(skip_serializing_if = "Option::is_none")]
-    last_observed_link: Option<Link>,
+    pub last_observed_link: Option<Link>,
 }
 
 #[derive(Debug, Default, Serialize)]
-struct Link {
+pub(crate) struct Link {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(serialize_with = "unifly_api::model::timestamp::optional")]
-    observed_at: Option<Timestamp>,
-    uplink: Option<String>,
-    via: Option<String>,
-    switch_port: Option<u32>,
-    wireless: Option<WirelessInfo>,
+    pub observed_at: Option<Timestamp>,
+    pub uplink: Option<String>,
+    pub via: Option<String>,
+    pub switch_port: Option<u32>,
+    pub wireless: Option<WirelessInfo>,
 }
 
 #[derive(Debug, Serialize)]
-struct Observation {
+pub(crate) struct Observation {
     #[serde(serialize_with = "unifly_api::model::timestamp::serialize")]
-    timestamp: Timestamp,
-    source: &'static str,
-    event_type: String,
-    client_mac: Option<MacAddress>,
-    device_mac: Option<MacAddress>,
-    message: String,
+    pub timestamp: Timestamp,
+    pub source: &'static str,
+    pub event_type: String,
+    pub client_mac: Option<MacAddress>,
+    pub device_mac: Option<MacAddress>,
+    pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    from_ap: Option<String>,
+    pub from_ap: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    to_ap: Option<String>,
+    pub to_ap: Option<String>,
+    /// The network and signal a roam record carries, which the report's
+    /// JSON holds inside `message`.
+    #[serde(skip)]
+    pub ssid: Option<String>,
+    #[serde(skip)]
+    pub signal_dbm: Option<i32>,
+}
+
+/// Something the report cannot say, and why.
+#[derive(Debug)]
+pub(crate) enum Gap {
+    /// A history source could not be read.
+    Unread {
+        source: &'static str,
+        reason: &'static str,
+    },
+    /// The client's radio and port readings come from an older poll.
+    StaleLink { at: Timestamp, link: String },
+    /// The last roam on record leads somewhere else than where the client
+    /// is now.
+    BrokenTrail { last: String, now: String },
+    /// Some roam records had no usable time and were left out.
+    UndatedRoams,
+    /// The controller had more roam records than it returns.
+    CappedRoams,
+}
+
+impl fmt::Display for Gap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unread { source, reason } => write!(f, "{source} unavailable ({reason})"),
+            Self::StaleLink { at, link } => {
+                let at = at.strftime("%Y-%m-%d %H:%M:%S");
+                write!(f, "Link last observed {at} UTC")?;
+                if link.is_empty() {
+                    return Ok(());
+                }
+                write!(f, " · {link}")
+            }
+            Self::BrokenTrail { last, now } => write!(
+                f,
+                "Roam history ends at {last}. It does not show how this client reached {now}."
+            ),
+            Self::UndatedRoams => f.write_str("Roam rows without usable timestamps omitted."),
+            Self::CappedRoams => {
+                write!(
+                    f,
+                    "Only the latest {ROAM_LIMIT} roam records were returned."
+                )
+            }
+        }
+    }
+}
+
+impl Serialize for Gap {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+/// What the history establishes about the client's disconnects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Conclusion {
+    Unexplained,
+    /// A disconnect came within 30 seconds of an uplink failure on the
+    /// device the client was on.
+    AfterUplinkFailure,
+}
+
+impl fmt::Display for Conclusion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Unexplained => "Insufficient evidence to establish a cause.",
+            Self::AfterUplinkFailure => {
+                "An uplink failure and a disconnect occurred on the same device within 30 seconds. Cause unconfirmed."
+            }
+        })
+    }
+}
+
+impl Serialize for Conclusion {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
 }
 
 fn uplink<'a>(
@@ -225,7 +310,7 @@ pub(crate) async fn collect(
         timeline: Vec::new(),
         unavailable_sources: Vec::new(),
         gaps: Vec::new(),
-        conclusion: "Insufficient evidence to establish a cause.".into(),
+        conclusion: Conclusion::Unexplained,
     };
     match events {
         Ok(events) => report.events(&events, sanitizer),
@@ -245,12 +330,10 @@ pub(crate) async fn collect(
         .and_then(|c| c.last_observed_link.as_ref())
         && let Some(at) = last.observed_at
     {
-        let mut parts = vec![format!(
-            "Link last observed {} UTC",
-            at.strftime("%Y-%m-%d %H:%M:%S")
-        )];
+        let mut parts = Vec::new();
         last.append_fields(&mut parts);
-        report.gaps.push(parts.join(" · "));
+        let link = parts.join(" · ");
+        report.gaps.push(Gap::StaleLink { at, link });
         report.unavailable_sources.push("station".into());
     }
     if let Some(current) = report
@@ -265,15 +348,14 @@ pub(crate) async fn collect(
             .find_map(|row| row.to_ap.as_ref())
         && last != ap
     {
-        report.gaps.push(format!(
-            "Roam history ends at {last}. It does not show how this client reached {ap}."
-        ));
+        let (last, now) = (last.clone(), ap.clone());
+        report.gaps.push(Gap::BrokenTrail { last, now });
     }
     report
 }
 
 impl Diagnosis {
-    fn unavailable(&mut self, source: &str, error: &CoreError) {
+    fn unavailable(&mut self, source: &'static str, error: &CoreError) {
         let reason = match error {
             CoreError::Api {
                 status: Some(401 | 403),
@@ -286,7 +368,7 @@ impl Diagnosis {
             _ => "request failed",
         };
         self.unavailable_sources.push(source.into());
-        self.gaps.push(format!("{source} unavailable ({reason})"));
+        self.gaps.push(Gap::Unread { source, reason });
     }
 
     fn events(&mut self, events: &[Event], sanitizer: Option<&Sanitizer>) {
@@ -314,7 +396,7 @@ impl Diagnosis {
             }
         }
         if !incidents.is_empty() {
-            self.conclusion = "An uplink failure and a disconnect occurred on the same device within 30 seconds. Cause unconfirmed.".into();
+            self.conclusion = Conclusion::AfterUplinkFailure;
         }
         for event in events {
             let related = incidents
@@ -334,6 +416,8 @@ impl Diagnosis {
                     message: event.message,
                     from_ap: None,
                     to_ap: None,
+                    ssid: event.ssid,
+                    signal_dbm: None,
                     client_mac: event.client_mac,
                     device_mac: event.device_mac,
                 });
@@ -368,10 +452,10 @@ impl Diagnosis {
             let mut parts = Vec::new();
             parts.extend(from.as_ref().map(|ap| format!("from {ap}")));
             parts.extend(to.as_ref().map(|ap| format!("to {ap}")));
-            parts.extend(parameter(params, &["WLAN", "ssid"]));
-            parts.extend(
-                parameter(params, &["SIGNAL_STRENGTH", "signal"]).map(|s| format!("{s} dBm")),
-            );
+            let ssid = parameter(params, &["WLAN", "ssid"]);
+            let signal = parameter(params, &["SIGNAL_STRENGTH", "signal"]);
+            parts.extend(ssid.clone());
+            parts.extend(signal.as_ref().map(|s| format!("{s} dBm")));
             self.timeline.push(Observation {
                 timestamp,
                 source: "roams",
@@ -380,22 +464,23 @@ impl Diagnosis {
                 message: parts.join(" "),
                 from_ap: from,
                 to_ap: to,
+                ssid,
+                signal_dbm: signal.and_then(|dbm| dbm.parse().ok()),
                 client_mac: Some(self.mac.clone()),
                 device_mac: None,
             });
         }
         if missing != 0 && missing == rows.len() {
             self.unavailable_sources.push("roams".into());
-            self.gaps
-                .push("roams unavailable (no usable timestamps)".into());
+            self.gaps.push(Gap::Unread {
+                source: "roams",
+                reason: "no usable timestamps",
+            });
         } else if missing != 0 {
-            self.gaps
-                .push("Roam rows without usable timestamps omitted.".into());
+            self.gaps.push(Gap::UndatedRoams);
         }
         if u32::try_from(rows.len()).is_ok_and(|n| n >= ROAM_LIMIT) && oldest > self.since {
-            self.gaps.push(format!(
-                "Only the latest {ROAM_LIMIT} roam records were returned."
-            ));
+            self.gaps.push(Gap::CappedRoams);
         }
     }
 
@@ -414,7 +499,7 @@ impl Diagnosis {
                 self.observed_at.strftime("%Y-%m-%d %H:%M")
             ),
         ];
-        lines.extend(self.gaps.iter().cloned());
+        lines.extend(self.gaps.iter().map(ToString::to_string));
         if self.timeline.is_empty() && self.unavailable_sources.is_empty() {
             lines.push("No matching records in the returned history.".into());
         }
@@ -439,7 +524,7 @@ impl Diagnosis {
                 item.message
             ));
         }
-        lines.push(self.conclusion.clone());
+        lines.push(self.conclusion.to_string());
         if self
             .current
             .as_ref()
@@ -535,7 +620,7 @@ mod tests {
             timeline: vec![],
             unavailable_sources: vec![],
             gaps: vec![],
-            conclusion: "Insufficient evidence to establish a cause.".into(),
+            conclusion: Conclusion::Unexplained,
         }
     }
 
@@ -567,7 +652,7 @@ mod tests {
         }
         report.events(&rows, None);
         assert_eq!(report.timeline.len(), 8);
-        assert!(report.conclusion.contains("Cause unconfirmed"));
+        assert_eq!(report.conclusion, Conclusion::AfterUplinkFailure);
         assert!(report.timeline.iter().all(|e| {
             e.client_mac
                 .as_ref()

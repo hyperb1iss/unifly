@@ -14,7 +14,6 @@ use crate::tui::theme;
 /// | `▂▄  ` | -60 to -70| Electric Yellow|
 /// | `▂   ` | -70 to -80| Coral         |
 /// | `·   ` | < -80     | Error Red     |
-#[allow(dead_code)]
 pub fn signal_span(dbm: Option<i32>) -> Span<'static> {
     let Some(dbm) = dbm else {
         return Span::styled("····", Style::default().fg(theme::border_unfocused()));
@@ -35,8 +34,13 @@ pub fn signal_span(dbm: Option<i32>) -> Span<'static> {
     Span::styled(bars.to_string(), Style::default().fg(color))
 }
 
-/// Returns a styled `Span` for wired clients (no signal data).
-#[allow(dead_code)]
-pub fn wired_span() -> Span<'static> {
-    Span::styled("····", Style::default().fg(theme::border_unfocused()))
+/// A signal in a word, at the thresholds the bars change on.
+pub fn signal_word(dbm: i32) -> &'static str {
+    match dbm {
+        -50.. => "strong",
+        -60..=-51 => "good",
+        -70..=-61 => "fair",
+        -80..=-71 => "weak",
+        _ => "very weak",
+    }
 }

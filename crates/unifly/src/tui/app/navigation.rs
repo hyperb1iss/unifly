@@ -13,7 +13,7 @@ fn is_chord(key: KeyEvent) -> bool {
     key.modifiers.contains(KeyModifiers::CONTROL) != key.modifiers.contains(KeyModifiers::ALT)
 }
 
-fn is_ctrl(key: KeyEvent, ch: char) -> bool {
+pub(super) fn is_ctrl(key: KeyEvent, ch: char) -> bool {
     key.modifiers.contains(KeyModifiers::CONTROL)
         && !key.modifiers.contains(KeyModifiers::ALT)
         && key.code == KeyCode::Char(ch)
@@ -46,11 +46,8 @@ impl App {
             return Ok(Some(Action::Repaint));
         }
 
-        if let Some(panel) = &mut self.diagnosis {
-            if panel.key(key.code) {
-                self.diagnosis = None;
-            }
-            return Ok(None);
+        if self.diagnosis.is_some() && !self.overlay_open() {
+            return Ok(self.diagnosis_key(key));
         }
 
         // F1 is help where `?` cannot be: a form would type it.
@@ -201,15 +198,6 @@ impl App {
         if !matches!(mouse.kind, MouseEventKind::Moved | MouseEventKind::Up(_)) {
             self.needs_redraw = true;
         }
-        if let Some(panel) = &mut self.diagnosis {
-            match mouse.kind {
-                MouseEventKind::ScrollDown => panel.scroll(3),
-                MouseEventKind::ScrollUp => panel.scroll(-3),
-                MouseEventKind::Down(_) => self.diagnosis = None,
-                _ => {}
-            }
-            return Ok(None);
-        }
         // App chrome sits on top: the tab and status bars, and any overlay,
         // whose backdrop covers the screen beneath it.
         if let Some(target) = self.hits.clicked(mouse) {
@@ -233,7 +221,14 @@ impl App {
                 self.step_palette(by);
             }
         }
-        if self.keys_held() {
+        if self.overlay_open() {
+            return Ok(None);
+        }
+
+        if let Some(panel) = &mut self.diagnosis {
+            if let Some(rows) = click::wheel_delta(mouse) {
+                panel.scroll(rows * 3);
+            }
             return Ok(None);
         }
 
@@ -265,9 +260,11 @@ impl App {
 
     /// Whether search filters anything on the active screen.
     pub(super) fn active_screen_searches(&self) -> bool {
-        self.screens
-            .get(&self.active_screen)
-            .is_some_and(|screen| screen.search_query().is_some())
+        self.diagnosis.is_none()
+            && self
+                .screens
+                .get(&self.active_screen)
+                .is_some_and(|screen| screen.search_query().is_some())
     }
 
     /// The filter the active screen is keeping, when it has one.
@@ -356,7 +353,7 @@ impl App {
         }
     }
 
-    fn handle_global_key_event(&self, key: KeyEvent) -> Option<Action> {
+    pub(super) fn handle_global_key_event(&self, key: KeyEvent) -> Option<Action> {
         // Terminals differ on whether Shift is reported with a shifted
         // character (`?` on Windows, digits on AZERTY), so only the key
         // itself is matched.

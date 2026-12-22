@@ -3,6 +3,7 @@
 use std::cmp::Reverse;
 
 use crate::cli::diagnosis::{parameter, roam_millis};
+use crate::cli::event_name::event_name;
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::Value;
 
@@ -54,7 +55,7 @@ fn parse_roam_row(event: &Value, timezone: &TimeZone) -> ParsedRoamRow {
             .and_then(|millis| local_time(millis, timezone))
             .unwrap_or_else(dash),
         event: json_string(event, &["key", "event_type", "eventType", "event"])
-            .map_or_else(dash, |key| event_label(&key)),
+            .map_or_else(dash, |key| event_name(&key)),
         from_ap: parameter(parameters, &["DEVICE_FROM", "from_ap"]).unwrap_or_else(dash),
         to_ap: parameter(parameters, &["DEVICE_TO", "to_ap", "ap_mac"]).unwrap_or_else(dash),
         signal: parameter(parameters, &["SIGNAL_STRENGTH", "signal"])
@@ -83,24 +84,6 @@ pub(super) fn band_name(code: &str) -> String {
         "6e" | "6g" => "6 GHz".to_owned(),
         other => other.to_owned(),
     }
-}
-
-/// A log key such as `CLIENT_CONNECTED_WIRELESS` as a word or two. Keys in
-/// any other shape are shown as they are.
-fn event_label(key: &str) -> String {
-    let shouting = key
-        .chars()
-        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_');
-    if !shouting {
-        return key.to_owned();
-    }
-    let core = key.strip_prefix("CLIENT_").unwrap_or(key);
-    let core = core.strip_suffix("_WIRELESS").unwrap_or(core);
-    let mut label = core.replace('_', " ").to_lowercase();
-    if let Some(first) = label.get_mut(..1) {
-        first.make_ascii_uppercase();
-    }
-    label
 }
 
 pub(super) fn json_string(value: &Value, keys: &[&str]) -> Option<String> {
@@ -200,7 +183,7 @@ mod tests {
         ]);
 
         let events: Vec<_> = rows.iter().map(|row| row.event.as_str()).collect();
-        assert_eq!(events, ["Connected", "Roamed", "EVT_WU_Roam"]);
+        assert_eq!(events, ["Connected", "Roamed", "Roamed"]);
         assert_eq!(rows[0].radio, "5 GHz · ch 36");
         assert_eq!(rows[0].signal, "-61 dBm");
     }

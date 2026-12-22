@@ -404,10 +404,8 @@ impl App {
     }
 
     /// Whether a dialog, prompt, search bar, or overlay is open over the
-    /// screen and takes the keys. A question that comes back late from
-    /// background work must not open then: it would take a typed `y` as
-    /// its answer.
-    fn keys_held(&self) -> bool {
+    /// screen and takes the keys.
+    fn overlay_open(&self) -> bool {
         self.pending_confirm.is_some()
             || self.prompt.is_some()
             || self.search_active
@@ -416,7 +414,13 @@ impl App {
             || self.notices_visible
             || self.palette.is_some()
             || self.theme_picker.is_some()
-            || self.diagnosis.is_some()
+    }
+
+    /// Whether something other than the screen has the keys. A question
+    /// that comes back late from background work must not open then: it
+    /// would take a typed `y` as its answer.
+    fn keys_held(&self) -> bool {
+        self.overlay_open() || self.diagnosis.is_some()
     }
 
     pub(super) fn should_draw(&self) -> bool {

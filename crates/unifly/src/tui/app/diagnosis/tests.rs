@@ -1,0 +1,316 @@
+use jiff::{SignedDuration, Timestamp, tz};
+use ratatui::text::Line;
+use unifly_api::{Controller, DemoFleetOptions};
+
+use super::*;
+use crate::cli::diagnosis::{Conclusion, Current, Gap, Link, Observation};
+use crate::tui::screen::ScreenId;
+use crate::tui::table::render_lines;
+
+const MAC: &str = "76:39:62:22:97:c5";
+
+fn report(timeline: Vec<Observation>) -> Diagnosis {
+    let observed_at = Timestamp::from_second(1_800_000_000).expect("fixture timestamp");
+    Diagnosis {
+        site: "studio".into(),
+        mac: MacAddress::new(MAC),
+        since: observed_at - SignedDuration::from_hours(168),
+        observed_at,
+        current: Some(Current {
+            name: Some("laptop".into()),
+            addresses: vec![],
+            connected_at: None,
+            link: Link {
+                uplink: Some("ap-east".into()),
+                wireless: Some(unifly_api::model::WirelessInfo {
+                    ssid: Some("Studio".into()),
+                    bssid: None,
+                    channel: None,
+                    frequency_ghz: None,
+                    signal_dbm: Some(-48),
+                    noise_dbm: None,
+                    satisfaction: None,
+                    tx_rate_kbps: None,
+                    rx_rate_kbps: None,
+                }),
+                ..Link::default()
+            },
+            last_observed_link: None,
+        }),
+        timeline,
+        unavailable_sources: vec![],
+        gaps: vec![],
+        conclusion: Conclusion::Unexplained,
+    }
+}
+
+/// A record `hours` before the report.
+fn record(source: &'static str, hours: i64, key: &str, message: &str) -> Observation {
+    let observed_at = Timestamp::from_second(1_800_000_000).expect("fixture timestamp");
+    Observation {
+        timestamp: observed_at - SignedDuration::from_hours(hours),
+        source,
+        event_type: key.into(),
+        client_mac: Some(MacAddress::new(MAC)),
+        device_mac: None,
+        message: message.into(),
+        from_ap: None,
+        to_ap: None,
+        ssid: None,
+        signal_dbm: None,
+    }
+}
+
+/// The report as text, in a zone where its last moment is 00:00 on Friday
+/// 15 January 2027.
+fn text(report: &Diagnosis, part: impl Fn(&View<'_>) -> Vec<Line<'static>>) -> Vec<String> {
+    let view = View::new(report, tz::TimeZone::fixed(tz::offset(-8)));
+    part(&view).iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn the_history_is_local_newest_first_and_split_by_day() {
+    let report = report(vec![
+        record(
+            "events",
+            26,
+            "EVT_WU_Connected",
+            "laptop connected to ap-west",
+        ),
+        record(
+            "events",
+            2,
+            "EVT_WU_Roam",
+            "laptop roamed from ap-west to ap-east",
+        ),
+        record(
+            "events",
+            0,
+            "EVT_WU_Kicked",
+            "laptop was disconnected by an admin",
+        ),
+    ]);
+    let lines = text(&report, |view| view.timeline(70));
+    assert!(lines[0].starts_with("── Today ──"), "{lines:#?}");
+    assert_eq!(
+        lines[1].trim_end(),
+        " 00:00:00  ⊘ Kicked     was disconnected by an admin"
+    );
+    assert!(lines[3].starts_with("── Yesterday ──"), "{lines:#?}");
+    assert_eq!(
+        lines[4].trim_end(),
+        " 22:00:00  → Roamed     from ap-west to ap-east"
+    );
+    assert!(lines[6].starts_with("── Wednesday 01-13 ──"), "{lines:#?}");
+    assert_eq!(lines[7].trim_end(), " 22:00:00  ● Connected  to ap-west");
+}
+
+#[test]
+fn a_disconnect_in_both_logs_counts_and_shows_once() {
+    let mut roam = record("roams", 3, "CLIENT_DISCONNECTED_WIRELESS", "from ap-east");
+    roam.from_ap = Some("ap-east".into());
+    roam.signal_dbm = Some(-71);
+    let logged = "laptop disconnected from ap-east";
+    let report = report(vec![
+        record("events", 3, "EVT_WU_Disconnected", logged),
+        roam,
+    ]);
+    let verdict = text(&report, |view| view.verdict(80));
+    assert_eq!(
+        verdict[0].trim(),
+        "● Disconnected once in the last 7 days, cause unknown"
+    );
+    let history = text(&report, |view| view.timeline(80)).join("\n");
+    assert_eq!(history.matches("Disconnected").count(), 1, "{history}");
+    assert!(history.contains("-71 dBm"), "{history}");
+
+    // The record holds the signal at the disconnect, so it is not missing.
+    let unknowns = text(&report, |view| view.unknowns(80));
+    assert_eq!(unknowns, Vec::<String>::new());
+}
+
+#[test]
+fn a_disconnect_without_a_reading_does_not_borrow_the_current_signal() {
+    let report = report(vec![record(
+        "events",
+        3,
+        "EVT_WU_Disconnected",
+        "laptop disconnected from ap-east",
+    )]);
+    let unknowns = text(&report, |view| view.unknowns(80)).join("\n");
+    assert!(unknowns.contains("is from now"), "{unknowns}");
+}
+
+#[test]
+fn a_log_that_could_not_be_read_is_never_a_clean_record() {
+    let mut report = report(vec![record("roams", 5, "CLIENT_ROAMED", "")]);
+    report.gaps.push(Gap::Unread {
+        source: "events",
+        reason: "access denied",
+    });
+    let verdict = text(&report, |view| view.verdict(100)).join("\n");
+    assert!(verdict.contains("the part of the last 7 days"), "{verdict}");
+    let unknowns = text(&report, |view| view.unknowns(100)).join("\n");
+    assert!(
+        unknowns.contains("event log could not be read: access denied"),
+        "{unknowns}"
+    );
+
+    report.timeline.clear();
+    let verdict = text(&report, |view| view.verdict(100)).join("\n");
+    assert!(verdict.contains("No history to go on"), "{verdict}");
+}
+
+#[test]
+fn an_uplink_failure_is_shown_beside_the_other_clients_it_took_down() {
+    let mut failure = record(
+        "events",
+        3,
+        "DEVICE_UPLINK_FAILED",
+        "ap-east lost its uplink",
+    );
+    failure.client_mac = None;
+    let mut peer = record("events", 3, "EVT_WU_Disconnected", "phone disconnected");
+    peer.client_mac = Some(MacAddress::new("02:00:00:00:00:09"));
+    let own = record("events", 3, "EVT_WU_Disconnected", "laptop disconnected");
+    let mut report = report(vec![failure, peer, own]);
+    report.conclusion = Conclusion::AfterUplinkFailure;
+
+    let verdict = text(&report, |view| view.verdict(100)).join("\n");
+    assert!(verdict.contains("Disconnected once"), "{verdict}");
+    assert!(verdict.contains("within 30 seconds"), "{verdict}");
+    let history = text(&report, |view| view.timeline(90)).join("\n");
+    assert!(history.contains("▲ Device uplink failed"), "{history}");
+    assert!(history.contains("phone disconnected"), "{history}");
+    let unknowns = text(&report, |view| view.unknowns(100)).join("\n");
+    assert!(
+        unknowns.contains("Whether the uplink failure"),
+        "{unknowns}"
+    );
+}
+
+async fn demo() -> Controller {
+    let controller = Controller::demo(DemoFleetOptions::with_seed(42));
+    controller
+        .connect_inventory()
+        .await
+        .expect("synthetic inventory");
+    controller
+}
+
+/// An app with the diagnosis of the demo's `mbp-edit-13` read and open.
+async fn open(controller: &Controller) -> App {
+    let mut app = App::new(Some(controller.clone()), None, false, false);
+    app.active_screen = ScreenId::Clients;
+    app.process_action(&Action::DiagnoseClient(MacAddress::new(MAC)))
+        .expect("open");
+    let panel = app.diagnosis.as_mut().expect("panel");
+    (&mut panel.request).await.expect("request");
+    app
+}
+
+fn draw(app: &mut App, width: u16, height: u16) -> String {
+    render_lines(width, height, |frame, _| app.render(frame)).join("\n")
+}
+
+#[tokio::test]
+async fn redaction_reaches_every_part_of_the_view() {
+    use crate::config::DemoConfig;
+    use crate::sanitizer::Sanitizer;
+
+    let controller = demo().await;
+    let sanitizer = Sanitizer::new(&DemoConfig {
+        redact_macs: true,
+        redact_ssids: true,
+        redact_names: vec!["mbp-edit-13".into(), "ap-edit".into()],
+        ..DemoConfig::default()
+    });
+    let mac = MacAddress::new(MAC);
+    let shown = sanitizer.sanitize_mac(&mac);
+    assert_eq!(sanitizer.client_mac(&shown), Some(mac.clone()));
+    let report = collect(&controller, mac, HOURS, Some(&sanitizer)).await;
+    let drawn = |view: &View<'_>| {
+        [
+            view.verdict(120),
+            view.facts(120),
+            view.unknowns(120),
+            view.timeline(120),
+        ]
+        .concat()
+    };
+    let text = [text(&report, drawn), report.lines()].concat().join("\n");
+    assert!(text.contains(shown.as_str()));
+    assert!(text.contains("Roamed"));
+    for needle in [MAC, "mbp-edit-13", "ap-edit", "NeonHarbor"] {
+        assert!(!text.contains(needle), "exposed {needle} in {text}");
+    }
+    controller.disconnect().await;
+}
+
+#[tokio::test]
+async fn the_view_reads_in_words_and_keeps_the_app_around_it() {
+    let controller = demo().await;
+    let mut app = open(&controller).await;
+    for (width, height) in [(185, 52), (118, 36), (80, 24)] {
+        let text = draw(&mut app, width, height);
+        for needle in [
+            "Diagnosis · mbp-edit-13",
+            "Disconnected once in the last 7 days",
+            "ap-beacon via sw-core",
+            "from ap-lounge to ap-gallery",
+            "Not known",
+            "Esc back to clients",
+            "connected",
+        ] {
+            assert!(text.contains(needle), "no {needle} at {width}: {text}");
+        }
+        for raw in ["EVT_", "CLIENT_", "UTC", "b block", "/ search"] {
+            assert!(!text.contains(raw), "{raw} at {width}: {text}");
+        }
+    }
+    controller.disconnect().await;
+}
+
+#[tokio::test]
+async fn a_wide_screen_keeps_the_facts_in_view_while_the_history_scrolls() {
+    let controller = demo().await;
+    let mut app = open(&controller).await;
+    let oldest = "from ap-lounge to ap-beacon";
+    let text = draw(&mut app, 160, 22);
+    assert!(text.contains("Access point"), "{text}");
+    assert!(!text.contains(oldest), "{text}");
+
+    app.handle_key_event(KeyCode::End.into()).expect("end");
+    let text = draw(&mut app, 160, 22);
+    assert!(text.contains("Access point"), "{text}");
+    assert!(text.contains(oldest), "{text}");
+    controller.disconnect().await;
+}
+
+#[tokio::test]
+async fn keys_close_or_leave_the_view_and_never_reach_the_list_behind_it() {
+    let controller = demo().await;
+    let mut app = open(&controller).await;
+    draw(&mut app, 120, 30);
+
+    for key in ['b', 'x', 'F', '/'] {
+        let action = app
+            .handle_key_event(KeyCode::Char(key).into())
+            .expect("key");
+        assert!(action.is_none(), "{key} gave {action:?}");
+        assert!(app.diagnosis.is_some());
+    }
+    app.handle_key_event(KeyCode::Esc.into()).expect("escape");
+    assert!(app.diagnosis.is_none());
+    assert_eq!(app.active_screen, ScreenId::Clients);
+
+    let mut app = open(&controller).await;
+    let switch = app
+        .handle_key_event(KeyCode::Tab.into())
+        .expect("tab")
+        .expect("a switch");
+    app.process_action(&switch).expect("switch");
+    assert!(app.diagnosis.is_none());
+    assert_eq!(app.active_screen, ScreenId::Networks);
+    controller.disconnect().await;
+}

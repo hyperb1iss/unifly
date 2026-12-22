@@ -6,7 +6,6 @@ use std::sync::Arc;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, Table};
 use unifly_api::EntityId;
 use unifly_api::model::{FirewallAction, FirewallPolicy, FirewallZone};
@@ -14,7 +13,7 @@ use unifly_api::model::{FirewallAction, FirewallPolicy, FirewallZone};
 use super::{enabled_cell, position_label};
 use crate::tui::screens::firewall::FirewallScreen;
 use crate::tui::screens::firewall::reorder::{Stage, is_fixed};
-use crate::tui::table::{Column, header_row, plan_columns};
+use crate::tui::table::{Column, group_row, header_row, plan_columns};
 use crate::tui::theme;
 use crate::tui::widgets::click::Click;
 use crate::tui::widgets::detail_grid::NONE;
@@ -167,7 +166,7 @@ impl FirewallScreen {
         for (y, shown) in rows {
             match shown {
                 Shown::Pair(label) => {
-                    frame.render_widget(Paragraph::new(pair_line(label, area.width)), row(y));
+                    frame.render_widget(Paragraph::new(group_row(label, area.width)), row(y));
                 }
                 Shown::Policy(index) => {
                     let Some(cells) = cells.get_mut(*index).and_then(Option::take) else {
@@ -279,25 +278,6 @@ impl FirewallScreen {
             })
             .count()
     }
-}
-
-/// The row that names a zone pair, ruled out to the table's width so the
-/// groups read as groups.
-fn pair_line(label: &str, width: u16) -> Line<'static> {
-    let lead = format!("\u{2500}\u{2500} {label} ");
-    let rule = usize::from(width).saturating_sub(Span::raw(lead.as_str()).width());
-    Line::from(vec![
-        Span::styled(
-            lead,
-            Style::default()
-                .fg(theme::text_secondary())
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            "\u{2500}".repeat(rule),
-            Style::default().fg(theme::border_unfocused()),
-        ),
-    ])
 }
 
 /// The zone's member networks by name; a count when some are unknown.

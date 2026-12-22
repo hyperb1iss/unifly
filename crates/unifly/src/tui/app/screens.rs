@@ -17,6 +17,7 @@ impl App {
     }
 
     pub(super) fn switch_screen(&mut self, target: ScreenId) -> Result<()> {
+        self.diagnosis = None;
         if target == self.active_screen {
             return Ok(());
         }
@@ -44,6 +45,7 @@ impl App {
         }
 
         debug!("switching screen: {} → {}", self.active_screen, target);
+        self.diagnosis = None;
         self.set_screen_focus(self.active_screen, false);
         self.active_screen = target;
         self.set_screen_focus(target, true);
