@@ -1,11 +1,11 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
-use opaline::ThemeSelectorAction;
 
 use super::{FieldHit, Leave, SettingsField, SettingsScreen, SettingsState};
 use crate::tui::action::Action;
 use crate::tui::forms::controller_profile::DraftField;
 use crate::tui::widgets::click::{self, Click};
 use crate::tui::widgets::line_input::Edit;
+use crate::tui::widgets::theme_picker::{Pick, ThemePicker};
 
 /// Whether `key` is Ctrl+`ch`, the form's own chords.
 fn is_ctrl(key: KeyEvent, ch: char) -> bool {
@@ -30,8 +30,8 @@ fn plain_char(key: KeyEvent) -> Option<char> {
 
 impl SettingsScreen {
     pub(super) fn handle_key_input(&mut self, key: KeyEvent) -> Option<Action> {
-        // Theme selector overlay captures all input while open.
-        if self.handle_theme_selector_key(key) {
+        // The theme picker takes every key while it is open.
+        if self.handle_theme_picker_key(key) {
             return None;
         }
 
@@ -49,25 +49,15 @@ impl SettingsScreen {
         }
     }
 
-    fn handle_theme_selector_key(&mut self, key: KeyEvent) -> bool {
-        let picked = {
-            let mut selector = self.theme_selector.borrow_mut();
-            let Some(ref mut theme_selector) = *selector else {
-                return false;
-            };
-            match theme_selector.handle_key(key) {
-                ThemeSelectorAction::Select(theme_id) => {
-                    *selector = None;
-                    Some(theme_id)
-                }
-                ThemeSelectorAction::Cancel => {
-                    *selector = None;
-                    None
-                }
-                _ => None,
-            }
+    fn handle_theme_picker_key(&mut self, key: KeyEvent) -> bool {
+        let pick = match self.theme_picker.get_mut() {
+            Some(picker) => picker.handle_key(key),
+            None => return false,
         };
-        if let Some(theme_id) = picked {
+        if pick != Pick::Open {
+            *self.theme_picker.get_mut() = None;
+        }
+        if let Pick::Theme(theme_id) = pick {
             self.save_theme_preference(&theme_id);
         }
         true
@@ -101,7 +91,7 @@ impl SettingsScreen {
             KeyCode::BackTab | KeyCode::Up => self.focus_prev(),
             KeyCode::Esc => return self.leave(Leave::Close),
             KeyCode::Enter if self.active_field == SettingsField::Theme => {
-                self.open_theme_selector();
+                self.open_theme_picker();
             }
             KeyCode::Enter => self.submit(),
             _ if is_ctrl(key, 't') => self.toggle_reveal(),
@@ -146,7 +136,7 @@ impl SettingsScreen {
             (SettingsField::Profile, Some('n')) => self.begin_naming(),
             (SettingsField::Insecure, Some(' ')) => self.toggle(SettingsField::Insecure),
             (SettingsField::ShowDonate, Some(' ')) => self.toggle(SettingsField::ShowDonate),
-            (SettingsField::Theme, Some(' ')) => self.open_theme_selector(),
+            (SettingsField::Theme, Some(' ')) => self.open_theme_picker(),
             (field, _) => {
                 if let Some(by) = step {
                     return self.step(field, by);
@@ -200,11 +190,8 @@ impl SettingsScreen {
         }
     }
 
-    fn open_theme_selector(&mut self) {
-        *self.theme_selector.borrow_mut() = Some(
-            opaline::ThemeSelectorState::with_current_selected()
-                .with_derive(crate::tui::theme::derive_tokens),
-        );
+    fn open_theme_picker(&mut self) {
+        *self.theme_picker.get_mut() = Some(ThemePicker::open());
     }
 
     /// Insert pasted text into the field being typed in.
@@ -272,16 +259,10 @@ impl SettingsScreen {
 
 impl SettingsScreen {
     pub(super) fn handle_mouse_input(&mut self, mouse: MouseEvent) -> Option<Action> {
-        let picking_theme = self.theme_selector.borrow().is_some();
+        let picking_theme = self.theme_picker.get_mut().is_some();
         if let Some(delta) = click::wheel_delta(mouse) {
-            if picking_theme {
-                // The wheel walks the theme picker, previewing each theme.
-                let key = if delta < 0 {
-                    KeyCode::Up
-                } else {
-                    KeyCode::Down
-                };
-                self.handle_theme_selector_key(key.into());
+            if let Some(picker) = self.theme_picker.get_mut() {
+                picker.step(delta);
             } else if self.state == SettingsState::Editing {
                 // The form scrolls on its own until a key moves the focus.
                 self.follow_focus.set(false);
@@ -313,7 +294,7 @@ impl SettingsScreen {
                 self.focus(field);
                 match field {
                     SettingsField::Insecure | SettingsField::ShowDonate => self.toggle(field),
-                    SettingsField::Theme => self.open_theme_selector(),
+                    SettingsField::Theme => self.open_theme_picker(),
                     _ => {}
                 }
                 None

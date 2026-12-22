@@ -105,6 +105,7 @@ impl WifiScreen {
             }
             Action::ControllerChanged => self.reset(),
             Action::WifiSubTab(sub_tab) => self.enter_sub_tab(*sub_tab),
+            Action::ShowSsid(id) => self.show_ssid(id),
             Action::WifiFocusAp(focused) => {
                 let selected = self.selected_rows();
                 self.focused_ap = focused.as_ref().and_then(|id| self.focus_for(id));
@@ -236,6 +237,24 @@ impl WifiScreen {
             self.target_selected_client();
         }
         self.mark_refresh_due();
+    }
+
+    /// Open the detail of SSID `id`, dropping a filter that hides it.
+    fn show_ssid(&mut self, id: &EntityId) {
+        let row = |screen: &Self| {
+            screen
+                .visible_ssids()
+                .iter()
+                .position(|ssid| ssid.id == *id)
+        };
+        self.enter_sub_tab(WifiSubTab::Ssids);
+        if row(self).is_none() {
+            self.ssid_query.clear();
+        }
+        if let Some(index) = row(self) {
+            self.select_row(index);
+            self.ssid_detail_open = true;
+        }
     }
 
     /// Point the Roaming tab at the client selected on the Clients tab.

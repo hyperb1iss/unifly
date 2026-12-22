@@ -181,13 +181,7 @@ impl App {
     /// screen in view and no dialog, prompt, search, or overlay is open
     /// over it. The screen itself knows whether its form is.
     fn networks_screen_has_the_keys(&self) -> bool {
-        self.active_screen == ScreenId::Networks
-            && self.pending_confirm.is_none()
-            && self.prompt.is_none()
-            && !self.search_active
-            && !self.help_visible
-            && !self.notices_visible
-            && !self.about_visible
+        self.active_screen == ScreenId::Networks && !self.keys_held()
     }
 
     /// Find out what uses a network before asking whether to delete it:

@@ -442,6 +442,20 @@ pub enum Action {
     PressKey(KeyEvent),
     GoBack,
 
+    // ── Jumps ─────────────────────────────────────────────────────
+    /// Open the palette over the active screen, or close it.
+    TogglePalette,
+    /// Pick a theme, previewed on the screen behind the picker.
+    OpenThemePicker,
+    /// Select this network on the Networks screen, with its detail open.
+    ShowNetwork(EntityId),
+    /// Select this SSID on the WiFi screen, with its detail open.
+    ShowSsid(EntityId),
+    /// Select this row of a Firewall sub-tab, with its detail open.
+    ShowFirewallRule(FirewallSubTab, EntityId),
+    /// Show the alarms on the Events screen.
+    ShowAlarms,
+
     // ── Data Events (from unifly-core streams) ─────────────────────
     DevicesUpdated(Arc<Vec<Arc<Device>>>),
     ClientsUpdated(Arc<Vec<Arc<Client>>>),

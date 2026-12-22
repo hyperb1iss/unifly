@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKi
 use super::App;
 use crate::tui::action::{Action, Notification};
 use crate::tui::screen::ScreenId;
-use crate::tui::widgets::click::Click;
+use crate::tui::widgets::click::{self, Click};
 use crate::tui::widgets::line_input::Edit;
 
 /// Whether a key is a Ctrl or Alt chord. AltGr reports as both and types
@@ -54,7 +54,10 @@ impl App {
         }
 
         // F1 is help where `?` cannot be: a form would type it.
-        let modal = self.pending_confirm.is_some() || self.prompt.is_some();
+        let modal = self.pending_confirm.is_some()
+            || self.prompt.is_some()
+            || self.palette.is_some()
+            || self.theme_picker.is_some();
         if key.code == KeyCode::F(1) && !modal {
             return Ok(Some(Action::ToggleHelp));
         }
@@ -92,6 +95,16 @@ impl App {
             });
         }
 
+        if self.theme_picker.is_some() {
+            self.handle_theme_picker_key(key);
+            return Ok(None);
+        }
+
+        if self.palette.is_some() {
+            self.handle_palette_key(key)?;
+            return Ok(None);
+        }
+
         // Setup and Settings take every remaining key: no global shortcut
         // may fire while their fields have the keyboard. The dialogs and
         // overlays above come first, so a question one of them asks can
@@ -126,6 +139,10 @@ impl App {
         if is_ctrl(key, 'r') && !typing {
             return Ok(Some(Action::Refresh));
         }
+        // In a field the same chord deletes to the end of the line.
+        if is_ctrl(key, 'k') && !typing {
+            return Ok(Some(Action::TogglePalette));
+        }
         // A chord is never a screen's plain letter: Ctrl+b must not block a
         // client because `b` does. A form reads its own editing chords, and
         // the lists page on Ctrl+d and Ctrl+u.
@@ -154,6 +171,10 @@ impl App {
             input.paste(text, |_| true);
             return None;
         }
+        if self.palette.is_some() {
+            self.paste_into_palette(text);
+            return None;
+        }
         if self.search_active {
             return self
                 .search_input
@@ -161,7 +182,7 @@ impl App {
                 .consumed()
                 .then(|| Action::SearchInput(self.search_input.text().to_owned()));
         }
-        if self.help_visible || self.about_visible || self.notices_visible {
+        if self.keys_held() {
             return None;
         }
         let screen = self.screens.get_mut(&self.active_screen)?;
@@ -195,18 +216,24 @@ impl App {
             return match target {
                 Click::Key(key) => self.handle_key_event(key),
                 Click::Action(action) => Ok(Some(action)),
-                Click::Tab(_) | Click::Row(_) | Click::Absorb => Ok(None),
+                // The palette's rows are the only ones the App draws.
+                Click::Row(row) => {
+                    self.choose_from_palette(row)?;
+                    Ok(None)
+                }
+                Click::Tab(_) | Click::Absorb => Ok(None),
             };
         }
 
         // Overlays hold wheel turns and drags too, as they do for keys.
-        if self.pending_confirm.is_some()
-            || self.prompt.is_some()
-            || self.search_active
-            || self.help_visible
-            || self.about_visible
-            || self.notices_visible
-        {
+        if let Some(by) = click::wheel_delta(mouse) {
+            if let Some(picker) = &mut self.theme_picker {
+                picker.step(by);
+            } else {
+                self.step_palette(by);
+            }
+        }
+        if self.keys_held() {
             return Ok(None);
         }
 

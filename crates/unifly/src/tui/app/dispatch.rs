@@ -62,6 +62,8 @@ impl App {
             Action::ShowDevice(_) => self.show_entity(ScreenId::Devices, action)?,
             Action::ShowClient(_) => self.show_entity(ScreenId::Clients, action)?,
             Action::DiagnoseClient(mac) => self.diagnose_client(mac),
+            Action::TogglePalette => self.toggle_palette(),
+            Action::OpenThemePicker => self.open_theme_picker(),
             Action::ToggleHelp => {
                 self.help_visible = !self.help_visible;
             }
@@ -154,10 +156,12 @@ impl App {
             | Action::WifiRoamHistoryFailed { .. }
             | Action::StatsUpdated(_)
             | Action::NetworkEditResult(_) => {
+                self.index_update(action);
                 self.forward_to_all_screens(action)?;
             }
             Action::ControllerChanged => {
                 self.diagnosis = None;
+                self.reset_palette();
                 self.locating.clear();
                 self.forward_to_all_screens(action)?;
             }

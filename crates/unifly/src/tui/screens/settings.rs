@@ -16,6 +16,8 @@ mod state;
 #[cfg(test)]
 mod tests;
 
+pub(in crate::tui) use self::state::write_default_to;
+
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
@@ -33,6 +35,7 @@ use crate::tui::forms::probe::{ProbeFailure, ProbeSlot};
 use crate::tui::forms::session::Session;
 use crate::tui::widgets::click::{Click, HitMap};
 use crate::tui::widgets::line_input::LineInput;
+use crate::tui::widgets::theme_picker::ThemePicker;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SettingsState {
@@ -138,7 +141,7 @@ pub struct SettingsScreen {
     /// First form row drawn, and whether it follows the focused field.
     scroll: Cell<usize>,
     follow_focus: Cell<bool>,
-    theme_selector: RefCell<Option<opaline::ThemeSelectorState>>,
+    theme_picker: RefCell<Option<ThemePicker>>,
     /// What the last frame drew where: key hints and overlays, then the
     /// form's own rows.
     hits: RefCell<HitMap<Click>>,

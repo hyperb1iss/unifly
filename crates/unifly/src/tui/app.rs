@@ -10,6 +10,7 @@ mod monitor;
 mod navigation;
 mod networks_firewall;
 mod notify;
+mod palette;
 mod render;
 mod rule_switch;
 mod screens;
@@ -17,7 +18,8 @@ mod setup;
 mod stats;
 mod wifi;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -38,6 +40,7 @@ use crate::tui::screens::create_screens;
 use crate::tui::terminal::Tui;
 use crate::tui::widgets::click::{Click, HitMap};
 use crate::tui::widgets::line_input::LineInput;
+use crate::tui::widgets::theme_picker::ThemePicker;
 
 /// Connection status as seen by the TUI.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -77,6 +80,17 @@ pub struct App {
     /// Notification history overlay visibility.
     notices_visible: bool,
     diagnosis: Option<diagnosis::Panel>,
+    /// The open jump palette.
+    palette: Option<palette::Palette>,
+    /// What the palette searches: the lists the screens were last sent.
+    inventory: palette::Inventory,
+    /// The palette's latest jumps, newest first.
+    recent_jumps: VecDeque<palette::Target>,
+    /// The open theme picker.
+    theme_picker: Option<ThemePicker>,
+    /// Where a picked theme is saved. `None` in a session that keeps
+    /// nothing, such as the demo fleet.
+    config_path: Option<PathBuf>,
     /// Terminal size for responsive layout.
     terminal_size: (u16, u16),
     /// What the last frame's app chrome (tab bar, status bar, overlays)
@@ -182,6 +196,11 @@ impl App {
             search_input: LineInput::default(),
             notices_visible: false,
             diagnosis: None,
+            palette: None,
+            inventory: palette::Inventory::default(),
+            recent_jumps: VecDeque::new(),
+            theme_picker: None,
+            config_path: None,
             terminal_size: (0, 0),
             hits: HitMap::default(),
             action_tx,
@@ -271,6 +290,7 @@ impl App {
             info!(?protocol, "graphics chart protocol probe complete");
         }
         self.terminal_size = tui.size().unwrap_or((80, 24));
+        self.config_path = (!self.demo_fleet_active()).then(crate::config::config_path);
         self.init_screens()?;
 
         if let Some(controller) = self.controller.clone() {
@@ -371,6 +391,22 @@ impl App {
             self.update_notice = None;
         }
         result.ok()
+    }
+
+    /// Whether a dialog, prompt, search bar, or overlay is open over the
+    /// screen and takes the keys. A question that comes back late from
+    /// background work must not open then: it would take a typed `y` as
+    /// its answer.
+    fn keys_held(&self) -> bool {
+        self.pending_confirm.is_some()
+            || self.prompt.is_some()
+            || self.search_active
+            || self.help_visible
+            || self.about_visible
+            || self.notices_visible
+            || self.palette.is_some()
+            || self.theme_picker.is_some()
+            || self.diagnosis.is_some()
     }
 
     pub(super) fn should_draw(&self) -> bool {

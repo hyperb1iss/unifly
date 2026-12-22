@@ -21,6 +21,8 @@ const DONATE_WIDTH: u16 = 11;
 
 /// Terminal width from which the sponsor button shows.
 const DONATE_FROM: u16 = 100;
+/// Narrowest terminal whose status bar names the palette's key.
+const JUMP_FROM: u16 = 80;
 
 /// Columns kept clear between the status bar's left and right groups.
 const STATUS_GAP: u16 = 2;
@@ -61,7 +63,7 @@ impl App {
                 self.effects.process(delta, frame.buffer_mut(), area);
             }
             self.render_toasts(frame, area);
-            self.render_overlays(frame, area);
+            self.render_overlays(frame, area, area);
             return;
         }
 
@@ -99,7 +101,7 @@ impl App {
 
         self.render_toasts(frame, content_area);
 
-        self.render_overlays(frame, area);
+        self.render_overlays(frame, area, content_area);
     }
 
     /// Whether the active screen takes the whole frame, chrome and all.
@@ -107,8 +109,10 @@ impl App {
         self.active_screen == ScreenId::Setup || self.active_screen == ScreenId::Settings
     }
 
-    /// Draw the dialogs and overlays that sit on top of any screen.
-    fn render_overlays(&mut self, frame: &mut Frame, area: Rect) {
+    /// Draw the dialogs and overlays that sit on top of any screen,
+    /// centered in `content`: the frame without its tab and status bars,
+    /// which stay whole under one.
+    fn render_overlays(&mut self, frame: &mut Frame, area: Rect, content: Rect) {
         if let Some(panel) = &mut self.diagnosis {
             panel.render(frame, area);
             return;
@@ -136,6 +140,13 @@ impl App {
 
         if self.about_visible {
             Self::render_about_overlay(frame, area, &mut self.hits);
+        }
+
+        if let Some(palette) = &self.palette {
+            palette.render(frame, content, &mut self.hits);
+        }
+        if let Some(picker) = &mut self.theme_picker {
+            picker.render(frame, content, &mut self.hits);
         }
 
         if self.help_visible {
@@ -336,7 +347,7 @@ impl App {
         // button, so they stay put while the screen's actions change.
         let mut global = ClickLine::default();
         global.push_hints(
-            &self.status_hints(),
+            &self.status_hints(area.width),
             theme::key_hint_key(),
             theme::key_hint(),
         );
@@ -418,12 +429,14 @@ impl App {
     /// a newcomer needs to find the rest, since the help overlay lists
     /// every key. They dispatch their action directly: as keys they would
     /// reach the screen first, which may use the same letter.
-    fn status_hints(&self) -> Vec<Hint> {
+    fn status_hints(&self, width: u16) -> Vec<Hint> {
         let retry = (self.connection_status == ConnectionStatus::Disconnected)
             .then(|| Hint::action("^r", "retry", Action::RetryConnect));
         let search = self
             .active_screen_searches()
             .then(|| Hint::action("/", "search", Action::OpenSearch));
+        // On a narrower bar its room goes to the screen's own actions.
+        let jump = (width >= JUMP_FROM).then(|| Hint::action("^k", "jump", Action::TogglePalette));
         // A form has the keyboard: `?`, `,`, and `q` type into its field,
         // so the bar offers only what still works.
         if self.active_screen_captures_input() {
@@ -432,6 +445,7 @@ impl App {
             [
                 search,
                 retry,
+                jump,
                 Some(Hint::action("?", "help", Action::ToggleHelp)),
             ]
             .into_iter()
@@ -785,6 +799,7 @@ const GLOBAL_KEYS: &[(&str, &str)] = &[
     ("Tab", "Next screen"),
     ("Shift+Tab", "Previous screen"),
     ("Esc", "Close, unfilter, or back"),
+    ("^k", "Jump to anything"),
     ("/", "Search the list"),
     ("^r", "Refresh now, or retry"),
     ("n", "Notifications"),

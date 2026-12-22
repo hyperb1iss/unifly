@@ -161,13 +161,7 @@ impl App {
         if self.active_screen != ScreenId::Wifi {
             return Ok(());
         }
-        if self.pending_confirm.is_some()
-            || self.prompt.is_some()
-            || self.search_active
-            || self.help_visible
-            || self.notices_visible
-            || self.about_visible
-        {
+        if self.keys_held() {
             self.show_notification(Notification::info(format!(
                 "Nothing was changed on {name}. Press H again when nothing else is open."
             )));

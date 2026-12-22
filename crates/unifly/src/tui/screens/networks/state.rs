@@ -63,6 +63,12 @@ impl NetworksScreen {
             Action::NetworksUpdated(networks) => self.apply_networks_update(networks),
             Action::FirewallZonesUpdated(zones) => self.zones = Arc::clone(zones),
             Action::AccessUpdated(access) => self.access = Some(*access),
+            Action::ShowNetwork(id) => {
+                if let Some(index) = self.networks.iter().position(|held| held.id == *id) {
+                    self.select(index);
+                    self.detail_open = true;
+                }
+            }
             // Nothing of the old controller may stay on screen, least of
             // all a form that would save to it.
             Action::ControllerChanged => {

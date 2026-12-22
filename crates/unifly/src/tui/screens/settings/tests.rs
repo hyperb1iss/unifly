@@ -323,7 +323,7 @@ fn clicks_only_hit_the_rows_that_were_drawn() {
     }
     assert_eq!(screen.draft.insecure(), insecure);
     assert_eq!(screen.show_donate, donate);
-    assert!(screen.theme_selector.borrow().is_none());
+    assert!(screen.theme_picker.borrow().is_none());
 
     // A drawn row takes the click on its own columns only.
     let url = click_label(&rows, "Controller URL", "Controller URL");

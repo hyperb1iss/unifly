@@ -265,13 +265,7 @@ impl App {
         let Some(message) = &self.notices.pending_release else {
             return;
         };
-        if self.diagnosis.is_some()
-            || self.pending_confirm.is_some()
-            || self.prompt.is_some()
-            || self.notices_visible
-            || self.about_visible
-            || self.help_visible
-        {
+        if self.keys_held() {
             return;
         }
         let rows = room.saturating_sub(2).min(MAX_ROWS);

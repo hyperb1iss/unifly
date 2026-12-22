@@ -134,7 +134,7 @@ impl SettingsScreen {
             throbber_state: throbber_widgets_tui::ThrobberState::default(),
             scroll: std::cell::Cell::new(0),
             follow_focus: std::cell::Cell::new(true),
-            theme_selector: std::cell::RefCell::new(None),
+            theme_picker: std::cell::RefCell::new(None),
             hits: std::cell::RefCell::default(),
             field_hits: std::cell::RefCell::default(),
             show_donate: true,
@@ -601,7 +601,8 @@ impl SettingsScreen {
     }
 }
 
-fn write_default_to(
+/// Change one `[defaults]` setting in the config file at `path`.
+pub(in crate::tui) fn write_default_to(
     path: &Path,
     change: impl FnOnce(&mut crate::config::Defaults),
 ) -> Result<(), String> {

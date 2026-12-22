@@ -3,7 +3,7 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::{FieldHit, FormEntry, Message, SettingsField, SettingsScreen, SettingsState};
 use crate::tui::forms::controller_profile::{DraftField, EXAMPLE_URL};
@@ -39,14 +39,6 @@ fn hint_line(hints: &[Hint]) -> ClickLine<'static, Click> {
     let mut line = ClickLine::default();
     line.push_hints(hints, theme::key_hint_key(), theme::key_hint());
     line
-}
-
-fn centered_rect(area: Rect, cols: u16, rows: u16) -> Rect {
-    let width = cols.min(area.width.saturating_sub(2));
-    let height = rows.min(area.height.saturating_sub(2));
-    let x = area.x + (area.width.saturating_sub(width)) / 2;
-    let y = area.y + (area.height.saturating_sub(height)) / 2;
-    Rect::new(x, y, width, height)
 }
 
 impl SettingsScreen {
@@ -104,21 +96,8 @@ impl SettingsScreen {
         frame.render_widget(Paragraph::new(message), message_area);
         self.render_key_hints(frame, layout[3]);
 
-        self.render_theme_selector(frame, area);
-    }
-
-    fn render_theme_selector(&self, frame: &mut Frame, area: Rect) {
-        let mut selector = self.theme_selector.borrow_mut();
-        if let Some(ref mut theme_selector) = *selector {
-            let overlay = centered_rect(area, 80, 28);
-            // A tap outside the picker cancels it, as Esc does. Taps inside
-            // do nothing: the picker keeps its cursor private, so a tapped
-            // row cannot be told apart from the highlighted one.
-            let mut hits = self.hits.borrow_mut();
-            hits.push(area, Click::Key(KeyCode::Esc.into()));
-            hits.push(overlay, Click::Absorb);
-            frame.render_widget(Clear, overlay);
-            frame.render_stateful_widget(opaline::ThemeSelector::new(), overlay, theme_selector);
+        if let Some(picker) = self.theme_picker.borrow_mut().as_mut() {
+            picker.render(frame, area, &mut self.hits.borrow_mut());
         }
     }
 
