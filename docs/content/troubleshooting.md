@@ -26,9 +26,9 @@ To try the CLI without contacting a controller, run `unifly --demo-fleet devices
 
 ## Connection Problems
 
-### "Connection refused" or timeout
+### "Could not connect to controller at ..."
 
-**Cause**: unifly can't reach the controller.
+**Cause**: unifly can't reach the controller (exit code 7). The line under the message gives the reason, such as `Connection refused` or `invalid peer certificate`. A controller that accepts the connection but never answers gives `Request timed out after 30s` instead (exit code 8); raise the limit with `--timeout` if the console is only slow.
 
 ```bash
 # Verify the URL is correct and reachable
@@ -38,13 +38,13 @@ curl -kI https://192.168.1.1
 unifly config show -o table
 ```
 
-- Ensure the URL includes `https://` (not `http://`)
-- Include the port if non-standard (e.g., `:8443` for self-hosted controllers)
+- Ensure the URL starts with `https://`
+- Include the port if it isn't 443 (such as `:8443` on a self-hosted controller)
 - Check firewall rules between your machine and the controller
 
 ### TLS certificates
 
-If you see a certificate error, check that the controller URL matches a name on its certificate. If you use a private certificate authority (CA), give unifly its trusted PEM file. Replace `home` and the path with your own values.
+If the error mentions `invalid peer certificate`, check that the controller URL matches a name on its certificate. If you use a private certificate authority (CA), give unifly its trusted PEM file. Replace `home` and the path with your own values.
 
 ```bash
 unifly -p home config set ca_cert /path/to/your-ca.pem
@@ -56,21 +56,21 @@ An explicit `insecure = true` in a profile skips verification even when that pro
 
 For a one-time test on a trusted network, `unifly -k devices list` skips certificate verification and sends credentials without verifying the controller's identity. To force verification, use `--insecure=false` with the equals sign. Check `UNIFI_INSECURE` if the behavior differs from your saved profile.
 
-### "403 Forbidden" on POST/PUT/DELETE
+### "insufficient permissions (HTTP 403)" or "Access is denied"
 
-Check whether your account or API key has permission to make the change on this site. Read access alone doesn't grant write access.
+These come from the controller when a write is refused, and exit with code 1. Check whether your account or API key has permission to make the change on this site. Read access alone doesn't grant write access.
 
 If you use Username/Password or Hybrid and suspect a stale session, try `unifly --no-cache events list`. A fresh login bypasses the cached cookie. API Key mode doesn't use a login cookie.
 
 ## Authentication Issues
 
-### Command unsupported with the current auth mode
+### "Operation '...' is not supported with the current auth mode"
 
 Look for the required API in the error and compare it with the profile's `auth_mode` in `unifly config show`.
 
 - **Integration API** requires a local API key or a cloud connector. For a direct connection, run `unifly config init` and choose API Key or Hybrid.
 - **Session HTTP** needs a direct connection. On UniFi OS, try a local API key. On a classic controller that rejects the key, use Username/Password or Hybrid.
-- **Live events** need a session cookie. Run `unifly config init` and choose Username/Password or Hybrid. Hybrid needs a local API key as well as your username and password.
+- **Live events** (`events watch`) need a session cookie. Run `unifly config init` and choose Username/Password or Hybrid. Hybrid needs a local API key as well as your username and password.
 
 If you already have a matching profile, try it with `-p` before running setup again. See [Authentication](@/guide/authentication.md) for the full comparison.
 
@@ -89,6 +89,24 @@ unifly -p <correct-name> devices list
 unifly config init
 ```
 
+### "No credentials configured for profile"
+
+**Cause**: The profile exists, but unifly found no secret for its auth mode in the environment, the config file, or the keyring. The help text under the error names the missing piece.
+
+```bash
+unifly config set-password home          # Store the API key, the password, or both
+unifly -p home config set username alex  # Session and Hybrid profiles need a username
+```
+
+### "Site '...' not found on this controller"
+
+**Cause**: The site name in the profile or `--site` doesn't match. A site has a display name and an internal slug, and they often differ: the first site is `default` even after you rename it. The error lists the slugs your credentials can see.
+
+```bash
+unifly --site default doctor
+unifly -p home config set site default
+```
+
 ### Keyring Errors (Linux)
 
 **Cause**: The Secret Service daemon isn't running (common on headless servers, WSL, or minimal desktops).
@@ -100,7 +118,7 @@ dbus-send --session --dest=org.freedesktop.DBus \
   /org/freedesktop/DBus org.freedesktop.DBus.ListNames 2>/dev/null | grep -i secret
 ```
 
-Workaround: Use environment variables instead of the keyring:
+Workaround: Point the profile at an environment variable with `api_key_env`, or set the connection in the environment and skip profiles:
 
 ```bash
 export UNIFI_API_KEY="your-key"
@@ -115,22 +133,25 @@ Client details come from Session HTTP. A local API key usually provides them on 
 
 If a classic controller rejects the key for Session HTTP, use `unifly config init` to create a direct Username/Password or Hybrid profile. If a Hybrid profile shows a session login warning, check the password and [MFA settings](#mfa-totp). The API key can still return basic device and client lists when login fails.
 
-### DNS records show the wrong type
+### `--filter` returns an empty list
 
-**Cause**: Older unifly builds mislabeled unrecognized DNS record types as `Forward`. Current builds parse every type the controller reports and skip records they cannot classify (with a warning in verbose output). Upgrade unifly if `dns list` shows `Forward` for records the web UI shows as something else.
+**Cause**: The filter names a field the JSON output doesn't have. That isn't an error, so it matches nothing and exits 0. Print one record to see the real field names:
 
-Related gotcha: `dns create --record-type` takes lowercase values (`a`, `aaaa`, `cname`, `mx`, `txt`, `srv`, `forward`). Uppercase `A` is rejected by argument parsing, even though table output displays the familiar uppercase names.
+```bash
+unifly networks list --limit 1 -o json
+unifly networks list --filter "vlan_id.eq('20')"   # vlan_id, not vlan
+```
 
-### "events watch" hangs or shows nothing
+### "events watch" shows nothing
 
-Live events require a WebSocket connection. The stream waits for new events. Use `unifly events list` to see recent history with a local UniFi OS API key, Username/Password, or Hybrid.
+The stream prints only new events, so a quiet network prints nothing. Use `unifly events list` to see recent history; it also works with a local UniFi OS API key.
 
-- Verify your profile has `auth_mode = "hybrid"` or `auth_mode = "session"` (`"legacy"` also works as a backwards-compatible alias for `"session"`)
-- Check that the controller's WebSocket port is accessible
+- Check the spelling of `--types`. An unknown category is accepted and matches nothing. The valid ones are `Device`, `Client`, `Network`, `System`, `Admin`, `Firewall`, `Vpn`, and `Unknown`.
+- If you see repeated `WebSocket error` warnings, look for a reverse proxy in front of the controller that doesn't pass WebSocket connections.
 
 ### Results are truncated at 25 rows
 
-**Cause**: Default list limit is 25. This is by design with a truncation hint.
+**Cause**: Most lists stop at 25 rows and say so on stderr (`Showing 25 of 142 results`). `events list` and `alarms list` stop at 100 and also take `--all`. `hotspot list` stops at 100 and `clients roams` at 50; raise `--limit` there.
 
 ```bash
 # Show all results
@@ -161,7 +182,11 @@ unifly --host-id <ID> networks list
 
 **Cause**: The API key exists but its role doesn't grant access to any console. Site Manager keys are permission-scoped; a key created with a restricted role can authenticate and still see nothing.
 
-Check the key's permissions at [unifi.ui.com](https://unifi.ui.com) under your account's API keys, or generate a new key with access to the consoles you need.
+Check the key's access with `unifly cloud whoami`, then its permissions at [unifi.ui.com](https://unifi.ui.com) under your account's API keys, or generate a new key with access to the consoles you need.
+
+### "cloud console offline or unreachable" or "Not authorized to access cloud console"
+
+The first means Site Manager answered but can't reach the console: check `unifly cloud hosts` for its status. The second means the key works but doesn't cover that console: check the `host_id` in the profile and the key's access with `unifly cloud whoami`.
 
 ### Cloud profile misbehaving in other ways
 
@@ -171,17 +196,17 @@ Re-run the guided setup. It validates the API key against the fleet API, lists t
 unifly config cloud-setup
 ```
 
-Session-only commands (`events watch`, `stats`, Wi-Fi observability, admin) fail in cloud mode by design; they need direct controller access. See [Cloud & Site Manager](@/guide/cloud.md) for the full boundary.
+Session-only commands (`events watch`, `stats`, Wi-Fi observability, admin) fail in cloud mode with exit code 5; they need direct controller access. See [Cloud & Site Manager](@/guide/cloud.md) for the full boundary.
 
 ## TUI Issues
 
 ### TUI crashes or shows garbled output
 
-**Cause**: Terminal doesn't support alternate screen mode or Unicode.
+**Cause**: The terminal doesn't support the alternate screen or Unicode.
 
 - Use a modern terminal emulator (Ghostty, Kitty, Alacritty, iTerm2, Windows Terminal)
 - Ensure your locale supports UTF-8: `echo $LANG` should show something like `en_US.UTF-8`
-- Try a larger terminal window (minimum ~120x40 recommended)
+- Use a window of at least 80x24. Extra table columns appear from about 120 columns
 
 ### "Where are the TUI logs?"
 
@@ -192,7 +217,10 @@ Logs go to a single file in your system temp directory (stderr is captured by th
 # Linux:  /tmp/unifly-tui.log
 # macOS:  $TMPDIR/unifly-tui.log  (e.g., /var/folders/.../unifly-tui.log)
 
-# Find it programmatically
+# Choose another file
+unifly tui --log-file ~/unifly-tui.log
+
+# Find the default programmatically
 python3 -c "import tempfile; print(tempfile.gettempdir() + '/unifly-tui.log')"
 
 # With verbose logging
@@ -205,16 +233,20 @@ unifly tui -vvv    # TRACE level
 
 ```bash
 # Override the theme
-UNIFLY_THEME=silkcircuit unifly tui
+UNIFLY_THEME=silkcircuit-neon unifly tui
 
-# Or use the theme selector: press , in the TUI to open Settings
+# List the themes, then save one
+unifly config theme
+unifly config theme silkcircuit-soft
+
+# Or press , in the TUI to open Settings
 ```
 
 ## MFA / TOTP
 
-### "TOTP required but not provided"
+### "Two-factor authentication token required"
 
-**Cause**: The controller has two-factor authentication enabled.
+**Cause**: The account you sign in with has two-factor authentication enabled.
 
 ```bash
 # Pass TOTP via environment variable
@@ -249,10 +281,13 @@ UNIFI_TOTP=$(op read "op://Vault/UniFi/one-time password?attribute=otp") unifly 
 - **`events watch --types`** takes category names (`Device`, `Client`, `Network`), not `EVT_*` glob patterns
 - **`nat policies update`** uses `--name` or `--description` (mutually exclusive) for the display label
 - **`firewall policies patch`** is the partial-update path for `logging` and flow reporting, the only fields the controller's PATCH takes. `patch --enabled` works too, but as a full update: unifly fetches the policy and writes it back whole
-- **`networks refs <id>`** checks what depends on a network before you delete it. No equivalent exists for other entities yet
+- **`networks refs`, `firewall zones refs`, and `traffic-lists refs`** show what depends on a record before you delete it. The other commands have no equivalent
+- **Scripts need `--yes`** for commands that ask for confirmation. Without a terminal they stop with `Destructive operation '...' requires confirmation` and exit code 2
 - **`admin revoke`** takes a positional admin ID, not a `--email` flag
 - **Create commands print the created entity on stdout** in the requested format, so `create -o json | jq -r .id` captures the new ID directly (the human confirmation goes to stderr). `sites create` is the exception: the controller returns no record
 - **The TUI reconnects automatically** after a connection drop, with exponential backoff (2s doubling to a 30s cap). Press `Ctrl+r` while disconnected to retry immediately
+
+The [exit code table](@/reference/cli.md#exit-codes) covers what each failure returns to a script.
 
 ## Still Stuck?
 

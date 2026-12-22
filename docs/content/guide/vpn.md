@@ -4,7 +4,7 @@ description = "Site-to-site tunnels, remote access, WireGuard peers, and VPN set
 weight = 6
 +++
 
-Unifly manages the full UniFi VPN surface: site-to-site tunnels, remote-access servers, WireGuard peers, client VPN profiles, live connections, and the site-level VPN feature toggles. The read-only inventory rides the Integration API; everything else is Session-backed, so an API key on UniFi OS or session credentials unlocks the whole surface.
+Unifly manages the full UniFi VPN surface: site-to-site tunnels, remote-access servers, WireGuard peers, client VPN profiles, live connections, and the site-level VPN feature toggles. The read-only inventory rides the Integration API; everything else is Session-backed, so an API key on UniFi OS covers the whole surface.
 
 {% mermaid() %}
 graph LR
@@ -38,8 +38,10 @@ end
 Start with the read-only views to see what exists:
 
 ```bash
-unifly vpn servers                    # VPN servers (Integration API)
-unifly vpn tunnels                    # Site-to-site tunnel inventory (Integration API)
+unifly vpn servers list               # VPN servers (Integration API)
+unifly vpn servers get <ID>
+unifly vpn tunnels list               # Site-to-site tunnel inventory (Integration API)
+unifly vpn tunnels get <ID>
 unifly vpn status                     # Live IPsec tunnel status (security associations)
 unifly vpn health                     # VPN subsystem health
 ```
@@ -70,11 +72,19 @@ A minimal IPsec payload names the peer, the pre-shared key, and the remote subne
 }
 ```
 
-The [examples/](https://github.com/hyperb1iss/unifly/tree/main/crates/unifly/skill/examples) directory in the repository has complete templates with the full cipher configuration.
+The [examples/](https://github.com/hyperb1iss/unifly/tree/main/crates/unifly/skill/examples) directory in the repository has complete templates with the full cipher configuration. You can also print one from the installed binary:
+
+```bash
+unifly skill examples vpn-site-to-site-ipsec.json > ipsec.json
+```
+
+{% warning(title="Deletes Run at Once") %}
+`unifly vpn` deletes a record without asking, and `connections restart` drops the connection without asking. Check the ID with `get` first.
+{% end %}
 
 ## Remote Access
 
-Remote-access servers (WireGuard, OpenVPN, Teleport) follow the same payload-driven CRUD, plus two OpenVPN helpers:
+Remote-access servers, such as WireGuard and OpenVPN, are created and updated from JSON files too, and OpenVPN has two helpers. Teleport is a toggle, covered under [settings](#magic-site-to-site-and-settings).
 
 ```bash
 unifly vpn remote-access list
@@ -87,7 +97,7 @@ unifly vpn remote-access suggest-port              # Free ports for a new OpenVP
 unifly vpn remote-access download-config <ID>      # Export an .ovpn client config
 ```
 
-`download-config` writes `<ID>.ovpn` in the current directory by default; pass `--path` to choose another location.
+`download-config` writes `<ID>.ovpn` in the current directory by default; `--path` takes a file name or an existing directory.
 
 ## WireGuard Peers
 
@@ -122,6 +132,7 @@ Client VPN profiles make the gateway dial out to another provider. Live connecti
 
 ```bash
 unifly vpn clients list                      # Configured client VPN profiles
+unifly vpn clients get <ID>
 unifly vpn clients create -F client.json
 unifly vpn clients update <ID> -F client.json
 unifly vpn clients delete <ID>
@@ -139,16 +150,18 @@ Magic site-to-site (Ubiquiti's auto-configured mesh between consoles) is read-on
 unifly vpn magic-site-to-site list
 unifly vpn magic-site-to-site get <ID>
 
-unifly vpn settings list                     # Teleport, OpenVPN, peer-to-peer, ...
+unifly vpn settings list
 unifly vpn settings get teleport
 unifly vpn settings set teleport --enabled true
 unifly vpn settings patch peer-to-peer -F payload.json
 ```
 
-`settings patch` accepts either a raw session setting body or the wrapper shape emitted by `settings get` (`{"key": ..., "enabled": ..., "fields": {...}}`), so a get-edit-patch round-trip works without reshaping.
+The setting keys are `teleport`, `magic-site-to-site-vpn`, `openvpn`, and `peer-to-peer`.
+
+`settings patch` accepts a raw setting body or the shape `settings get -o json` prints (`{"key": ..., "enabled": ..., "fields": {...}}`), so you can edit that output and send it back. From the second shape it sends only what is inside `fields`, so change `enabled` there. Delete any field that reads `***REDACTED***` first, or the update is refused.
 
 {% warning(title="Secrets Are Redacted") %}
-WireGuard private keys, IPsec pre-shared keys, and similar sensitive material are redacted in both `get` and `create` output. When you build an update payload from a `get`, reconstruct those fields explicitly if the controller requires them unchanged; a redacted placeholder is not a valid value.
+WireGuard private keys, IPsec pre-shared keys, and similar sensitive material are redacted in both `get` and `create` output. When you build an update from a `get`, replace each `***REDACTED***` with the real value or delete the field. A payload that still holds a placeholder is refused, and the error names the field.
 {% end %}
 
 ## Authentication

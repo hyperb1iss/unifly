@@ -37,13 +37,14 @@ with you once a fix is available.
 unifly is a CLI and TUI that communicates with UniFi Network controllers over HTTPS and manages
 network infrastructure. The primary security considerations include:
 
-- **Credential handling** — API keys, session cookies, and login credentials flow through the
-  tool and are stored via OS keyring or config files
-- **TLS communication** — connections to controllers support custom CA certificates and an
+- **Credential handling:** API keys and passwords are stored in the OS keyring, or in
+  `config.toml` if you choose plaintext. Session cookies are cached on disk in `~/.cache/unifly/`
+  (the local app data directory on Windows)
+- **TLS communication:** connections to controllers support custom CA certificates and an
   explicit "accept invalid" mode for self-signed certs
-- **Network configuration** — the tool can modify firewall rules, NAT policies, DNS settings,
+- **Network configuration:** the tool can modify firewall rules, NAT policies, DNS settings,
   ACLs, and other security-sensitive infrastructure
-- **Cloud API access** — Site Manager fleet operations authenticate against `api.ui.com`
+- **Cloud API access:** Site Manager fleet operations authenticate against `api.ui.com`
 
 We take all reports seriously. Vulnerabilities that could lead to credential exposure or
 unauthorized network configuration changes are treated as critical.

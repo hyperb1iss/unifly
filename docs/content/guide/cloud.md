@@ -20,7 +20,9 @@ CONN --> ONE["One console:<br/>Integration API commands"]
 
 ## Setup
 
-Create a Site Manager API key in your Ubiquiti account. If you normally set `UNIFI_URL` or `UNIFI_API_KEY` for a local controller, open a shell without those overrides first. Then run the wizard.
+You need a console running firmware 5.0.3 or newer and a Site Manager API key. To create the key, sign in to [unifi.ui.com](https://unifi.ui.com), open **Settings > API Keys**, and select **Create New API Key**. Copy it right away, because it is shown only once. A key from a personal account reaches the consoles you own. An organization key reaches every console in the organization.
+
+If you normally set `UNIFI_URL` or `UNIFI_API_KEY` for a local controller, open a shell without those overrides first. Then run the wizard.
 
 ```bash
 unifly config cloud-setup
@@ -96,11 +98,13 @@ unifly -p cloud cloud switch "Branch Office"
 
 ## What Stays Session-Only
 
-The connector proxies only the Integration API. Use a direct profile for these features.
+unifly sends only Integration API requests through the connector. Use a direct profile for these features.
 
 - `events list` / `events watch` and the TUI's live event stream
-- `stats` (historical reports) and DPI status/control
-- Device firmware upgrades, provisioning, and speedtests (`restart`, `adopt`, and `locate` go through the connector and do work)
+- `stats` (historical reports), alarms, and DPI status/control
+- Wi-Fi observability: `wifi neighbors`, `wifi channels`, `clients roams`, and `clients wifi`
+- DHCP reservations, guest authorization by client, and forgetting a client
+- Device firmware upgrades, provisioning, and speed tests (`restart`, `adopt`, `locate`, `remove`, and `port-cycle` go through the connector and do work)
 - Switch port configuration, firewall groups, NAT, site settings, and the Session-backed VPN surface
 - Admin management and backups
 

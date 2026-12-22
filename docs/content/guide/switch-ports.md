@@ -120,7 +120,7 @@ The round-trip is non-destructive: export, then re-apply the same file, and the 
 With `--with-clients`, the export prepends a comment line above each port recording what was observed on it:
 
 ```jsonc
-// last-seen 2026-08-05T17:20:00Z: aa:bb:cc:dd:ee:01 (Living Room AP, device)
+// last-seen 2026-08-05T17:20Z: aa:bb:cc:dd:ee:01 (Living Room AP, device)
 {
   "index": 3,
   "name": "ap-living-room",
@@ -131,13 +131,14 @@ With `--with-clients`, the export prepends a comment line above each port record
 Commit the export to git and re-export on a schedule to catch moved cables, swapped APs, or surprise devices. Every export stamps a fresh timestamp into each `// last-seen` marker, so strip the timestamps before diffing to see only real occupant changes:
 
 ```bash
-unifly devices ports-export <mac> --with-clients \
-  | sed -E 's|// last-seen [^:]+: |// occupant: |' > ports/<mac>.jsonc
-git diff ports/<mac>.jsonc
+mkdir -p ports
+unifly devices ports-export <SWITCH> --with-clients \
+  | sed -E 's|// last-seen [^ ]+ |// occupant: |' > ports/<SWITCH>.jsonc
+git diff ports/<SWITCH>.jsonc
 ```
 
 {% tip() %}
-The `// last-seen ` prefix (with a single trailing space) is a stable parse anchor if you script against the export.
+If you script against the export, match on the `// last-seen ` prefix, which always ends in a single space.
 {% end %}
 
 ## Authentication

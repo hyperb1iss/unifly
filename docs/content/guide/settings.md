@@ -11,7 +11,7 @@ unifly settings list                 # Summary of every settings section
 unifly settings get <KEY>            # One section in full
 unifly settings set <KEY> <FIELD> <VALUE>
 unifly settings set <KEY> --data '{"field": "value"}'
-unifly settings export               # Raw JSON dump of everything
+unifly settings export               # JSON dump of every section, secrets left out
 ```
 
 ## Discovering Sections
@@ -25,12 +25,12 @@ unifly settings get ips -o json
 ```
 
 {% tip() %}
-Fields prefixed with `x_` hold credentials and internal secrets. The table view shows them as `***`, and JSON or YAML output leaves them out entirely. Add `--with-secrets` when you actually need the real values.
+Fields prefixed with `x_` hold credentials and internal secrets. The table from `settings get` shows them as `***`; `settings list`, JSON, and YAML leave them out. Add `--with-secrets` when you need the real values.
 {% end %}
 
 ## Writing a Field
 
-`set` performs a read-modify-write: it fetches the current section, patches the one field you named, and PUTs the full section back. Values are parsed as booleans (`true`/`false`), then numbers, then fall back to strings.
+`set` fetches the current section, changes the one field you named, and sends the full section back. It does not ask for confirmation, but it refuses the `***` that tables print in place of a secret. Values are parsed as `true`, `false`, or `null`, then as numbers, and anything else is a string.
 
 ```bash
 unifly settings set dpi enabled true
@@ -43,15 +43,15 @@ For multiple fields at once, `--data` merges a JSON object into the section inst
 unifly settings set usg --data '{"mss_clamp": "auto", "broadcast_ping": false}'
 ```
 
-Because the PUT replaces the entire section, unifly strips the `_id`, `site_id`, and `key` metadata fields before sending, so the payload round-trips cleanly.
+The merge covers top-level fields only. A nested object or an array in `--data` replaces the current one whole, so start from the `settings get <KEY> -o json` output when you edit one. `--data` also accepts that output as is: unifly drops the `_id`, `site_id`, and `key` fields before sending.
 
 {% warning() %}
-Settings sections control controller-wide behavior — IPS modes, management access, guest portals. A wrong value can lock you out of a surface or disrupt clients. Read the section with `get` first, and prefer patching single fields over replaying large `--data` blobs.
+Settings sections control site-wide behavior such as IPS modes, management access, and guest portals. A wrong value can lock you out of a surface or disrupt clients. Read the section with `get` first, and prefer patching single fields over replaying large `--data` blobs.
 {% end %}
 
 ## Exporting Everything
 
-`settings export` dumps every section as JSON, regardless of the `--output` flag. Credential fields (`x_`-prefixed, at any depth) are left out by default, so the export is safe to commit for change tracking. A note on stderr says how many were removed.
+`settings export` dumps every section as JSON, regardless of the `--output` flag. Credential fields (`x_`-prefixed, at any depth) are left out by default, and a note on stderr says how many were removed. The filter goes by that prefix, so read an export through once before you commit it anywhere shared: a sensitive value in a field without the prefix stays in.
 
 ```bash
 # Snapshot for change tracking
@@ -70,7 +70,7 @@ Arrays are all or nothing, because their entries have no identity to match on. I
 
 ## Relationship to Other Commands
 
-Some commands are curated fronts over the same settings machinery: `dpi status|enable|disable` toggles the `dpi` section, and [`vpn settings`](@/guide/vpn.md#magic-site-to-site-and-settings) manages the VPN-related sections with friendlier names. `settings` is the general-purpose surface for everything else.
+Some commands are curated fronts over the same settings machinery: `dpi status`, `enable`, and `disable` read and toggle the `dpi` section, and [`vpn settings`](@/guide/vpn.md#magic-site-to-site-and-settings) manages the VPN-related sections with friendlier names. `settings` is the general-purpose surface for everything else.
 
 ## Next Steps
 

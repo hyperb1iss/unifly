@@ -23,9 +23,9 @@ Choose one setup path. A profile saves your connection settings under a name you
 
 ### Direct Connection
 
-On UniFi OS, create an API key under **Settings > Integrations** in UniFi Network.
+On UniFi OS, open UniFi Network on the console and go to **Settings > Control Plane > Integrations**. Some versions put **Integrations** directly in the sidebar. Select **Create New API Key** and copy the key right away, because UniFi shows it only once. The key has the same permissions as the admin who creates it.
 
-For guided setup, run `unifly tui` before creating a profile. The dashboard opens a wizard that tests your connection and lets you pick a site. Press `F1` for help at any step. After saving, skip to [First Commands](#first-commands).
+For guided setup, run `unifly tui` before creating a profile. The dashboard opens a wizard that asks for the auth method, address, and key, then tests the connection and lets you pick a site. UniFi consoles ship with a self-signed certificate, so if the test stops on the certificate, press `t` to turn verification off for this profile and retry. Press `F1` for help at any step. After saving, skip to [First Commands](#first-commands).
 
 If you prefer to stay in the CLI, run the local wizard instead.
 
@@ -36,11 +36,11 @@ unifly config init
 1. Name the profile. Enter the controller IP or hostname, or paste the local UniFi Network page URL. Both wizards add `https://` to a bare address.
 2. Keep certificate verification on if the controller has a trusted certificate. Answering yes to the self-signed certificate prompt skips verification. For a private CA, see [TLS setup](@/troubleshooting.md#tls-certificates).
 3. Choose **API Key** on UniFi OS and paste the key at the prompt. Keep the default OS keyring storage if available. If you don't have a key, use **Username/Password**. Choose **Hybrid** if you need both API key access and live events.
-4. If you have one site, try `default`. For another site, enter its internal reference. Make this your default profile if you want to use it without specifying its name.
+4. If you have one site, press Enter for `default`. For another site, enter its internal reference, which is the part after `/network/` in the UniFi Network page URL. Make this your default profile if you want to use it without specifying its name.
 
 ### Site Manager
 
-Create a **Site Manager API key** in your [Ubiquiti account](https://unifi.ui.com). A local controller key won't work here.
+Sign in to [unifi.ui.com](https://unifi.ui.com), open **Settings > API Keys**, and create a **Site Manager API key**. A local controller key won't work here.
 
 ```bash
 unifly config cloud-setup
@@ -88,7 +88,7 @@ unifly devices list -o plain         # IDs only, one per line (for xargs)
 Use `-o json` for automation and `-o plain | xargs` for batch operations:
 
 ```bash
-unifly clients list -o plain | xargs -n1 unifly clients get
+unifly clients list --all -o plain | xargs -n1 unifly clients get
 ```
 
 {% end %}
@@ -97,7 +97,7 @@ For examples that create or change a network, see the [CLI reference](@/referenc
 
 ## Launch the TUI
 
-For real-time monitoring, launch the terminal dashboard:
+To watch and manage the network in one place, launch the terminal dashboard:
 
 ```bash
 unifly tui                   # Default profile
