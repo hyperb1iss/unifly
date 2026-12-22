@@ -5,6 +5,7 @@ mod raw;
 mod settings;
 mod stats;
 mod system;
+pub(crate) mod unredacted;
 mod vpn;
 mod wifi;
 

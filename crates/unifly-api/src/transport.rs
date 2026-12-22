@@ -47,13 +47,16 @@ impl Default for TransportConfig {
     }
 }
 
+/// How unifly names itself to controllers and the cloud API.
+const USER_AGENT: &str = concat!("unifly/", env!("CARGO_PKG_VERSION"));
+
 impl TransportConfig {
     /// Build a `reqwest::Client` from this config.
     pub fn build_client(&self) -> Result<reqwest::Client, crate::error::Error> {
         ensure_crypto_provider();
         let mut builder = reqwest::Client::builder()
             .timeout(self.timeout)
-            .user_agent("unifly/0.1.0");
+            .user_agent(USER_AGENT);
 
         match &self.tls {
             TlsMode::System => {}
@@ -89,7 +92,7 @@ impl TransportConfig {
         ensure_crypto_provider();
         let mut builder = reqwest::Client::builder()
             .timeout(self.timeout)
-            .user_agent("unifly/0.1.0")
+            .user_agent(USER_AGENT)
             .default_headers(headers);
 
         match &self.tls {

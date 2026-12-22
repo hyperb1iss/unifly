@@ -1,4 +1,6 @@
 use crate::command::{Command, CommandResult};
+use crate::controller::session_queries::common::redact_sensitive_value;
+use crate::controller::session_queries::unredacted::ensure_unredacted;
 use crate::core_error::CoreError;
 use crate::model::EntityId;
 use serde::Serialize;
@@ -16,17 +18,17 @@ fn require_legacy_id(id: &EntityId) -> Result<&str, CoreError> {
 }
 
 fn serialize_body<T: Serialize>(value: T, label: &str) -> Result<serde_json::Value, CoreError> {
-    serde_json::to_value(value).map_err(|error| CoreError::ValidationFailed {
+    let body = serde_json::to_value(value).map_err(|error| CoreError::ValidationFailed {
         message: format!("invalid {label} payload: {error}"),
-    })
+    })?;
+    ensure_unredacted(&body)?;
+    Ok(body)
 }
 
 /// Wrap the first created session record (secrets redacted) as a result.
 fn created_record_result(records: &[serde_json::Value]) -> CommandResult {
     records.first().map_or(CommandResult::Ok, |record| {
-        CommandResult::Json(
-            crate::controller::session_queries::common::redact_sensitive_value(record),
-        )
+        CommandResult::Json(redact_sensitive_value(record))
     })
 }
 

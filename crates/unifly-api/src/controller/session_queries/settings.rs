@@ -4,6 +4,7 @@ use crate::core_error::CoreError;
 use crate::model::VpnSetting;
 
 use super::common::redact_sensitive_value;
+use super::unredacted::ensure_unredacted;
 
 const VPN_SETTING_KEYS: &[&str] = &[
     "teleport",
@@ -47,6 +48,7 @@ impl Controller {
                 identifier: key.into(),
             });
         }
+        ensure_unredacted(body)?;
 
         let session = self.inner.session_client.lock().await.clone();
         let session = require_session(session.as_ref())?;
@@ -77,6 +79,7 @@ impl Controller {
         key: &str,
         body: &serde_json::Value,
     ) -> Result<(), CoreError> {
+        ensure_unredacted(body)?;
         let session = self.inner.session_client.lock().await.clone();
         let session = require_session(session.as_ref())?;
         session.set_site_setting(key, body).await?;

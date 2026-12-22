@@ -4,26 +4,49 @@
 [![Documentation](https://docs.rs/unifly-api/badge.svg)](https://docs.rs/unifly-api)
 [![License](https://img.shields.io/crates/l/unifly-api.svg)](https://github.com/hyperb1iss/unifly/blob/main/LICENSE)
 
-Async Rust client for UniFi controller APIs.
+Async Rust client, reactive data layer, and domain model for UniFi controller APIs. This is the engine behind the [unifly](https://github.com/hyperb1iss/unifly) CLI and TUI.
 
 ## Overview
 
-`unifly-api` provides the HTTP transport layer for communicating with Ubiquiti UniFi Network controllers. It supports two distinct API surfaces:
+`unifly-api` talks to Ubiquiti UniFi Network controllers over three APIs:
 
-- **Integration API**: RESTful OpenAPI-based interface authenticated via `X-API-KEY` header. Primary surface for CRUD operations on devices, clients, networks, firewall rules, and other managed entities.
-- **Session API**: Session-cookie + CSRF authenticated endpoints under `/proxy/network/api/` and `/proxy/network/v2/api/`, plus `X-API-KEY` on UniFi OS session HTTP. Covers events, traffic stats, Wi-Fi observability, DPI, admin users, system info, switch port management, firewall groups, site settings, and the WebSocket event stream.
+- **Integration API** (`IntegrationClient`): the documented REST interface, authenticated with an `X-API-KEY` header. It covers devices, clients, networks, WiFi, firewall, ACL, DNS, hotspot, and VPN inventory.
+- **Session API** (`SessionClient`): the controller's own `/api/` and `/v2/api/` routes, authenticated by a login cookie and CSRF token, or by the API key on UniFi OS. It covers events, statistics, WiFi observability, DPI, NAT, switch ports, firewall groups, site settings, admins, and the WebSocket event stream (which always needs the cookie).
+- **Site Manager API** (`SiteManagerClient`): Ubiquiti's cloud API for every console on an account.
 
-Both clients share a common `TransportConfig` for reqwest-based HTTP transport with configurable TLS verification (system CA, custom PEM, or danger-accept for self-signed controllers) and timeout settings.
+`Controller` sits on top of the first two. It logs in, merges both APIs into one model, refreshes in the background, streams changes, and routes writes.
 
-## Features
+The clients share a `TransportConfig` with the TLS mode (system CA, custom PEM, or accept-any) and the timeout. **The default accepts any certificate**, because most consoles ship a self-signed one. Set `TlsMode::System` or `TlsMode::CustomCa` when you can verify the console.
 
-- Integration API client with API key authentication
-- Session API client with cookie + CSRF token handling
-- WebSocket event stream with auto-reconnect
-- Configurable TLS modes (system CA, custom CA bundle, danger-accept-invalid)
-- Async/await with `tokio` runtime
-- Comprehensive error types with context
-- Support for UniFi OS and standalone controller platforms
+Needs Rust 1.94 and a `tokio` runtime. The optional `demo` feature adds `Controller::demo`, a synthetic offline fleet for tests and examples.
+
+## Quick Example
+
+```rust
+use secrecy::SecretString;
+use unifly_api::{AuthCredentials, Controller, ControllerConfig, TlsVerification};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let controller = Controller::new(ControllerConfig {
+        url: "https://192.168.1.1".parse()?,
+        auth: AuthCredentials::ApiKey(SecretString::from("your-api-key")),
+        // For a console with a self-signed certificate.
+        tls: TlsVerification::DangerAcceptInvalid,
+        ..Default::default()
+    });
+    controller.connect().await?;
+
+    for device in controller.devices_snapshot().iter() {
+        println!("{}", device.name.as_deref().unwrap_or("unnamed"));
+    }
+
+    controller.disconnect().await;
+    Ok(())
+}
+```
+
+The [library guide](https://hyperb1iss.github.io/unifly/reference/library/) shows the lower-level clients, subscriptions, writes, and the demo fleet. The full API is on [docs.rs](https://docs.rs/unifly-api).
 
 ## Migrating from 0.16
 
@@ -61,34 +84,7 @@ The store reports data age as `Option<SignedDuration>`. To get a nonnegative
 `std::time::Duration`, use
 `store.data_age().and_then(|age| std::time::Duration::try_from(age).ok())`.
 
-## Quick Example
-
-```rust
-use unifly_api::{IntegrationClient, TransportConfig, TlsMode, ControllerPlatform};
-use secrecy::SecretString;
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Configure transport with TLS verification disabled (for self-signed certs)
-    let transport = TransportConfig::new(TlsMode::DangerAcceptInvalid);
-
-    // Create Integration API client
-    let client = IntegrationClient::from_api_key(
-        "https://192.168.1.1",
-        &SecretString::from("your-api-key"),
-        &transport,
-        ControllerPlatform::UnifiOs,
-    )?;
-
-    // Fetch devices from the default site
-    let devices = client.list_devices("default").await?;
-    println!("Found {} devices", devices.len());
-
-    Ok(())
-}
-```
-
-This crate also includes the high-level `Controller` with reactive `DataStore` and `EntityStream` for automatic data merging and live subscriptions. See the [docs](https://docs.rs/unifly-api) for the full API.
+The library guide covers [earlier versions](https://hyperb1iss.github.io/unifly/reference/library/#migrating).
 
 ## License
 

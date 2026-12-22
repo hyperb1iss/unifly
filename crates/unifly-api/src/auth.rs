@@ -27,7 +27,7 @@ pub enum Credentials {
     Session { cookie_jar: Arc<Jar> },
 
     /// Local API key for the Integration API.
-    /// Generated at: Network > Settings > Control Plane > Integrations.
+    /// Generated at: Settings > Control Plane > Integrations.
     ApiKey { key: SecretString },
 
     /// Cloud API key for Site Manager + Cloud Connector.

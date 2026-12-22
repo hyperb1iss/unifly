@@ -1,3 +1,6 @@
+/// What a secret reads as once redacted.
+pub(super) const REDACTED: &str = "***REDACTED***";
+
 pub(crate) fn redact_sensitive_value(value: &serde_json::Value) -> serde_json::Value {
     match value {
         serde_json::Value::Object(map) => serde_json::Value::Object(
@@ -6,7 +9,7 @@ pub(crate) fn redact_sensitive_value(value: &serde_json::Value) -> serde_json::V
                     (
                         key.clone(),
                         if should_redact_field(key) {
-                            serde_json::Value::String("***REDACTED***".into())
+                            serde_json::Value::String(REDACTED.into())
                         } else {
                             redact_sensitive_value(value)
                         },

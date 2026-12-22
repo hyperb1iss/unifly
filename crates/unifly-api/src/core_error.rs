@@ -1,6 +1,6 @@
 // ── Core error types ──
 //
-// User-facing errors from unifly-core. These are NOT API-specific --
+// User-facing errors. These are NOT API-specific --
 // consumers never see HTTP status codes or JSON parse failures directly.
 // The `From<crate::error::Error>` impl translates transport-layer errors
 // into domain-appropriate variants.

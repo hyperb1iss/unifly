@@ -12,6 +12,9 @@ categories = ["api-bindings", "network-programming"]
 readme = "README.md"
 documentation = "https://docs.rs/unifly-api"
 
+[package.metadata.docs.rs]
+all-features = true
+
 [lints]
 workspace = true
 

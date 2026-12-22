@@ -143,7 +143,7 @@ impl Controller {
                 // Resolve site UUID from Integration API.
                 // A 404 here usually means the controller doesn't expose
                 // the Integration API (older or self-hosted UNA without
-                // Settings > Integrations). Surface a targeted hint.
+                // Settings > Control Plane > Integrations). Surface a targeted hint.
                 let resolved = resolve_site(&integration, &config.site)
                     .await
                     .map_err(|e| match &e {
@@ -154,9 +154,9 @@ impl Controller {
                             CoreError::Unsupported {
                                 operation: "API-key authentication".into(),
                                 required: "a controller with the Integration API \
-                                     (Settings > Integrations).\n\
+                                     (Settings > Control Plane > Integrations).\n\
                                      For older UniFi Network Application installs, \
-                                     use --username/--password instead"
+                                     sign in with a username and password instead"
                                     .into(),
                             }
                         }
@@ -249,9 +249,9 @@ impl Controller {
                             CoreError::Unsupported {
                                 operation: "API-key authentication".into(),
                                 required: "a controller with the Integration API \
-                                     (Settings > Integrations).\n\
+                                     (Settings > Control Plane > Integrations).\n\
                                      For older UniFi Network Application installs, \
-                                     use --username/--password instead"
+                                     sign in with a username and password instead"
                                     .into(),
                             }
                         }

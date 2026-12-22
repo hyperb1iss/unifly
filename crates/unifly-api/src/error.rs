@@ -6,7 +6,7 @@ use thiserror::Error;
 ///
 /// Covers every failure mode across all API surfaces:
 /// authentication, transport, Integration API, Session API, WebSocket, and cloud.
-/// `unifly-core` maps these into user-facing diagnostics.
+/// [`CoreError`](crate::CoreError) maps these into user-facing diagnostics.
 #[derive(Debug, Error)]
 pub enum Error {
     // ── Authentication ──────────────────────────────────────────────

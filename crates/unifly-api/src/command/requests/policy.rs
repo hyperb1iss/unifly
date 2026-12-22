@@ -297,6 +297,7 @@ impl UpdateFirewallPolicyRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateFirewallZoneRequest {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -306,6 +307,7 @@ pub struct CreateFirewallZoneRequest {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateFirewallZoneRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -318,6 +320,7 @@ pub struct UpdateFirewallZoneRequest {
 // ── NAT Policy ──────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateNatPolicyRequest {
     pub name: String,
     /// masquerade | source | destination
@@ -347,6 +350,7 @@ pub struct CreateNatPolicyRequest {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateNatPolicyRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -385,6 +389,7 @@ pub struct UpdateNatPolicyRequest {
 use crate::model::FirewallGroupType;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateFirewallGroupRequest {
     pub name: String,
     /// Group type. Required from `--from-file`; the CLI flag path always
@@ -400,6 +405,7 @@ pub struct CreateFirewallGroupRequest {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateFirewallGroupRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
