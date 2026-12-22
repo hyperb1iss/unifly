@@ -15,18 +15,24 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-unifly-api = "0.10"
+unifly-api = "0.17"
 secrecy = "0.10"
 tokio = { version = "1", features = ["full"] }
 ```
 
-## Low-Level API Access
+The crate needs Rust 1.94 or newer. Its one optional feature, `demo`, adds the [offline demo fleet](#develop-without-a-controller).
 
-Talk directly to the controller with the `IntegrationClient`:
+{% warning(title="TLS verification is off by default") %}
+`TransportConfig::default()` and `ControllerConfig::default()` accept any certificate, because most consoles ship a self-signed one. The CLI turns verification on for its own connections; in your code, set `TlsMode::System` or `TlsMode::CustomCa(path)` (`TlsVerification` for the `Controller`) whenever the console has a certificate you can verify.
+{% end %}
+
+## Integration API Client
+
+`IntegrationClient` maps one method to each REST endpoint. List calls are paged and take a site UUID, so start from the site list:
 
 ```rust
-use unifly_api::{IntegrationClient, TransportConfig, TlsMode, ControllerPlatform};
 use secrecy::SecretString;
+use unifly_api::{ControllerPlatform, IntegrationClient, TlsMode, TransportConfig};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -41,25 +47,63 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ControllerPlatform::UnifiOs,
     )?;
 
-    // list_devices takes (site_uuid, offset, limit)
-    let site_id = uuid::Uuid::parse_str("your-site-uuid")?;
-    let page = client.list_devices(&site_id, 0, 50).await?;
-    println!("Found {} devices", page.data.len());
+    let sites = client.list_sites(0, 50).await?;
+    let site = sites.data.first().ok_or("this key can see no sites")?;
+
+    // One page: site UUID, offset, limit.
+    let page = client.list_devices(&site.id, 0, 50).await?;
+    println!("{} of {} devices", page.data.len(), page.total_count);
+
+    // Every page.
+    let devices = client
+        .paginate_all(200, |offset, limit| {
+            client.list_devices(&site.id, offset, limit)
+        })
+        .await?;
+    println!("{} devices in total", devices.len());
     Ok(())
 }
 ```
 
-The `IntegrationClient` gives you direct control over individual API calls. Use it when you need to target specific endpoints or build custom query patterns.
+A record the models cannot decode is dropped from the page with a `tracing` warning. Compare `data.len()` with `count` when a partial page would mislead you.
 
-For Session API access (events, stats, device commands), use `SessionClient` with cookie/CSRF auth instead.
+## Session API Client
+
+`SessionClient` covers what the Integration API leaves out: events, statistics, device commands, switch ports, and site settings. With a username and password:
+
+```rust
+use secrecy::SecretString;
+use unifly_api::{SessionClient, TransportConfig};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let url = "https://192.168.1.1".parse()?;
+    let transport = TransportConfig::default();
+    let platform = SessionClient::detect_platform_with_transport(&url, &transport).await?;
+
+    // "default" is the site's internal reference, not its display name.
+    let client = SessionClient::new(url, "default".into(), platform, &transport)?;
+    client
+        .login("admin", &SecretString::from("your-password"), None)
+        .await?;
+
+    for device in client.list_devices().await? {
+        println!("{} {}", device.mac, device.name.unwrap_or_default());
+    }
+    client.logout().await?;
+    Ok(())
+}
+```
+
+The third argument to `login` is a TOTP code for accounts with MFA. On UniFi OS an API key also works for these HTTP routes; the `Controller` sets that up for you.
 
 ## High-Level Controller
 
-The `Controller` manages both APIs, background refresh, WebSocket events, and data merging:
+`Controller` manages both APIs, background refresh, WebSocket events, and data merging:
 
 ```rust
-use unifly_api::{Controller, ControllerConfig, AuthCredentials, TlsVerification};
 use secrecy::SecretString;
+use unifly_api::{AuthCredentials, Controller, ControllerConfig, TlsVerification};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -67,43 +111,106 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         url: "https://192.168.1.1".parse()?,
         auth: AuthCredentials::ApiKey(SecretString::from("your-api-key")),
         tls: TlsVerification::DangerAcceptInvalid,
+        refresh_interval_secs: 30,
         ..Default::default()
     };
     let controller = Controller::new(config);
     controller.connect().await?;
 
-    // Snapshot: get current data immediately
+    // What a hybrid login or a cloud connection could not reach.
+    for warning in controller.take_warnings().await {
+        eprintln!("{warning}");
+    }
+
+    // Snapshot: the data as of now.
     let devices = controller.devices_snapshot();
     println!("Found {} devices", devices.len());
 
-    // Reactive subscription: notified when data changes
+    // Subscription: a new snapshot each time the collection changes.
     let mut stream = controller.devices();
     while let Some(updated) = stream.changed().await {
-        println!("Device count updated: {}", updated.len());
+        println!("{} devices", updated.len());
     }
 
     Ok(())
 }
 ```
 
-### When to Use Which
+`changed()` returns `None` only once every clone of the controller is gone. A disconnect does not end the loop, so watch `controller.connection_state()` if you need to react to one.
 
-| Approach                | Use Case                                                                 |
-| ----------------------- | ------------------------------------------------------------------------ |
-| `IntegrationClient`     | Direct REST calls, custom query patterns, Integration API only           |
-| `SessionClient`         | Events, stats, device commands, Session API only                         |
-| `Controller`            | Full lifecycle with both APIs, automatic refresh, reactive subscriptions |
-| `Controller::oneshot()` | Single CLI-style fetch with no background tasks                          |
+### Writes
+
+Send a `Command` through `execute`. It fails with `CoreError::ControllerDisconnected` when no connection is up:
+
+```rust
+use unifly_api::{Command, Controller, CoreError, MacAddress};
+
+async fn flash_led(controller: &Controller, mac: &str) -> Result<(), CoreError> {
+    controller
+        .execute(Command::LocateDevice {
+            mac: MacAddress::new(mac),
+            enable: true,
+        })
+        .await?;
+    // The store shows a change after the next refresh. Ask for one now:
+    controller.full_refresh().await
+}
+```
+
+For ACL rules and firewall policies, `preview_acl_update` and `preview_firewall_policy_update` (and the matching `_create` methods) return the request that would be sent, without sending it.
+
+### Develop Without a Controller
+
+With the `demo` feature, `Controller::demo` serves a synthetic fleet offline. The same seed always builds the same fleet, which suits tests and examples:
+
+```toml
+unifly-api = { version = "0.17", features = ["demo"] }
+```
+
+```rust
+use unifly_api::{Controller, DemoFleetOptions};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let controller = Controller::demo(DemoFleetOptions::with_seed(42));
+    controller.connect().await?;
+    for device in controller.devices_snapshot().iter() {
+        println!("{}", device.name.as_deref().unwrap_or("unnamed"));
+    }
+    controller.disconnect().await;
+    Ok(())
+}
+```
+
+## Which Type to Use
+
+| Type                | Use it for                                                                  |
+| ------------------- | --------------------------------------------------------------------------- |
+| `Controller`        | Apps that read merged data from both APIs, subscribe to changes, or write   |
+| `IntegrationClient` | Direct calls to single REST endpoints with an API key                       |
+| `SessionClient`     | Direct calls to events, statistics, device commands, ports, and settings    |
+| `SiteManagerClient` | Account-wide reads from Ubiquiti's cloud: consoles, sites, ISP data, SD-WAN |
+
+A `Controller` can connect in four ways:
+
+| Method                  | Loads at connect      | Keeps running                                                       |
+| ----------------------- | --------------------- | ------------------------------------------------------------------- |
+| `connect()`             | Everything            | Refresh every `refresh_interval_secs` (300 by default), live events |
+| `connect_inventory()`   | Everything but events | The same                                                            |
+| `connect_lightweight()` | Nothing               | The same; the store stays empty until the first refresh             |
+| `Controller::oneshot()` | Everything            | Nothing: it runs your closure, then disconnects                     |
+
+Set `refresh_interval_secs: 0` and `websocket_enabled: false` to turn the background work off. Live events need a cookie session (`Credentials` or `Hybrid`). With an API key alone, the controller polls device statistics every `polling_interval_secs` (10 by default) instead.
 
 ## Architecture
 
 {% mermaid() %}
 graph TD
 subgraph "unifly-api"
-IC["IntegrationClient<br/><i>REST + API Key</i>"]
-SC["SessionClient<br/><i>Cookie + CSRF</i>"]
-WS["WebSocket<br/><i>Live Events</i>"]
-CTRL["Controller<br/><i>Lifecycle + Routing</i>"]
+IC["IntegrationClient<br/><i>REST + API key</i>"]
+SC["SessionClient<br/><i>Cookie + CSRF, or API key</i>"]
+WS["WebSocket<br/><i>Live events and device stats</i>"]
+CTRL["Controller<br/><i>Lifecycle + routing</i>"]
 DS["DataStore<br/><i>DashMap + watch</i>"]
 end
 
@@ -113,85 +220,71 @@ end
     IC --> DS
     SC --> DS
     WS --> DS
-    DS --> ES["EntityStream&lt;T&gt;<br/><i>Reactive subscriptions</i>"]
+    DS --> ES["EntityStream<br/><i>Reactive subscriptions</i>"]
 
 {% end %}
 
-| Type              | Purpose                                                                                                                                  |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `Controller`      | Main entry point. Wraps `Arc<ControllerInner>` for cheap cloning across async tasks                                                      |
-| `DataStore`       | Entity storage. `DashMap` + `watch` channels for lock-free reactive updates                                                              |
-| `EntityStream<T>` | Reactive subscription. `current()` for a snapshot, `changed()` to await the next update (returns `None` when the controller disconnects) |
-| `EntityId`        | Dual-identity enum: `Uuid(Uuid)` for Integration API or `Legacy(String)` for Session API                                                 |
-| `AuthCredentials` | Auth mode: `ApiKey`, `Credentials`, `Hybrid`, or `Cloud` variants                                                                        |
+| Type              | Purpose                                                                                                                                        |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Controller`      | Main entry point. Clones share one connection, so pass it to as many tasks as you like                                                         |
+| `DataStore`       | Entity storage. `DashMap` for lookups, `watch` channels for updates                                                                            |
+| `EntityStream<T>` | Subscription. `current()` is the last snapshot this stream returned, `latest()` the newest one, and `changed()` waits for the next             |
+| `EntityId`        | `Uuid(Uuid)` for Integration API records, `Legacy(String)` for Session API records                                                             |
+| `AuthCredentials` | `ApiKey`, `Credentials`, `Hybrid`, or `Cloud`                                                                                                  |
+| `CoreError`       | What `Controller` methods return. The direct clients return the lower-level `Error`, whose `is_transient()` says whether a retry is worthwhile |
 
-## Connection Modes
+[docs.rs/unifly-api](https://docs.rs/unifly-api) has every type and method.
 
-| Mode                    | Use Case                       | Background Tasks                                 |
-| ----------------------- | ------------------------------ | ------------------------------------------------ |
-| `Controller::connect()` | Long-lived apps (TUI, daemons) | Refresh loop (10s), WebSocket, command processor |
-| `Controller::oneshot()` | Fire-and-forget (CLI commands) | None. Single fetch, then done                    |
+## Migrating
 
-## Fallible DNS Conversion
+Each section covers the breaking changes of one release. Work through every one between your version and the one you are moving to.
 
-Converting a raw Integration DNS response into a `DnsPolicy` is fallible. The `TryFrom<DnsPolicyResponse>` impl returns an `UnrecognizedDnsRecordType` error carrying the offending type token when the controller reports a record type the library doesn't model, instead of silently mislabeling it:
+### To 0.17
+
+ACL requests, firewall filter edits, and timestamps changed. The [crate README](https://github.com/hyperb1iss/unifly/blob/main/crates/unifly-api/README.md#migrating-from-016) has the full guide.
+
+### To 0.16
+
+- `UpdateNetworkRequest` gains `ipv6_wan_id`. Leave it `None` to use the site's only delegating WAN.
+- `Client` gains `link_last_observed_at`, and the Integration API's `ClientResponse` gains `uplink_device_id`. Use `None` for unknown values when you build either type.
+
+### To 0.14
+
+- `hidden`, `client_isolation`, `band_steering`, `mlo_enabled`, and `fast_roaming` on `WifiBroadcast` are `Option<bool>`. They stay `None` until the broadcast's detail is read, because the controller's list does not carry them.
+- `FirewallPolicyPatch` loses `enabled`. Enable or disable a policy with a full `UpdateFirewallPolicyRequest`.
+- `IntegrationClient::delete_network` takes a `force` argument.
+- `Command::SetClientFixedIp` takes an optional `network_id`. `None` picks the network whose subnet holds the address.
+- Struct literals need the new `EventHistoryQuery::until`, `DhcpConfig::relay_servers`, `AclRuleResponse::extra`, and `AclRuleCreateUpdate::extra` fields.
+- `ConnectionState::Reconnecting` can appear on a connected controller, from the second failed refresh in a row. The clients stay installed and commands still run.
+
+### To 0.13
+
+- **NAT.** Five Integration methods for the unsupported `firewall/nat` route are gone. Use the Session client's `list_nat_rules`, `create_nat_rule`, `update_nat_rule`, and `delete_nat_rule`, or the matching controller commands. To read one rule, pick it out of the list by ID.
+- **Sites.** `SessionClient::create_site(name)` and `Command::CreateSite { name }` take one display name, and the controller generates the internal reference. Deletion accepts an internal reference or a Session site ID. An Integration site UUID is a different identifier and works for neither.
+- **Networks.** `CreateNetworkRequest` gains `device_id`: the owning switch's Integration UUID for a switch-managed network, `None` otherwise. Gateway- and switch-managed networks need an IPv4 host and prefix in `subnet`, even with DHCP off. DHCP needs both range bounds, in ascending order.
+- **Statistics.** Network 11 reports return the controller's native buckets, partial ones included. Divide by each bucket's `duration` (milliseconds) to get a rate. `daily` means 8-hour buckets on Network 11. `get_device_stats_in_range` and `get_client_stats_in_range` take explicit Unix-millisecond bounds.
+- **Events.** `Event::ssid` carries the wireless name. If you redact event messages, map this field before you replace SSID text in the message.
+- **Firewall filters.** The source and destination filter enums gain VPN server, site-to-site tunnel, and IPv6 interface-identifier variants, so exhaustive matches need new arms. A policy update is rejected when it would lose a filter the library cannot represent: replace that filter explicitly, or use a policy patch for the fields it supports. A MAC selector nested in a network or IP-address filter is a single string; a standalone MAC-address filter keeps its list. Domain and IP-range filters serialize as `DOMAINS` and `IP_ADDRESS_RANGE`.
+
+### To 0.11
+
+- `SessionDevice`, `SessionClientEntry`, and `SessionUserEntry` lose their flattened `extra` map. Call `SessionClient::get_device_raw` for the full device record.
+- `ControllerConfig` gains `totp_provider`, a closure that returns a current TOTP code for each login. Set it to `None` or use `..Default::default()`.
+- WebSocket connections take a `CookieProvider` closure in place of a fixed cookie string.
+
+### To 0.10
+
+Converting a raw Integration DNS response into a `DnsPolicy` can fail. `TryFrom` replaces the old `From` impl and returns `UnrecognizedDnsRecordType`, with the offending token, for a record type the library does not model:
 
 ```rust
+use unifly_api::integration_types::DnsPolicyResponse;
 use unifly_api::model::DnsPolicy;
+use unifly_api::model::dns::UnrecognizedDnsRecordType;
 
-let policy = DnsPolicy::try_from(response)?; // Err(UnrecognizedDnsRecordType) on unknown types
+fn convert(response: DnsPolicyResponse) -> Result<DnsPolicy, UnrecognizedDnsRecordType> {
+    DnsPolicy::try_from(response)
+}
 ```
-
-{% warning(title="Upgrading from 0.9") %}
-The infallible `From<DnsPolicyResponse> for DnsPolicy` impl is replaced by this `TryFrom`. It is the only breaking change in the 0.10 API for library consumers: switch call sites to `try_from` / `try_into` and handle (or propagate) the error.
-{% end %}
-
-## Full Documentation
-
-See [docs.rs/unifly-api](https://docs.rs/unifly-api) for the complete API reference with all types, methods, and examples.
-
-## Migrating to 0.13
-
-The Integration client follows Network API 11.0.97. Five methods for the
-unsupported `firewall/nat` route have been removed. Use the Session client's
-`list_nat_rules`, `create_nat_rule`, `update_nat_rule`, and `delete_nat_rule`
-methods, or the corresponding controller commands. To read one NAT rule,
-select its ID from the Session inventory.
-
-Site creation takes one display name: `SessionClient::create_site(name)`
-and `Command::CreateSite { name }`. The controller generates the internal
-site reference. Site deletion resolves an internal reference or Session
-site ID, then sends the Session ID to the controller. Integration site IDs
-are a different identifier and cannot replace Session IDs.
-
-`CreateNetworkRequest` gains an optional `device_id`. Set it to the owning
-Integration device UUID for switch-managed networks and `None` otherwise.
-Gateway- and switch-managed creation require an IPv4 host/prefix in `subnet`,
-even with DHCP disabled. DHCP creation requires both valid IPv4 range bounds
-in ascending order.
-
-Device and client statistics have `get_device_stats_in_range` and
-`get_client_stats_in_range` methods for explicit Unix-millisecond bounds.
-The existing methods retain their default windows. Modern reports return
-native buckets with `duration` in milliseconds, including partial buckets;
-use that duration when calculating rates. The `daily` interval uses native
-8-hour buckets on Network 11. Monthly requests retain monthly resolution
-and filter returned buckets against the original requested window.
-
-The optional `Event::ssid` field preserves wireless identity through event
-conversion, including legacy logs, modern system logs, and WebSocket events.
-Consumers that redact event messages should map this field before replacing
-SSID text in the message.
-
-The source and destination firewall filter enums add VPN server, site-to-site
-VPN tunnel, and IPv6 interface-identifier variants. Update exhaustive matches
-when upgrading. Policy updates reject an untouched filter that cannot be
-represented without losing its body; replace that filter explicitly or use
-a partial policy patch for supported fields.
-Nested MAC selectors on network and IP-address filters are single strings,
-as the controller returns them. Standalone MAC-address filters retain their
-list shape. Domain and IP-range filters serialize the canonical `DOMAINS`
-and `IP_ADDRESS_RANGE` discriminators.
 
 ## Next Steps
 

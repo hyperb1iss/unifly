@@ -6,67 +6,61 @@ weight = 1
 
 ## unifly-api
 
-**Role:** Library: transport, business logic, and domain model.
-
-Published on [crates.io](https://crates.io/crates/unifly-api). The engine powering everything:
+The library: transport, business logic, and domain model. Published on [crates.io](https://crates.io/crates/unifly-api) for use in other tools; see the [library guide](@/reference/library.md).
 
 ### Transport Layer
 
-- **Integration API client**: RESTful endpoints with API key authentication
-- **Session API client**: Session-based with cookie and CSRF token handling
-- **Site Manager client**: Ubiquiti cloud fleet API (`api.ui.com`) with API key authentication
-- **WebSocket client**: Real-time event streaming
-- **TLS**: Custom `rustls` configuration for self-signed certificates
+- **Integration API client**: REST endpoints with API key authentication
+- **Session API client**: cookie and CSRF token, or the API key on UniFi OS
+- **Site Manager client**: Ubiquiti's cloud fleet API (`api.ui.com`) with a cloud API key
+- **WebSocket client**: live events and device statistics
 
-Key design decisions:
+Design decisions:
 
-- Uses `reqwest` with cookie jar for session management
-- CSRF tokens captured from login response, rotated via `X-Updated-CSRF-Token` header
-- WebSocket reconnection handled at the transport level
+- One `TransportConfig` sets the TLS mode (system CA, custom PEM, or accept-any) and the timeout for every client.
+- CSRF tokens are captured at login and replaced whenever a response carries a new one.
+- The WebSocket client reconnects on its own, with a backoff from 1 to 30 seconds.
 
 ### Domain Layer
 
-- **Controller**: Lifecycle management (connect, authenticate, fetch, disconnect)
-- **DataStore**: `DashMap`-based entity storage with `tokio::watch` channels
-- **Entity models**: Strongly-typed Rust structs for all 20+ UniFi resource types
-- **Background tasks**: Periodic refresh (10s in TUI, configurable) and command processing
-- **Data merging**: Integration API + Session API data combined per entity
+- **Controller**: connects, authenticates, refreshes, and runs commands
+- **DataStore**: 14 entity collections plus site health
+- **Entity models**: one Rust type per UniFi resource, whichever API it came from
+- **Data merging**: Integration and Session records combined per client, device, and network
 
-Provides two connection modes:
-
-- `Controller::connect()`: Full lifecycle with background refresh and WebSocket events
-- `Controller::oneshot()`: Fire-and-forget for CLI commands (no background tasks)
+`Controller::connect()` keeps a connection open with background refresh and live events. `Controller::connect_inventory()` and `Controller::connect_lightweight()` load less up front, and `Controller::oneshot()` runs one closure and disconnects. The [library guide](@/reference/library.md#which-type-to-use) compares them.
 
 ## unifly
 
-**Role:** Single binary and configuration.
+The binary and everything that touches the user's machine. Three features select what is compiled in, all on by default:
 
-Produces one binary with feature-gated capabilities (`cli`, `tui`, and
-`tui-graphics` features). The default feature set includes `cli` and `tui`;
-graphics-protocol charts are opt-in with `tui-graphics`.
+| Feature        | Adds                                                                |
+| -------------- | ------------------------------------------------------------------- |
+| `cli`          | Commands, output formats, the setup wizards, and the demo fleet     |
+| `tui`          | `unifly tui` (includes `cli`)                                       |
+| `tui-graphics` | Pixel charts on terminals with a graphics protocol (includes `tui`) |
 
 ### CLI (`unifly`)
 
-- **clap-derived** command tree with 31 top-level commands
-- **Output formatting**: Table, JSON, YAML, plain text via `tabled`
-- **Shell completions**: Bash, Zsh, Fish via `clap_complete`
-- **Man pages**: Generated at build time via `clap_mangen`
+- **Command tree**: 31 top-level commands, derived with `clap`
+- **Output formats**: table, JSON, compact JSON, YAML, and plain text
+- **Shell completions**: Bash, Elvish, Fish, PowerShell, and Zsh via `clap_complete`
+- **Setup wizards**: `config init` and `config cloud-setup`, with `dialoguer`
 
 ### TUI (`unifly tui`)
 
-Real-time dashboard built with `ratatui`:
+A dashboard built with `ratatui`:
 
-- **11 screens**: Dashboard, Devices, Clients, Networks, Firewall, Topology, Events, Stats, WiFi, Settings, Onboarding
-- **Data bridge**: Translates `Controller` events into TUI actions
-- **SilkCircuit theme**: Opaline-powered color palette with the project's visual identity
-- **Octant charts**: High-density terminal-native charts with truecolor gradients
-- **Optional pixel charts**: Graphics-protocol charts behind `tui-graphics`
-- **Reactive rendering**: Only re-renders on data changes via `EntityStream` subscriptions
+- **11 screens**: Dashboard, Devices, Clients, Networks, Firewall, Topology, Events, Stats, and WiFi in the tab bar, plus Settings and the setup wizard
+- **Data bridge**: turns `Controller` streams into TUI actions
+- **Themes**: `opaline`, with SilkCircuit as the default palette
+- **Charts**: octant characters everywhere, pixels where the terminal supports them
+- **Rendering**: a frame is drawn when something changed or an effect is running, not on a fixed rate
 
 ### Configuration
 
-- **Profile system**: Named profiles for multiple controllers
-- **Keyring integration**: OS-native credential storage via the `keyring` crate
-- **TOML config**: File-based settings in the platform-standard config directory (`~/.config/unifly` on Linux and macOS, `%APPDATA%\unifly\config` on Windows)
-- **Environment variables**: The global flags also read `UNIFI_*` variables, which override profile values for that run. Keys in the config file have no environment overrides of their own
-- **Setup wizard**: Interactive configuration with `dialoguer`
+- **Profiles**: named settings for each controller, in one TOML file in the platform's config directory (`~/.config/unifly` on Linux and macOS, `%APPDATA%\unifly\config` on Windows)
+- **Credentials**: the OS keyring, through the `keyring` crate, or plaintext in the file if you choose it
+- **Environment variables**: the global flags also read `UNIFI_*` variables (`UNIFLY_THEME` for the theme), which override the profile for that run. Other config keys have no environment override
+
+[Configuration](@/guide/configuration.md) covers all of it from the user's side.

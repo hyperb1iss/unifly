@@ -1,61 +1,89 @@
 # Roadmap
 
-What's planned, what's known to be limited, and what's on the wish list.
+What unifly cannot do yet, what comes next, and what is not planned. Current as of v0.17.0. The [changelog](CHANGELOG.md) lists what has shipped.
 
-## Known Gaps
+Want something here sooner, or something that is missing? [Open an issue](https://github.com/hyperb1iss/unifly/issues).
 
-Issues that exist in the current release and are documented so nobody wastes time rediscovering them.
+## Known Limits
 
-- **Backup restore is missing.** `unifly system backup` covers `create`, `list`, `download`, and `delete`. Restoring a downloaded backup file still has to go through the controller UI.
-- **`refs` only exists for networks.** `networks refs <id>` answers "what depends on this entity before I delete it?" — no equivalent yet for WiFi broadcasts, firewall zones, firewall groups, traffic-lists, or other delete-blocking entities.
-- **CLI test coverage is growing but not comprehensive.** `cli_test.rs` and the dockerized `e2e_test.rs` suite cover a lot of the surface, including firewall groups CRUD, the NAT policy lifecycle, and switch port reads under session auth; the full VPN write surface and switch-port writes have lighter coverage than older entities.
-- **TUI snapshot test harness is missing.** Unit tests for effects, forms, and screen state exist (~20 files), but there is no `ratatui::TestBackend`-driven render harness that locks down visual output across changes.
+### Controller access
 
-## Next Up
+- **Live events need a password.** An API key covers reads and writes on UniFi OS, including most of the Session API, but the event WebSocket only accepts a login. `events watch` needs a `hybrid` or `session` profile.
+- **Cloud profiles reach the Integration API only.** Site Manager does not proxy the Session API, so statistics, events, NAT, switch ports, and site settings need a direct connection to the console.
+- **The Session API is undocumented.** Ubiquiti can change it in any release. unifly asks the controller which generation of a route it has where two are known, and reports an error for anything it does not recognize.
+- **CI runs against Network 10.0 only.** The end-to-end suite uses a simulated controller, which has no Integration API key and no Network 11 release. Those paths rely on mock servers and on tests against the published API specifications.
 
-Near-term priorities for the next 1-2 releases.
+### Features
 
-- **Cloud-native TUI dashboard.** The connector and `unifly cloud` fleet CLI are in place; the next major step is a dedicated Site Manager dashboard with fleet rollups, host selection, and ISP / SD-WAN health surfaced as TUI charts. Subsumes the older "multi-site dashboard" idea.
-- **`refs` for non-network entities.** Extend the `networks refs` pattern to WiFi broadcasts, firewall zones, firewall groups, and traffic-lists so safe deletion is a one-command check across the dependency graph.
-- **`system backup restore <filename>`.** Round-trip the existing backup surface so a downloaded `.unf` can be re-applied without leaving the CLI.
+- **Backups cannot be restored.** `system backup` creates, lists, downloads, and deletes. Restoring a file still happens in the UniFi console.
+- **Previews cover some writes.** `--dry-run` works on `devices port-set` and on creating and updating ACL rules and firewall policies. Networks, WiFi, NAT, DNS, and VPN have no preview.
+- **Dependency checks cover some records.** `refs` answers "what uses this?" for networks, firewall zones, and traffic lists. WiFi networks and firewall groups have no equivalent.
+- **VPN writes are lightly tested.** Creating and updating VPN servers, tunnels, clients, and peers has less automated coverage than the rest of the CLI. Check the result in the console.
+- **Some lists can be partial.** DNS, ACL, firewall, NAT, voucher, and traffic-list commands fail when the controller refuses or cuts short a read. Other commands use what they could load and print a warning on stderr, so scripts should not discard stderr.
 
-## Recently Completed
+### Performance
 
-Features that landed since the last roadmap update.
+- **Refreshes run in sequence.** A refresh reads the Integration API, then the Session API, so a slow controller delays both.
+- **Writes run one at a time.** A slow command holds up the ones behind it.
 
-- **TUI auto-reconnect.** The data bridge retries failed connects with exponential backoff (2 seconds doubling to a 30-second cap) and reports each attempt in the status bar; `Ctrl+r` forces an immediate retry while disconnected. Distinct from the reconnect lifecycle fix below, which made a second `connect()` possible; this makes the TUI drive it automatically.
-- **Create commands print the created entity.** Every create renders the created record on stdout in the chosen `--output` format (`-o plain` emits the bare ID) with the confirmation on stderr, so scripts capture IDs directly instead of re-listing by name. VPN create responses are redacted like `get`; `sites create` prints nothing because the controller returns no record.
-- **`[defaults]` config section honored.** `defaults.insecure` and `defaults.timeout` apply wherever a profile leaves the value unset, with flag/env > profile > `[defaults]` > builtin precedence and a tri-state `--insecure` that can force verification back on. `config init` asks about self-signed certificates up front instead of writing profiles that fail TLS on UDM-style controllers.
-- **Issue fix wave: #25, #26, #27.** The TUI honors CLI flag and env overrides (`--insecure`, `--site`, `--api-key`, and friends) and shows connect failures in the status bar; firewall policy lists survive real controller payloads (`start`/`stop` port ranges, per-item decode, pagination by the server-reported count); DNS policies parse modern `*_RECORD` type tokens on both read and write.
-- **Profile `timeout` takes effect.** The `--timeout` flag's baked-in clap default made every profile timeout dead weight; resolution follows flag/env, then profile, then `[defaults]`, then the 30-second builtin, including cloud transports.
-- **Fallible DNS conversion (semver break).** The lossy `From<DnsPolicyResponse>` impl is replaced by `TryFrom` returning a typed `UnrecognizedDnsRecordType` error, so `unifly-api` consumers must handle the `Result`.
-- **Session-auth e2e coverage.** The dockerized suite covers firewall groups CRUD, a NAT policy create/update/delete lifecycle, and switch port reads under session-only auth. The probing surfaced and fixed the session refresh snapshot leaving `nat policies list` permanently empty.
-- **Switch port management as code.** `devices ports`, `devices ports-export`, and `devices port-set` cover the full per-port surface (mode, native VLAN, tagged VLANs, PoE, speed) with JSONC `--from-file` payloads, splice semantics (omitted ports keep their override; `"reset": true` removes one), `--with-clients` enrichment, and `// last-seen <ISO8601>: <mac>` markers in `ports-export` for git-diff drift detection on config-as-code repos.
-- **Full VPN management surface.** `vpn site-to-site`, `vpn remote-access` (with `suggest-port` and `download-config`), `vpn clients`, `vpn peers` (with `subnets`), `vpn magic-site-to-site`, `vpn settings` (with `teleport`, `magic-site-to-site`, `openvpn`, and `peer-to-peer` flag groups), and `vpn connections` list/get/restart for the legacy v2 inventory. Most write paths accept `--from-file`.
-- **Firewall groups CRUD.** `firewall groups list/get/create/update/delete` for port, address, and IPv6 address groups. Firewall policies reference groups by name via `--dst-port-group` / `--dst-address-group` (and the matching `--from-file` shorthands), resolved to `external_id` UUIDs automatically.
-- **Site settings command.** `unifly settings list/get/set/export` for Session API site-level settings.
-- **Wi-Fi observability TUI screen.** The TUI Wifi screen now has four sub-tabs — Overview, Clients (with `wifi_experience` scores, link rates, signal/noise), Neighbors, and Roaming — surfacing the same data that `wifi neighbors / channels`, `clients wifi`, and `clients roams` produce on the CLI.
-- **Wi-Fi observability commands.** `wifi neighbors`, `wifi channels`, `clients roams`, `clients wifi` for neighboring AP scans, regulatory channel data, per-client roam timelines, and Wi-Fi experience metrics.
-- **VPN detail views.** `vpn servers get`, `vpn tunnels get`, `vpn status` (IPsec SA), and `vpn health`.
-- **Site Manager support.** Cloud connector auth, `unifly cloud` fleet commands, host auto-resolution, and `config cloud-setup` work end-to-end for connector-backed CLI/TUI use.
-- **API-key-on-Session-API discovery.** The Integration API key authenticates against Session API HTTP endpoints on UniFi OS, covering nearly every CLI command without a password. Hybrid is now only needed for live WebSocket features.
-- **Legacy → Session rename.** The codebase renamed "Legacy API" to "Session API" everywhere to reflect that the surface is not deprecated.
-- **Credential precedence reversal.** Explicit `api_key` / `password` in a profile config now overrides any keyring entry (PR #22), making headless and shared-machine workflows predictable.
-- **Controller reconnect lifecycle fix.** Replaced the one-shot top-level `CancellationToken` with a parent token plus per-connect child tokens. `disconnect()` cancels the current child only, and the next `connect()` mints a fresh child, so reconnect now works on the second and subsequent attempts.
-- **Device radio parsing.** `parse_session_radios` populates the `radios` field from the session-side `radio_table` and `radio_table_stats`, so `devices get` and the Devices TUI detail panel now show per-radio band, channel, width, TX power, and stats instead of an empty array.
-- **HyperChart + Octant Canvas TUI.** New chart widget with tachyonfx-driven effects, an Octant Canvas bandwidth chart with live legend on Stats, a rank column on ranked-bar lists, and a 160ms `fade_from_fg` transition between screens.
-- **Plugin manifest sync automated.** The shared release workflow's `version-files` input patches `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.cursor-plugin/plugin.json`, and `skills/unifly/SKILL.md` automatically on every bump.
-- **ClawHub skill publish automated.** `cicd.yml` runs `npx clawhub sync --root ./skills --all --changelog "Release v$VERSION"` on tag push.
-- **AUR package update automated.** The `update-aur` job in `cicd.yml` bumps `pkgver` and pushes the updated `PKGBUILD` via `github-actions-deploy-aur` on tag push.
-- **E2E test suite.** A feature-gated suite (`--features e2e`) drives the built binary against a dockerized UniFi controller running in simulation mode (`just e2e` for the full lifecycle), plus a Site Manager client test suite (`site_manager_client_test.rs`).
-- **Donate → Sponsor.** TUI status bar links to GitHub Sponsors.
+### Library and packages
 
-## Wish List
+- **`unifly-api` accepts any TLS certificate by default.** Set `TlsVerification` or `TlsMode` yourself when you build on the library. The CLI and TUI verify certificates unless told not to.
+- **The AUR source package is behind.** `unifly-bin` follows every release. The separately maintained `unifly` source package does not.
 
-Longer-term ideas, not yet committed.
+## Next
 
-- **WireGuard server creation.** VPN CRUD now covers peers, clients, site-to-site, remote-access, magic-site-to-site, and settings; outright `vpn servers create` is the remaining gap.
-- **Firmware management beyond `devices upgrade`.** The single-device `devices upgrade <mac> [--url <firmware-url>]` surface ships today. The fleet-level layer — version inventory, "is an update available?" checks, and scheduled upgrade waves — is the gap.
-- **TUI snapshot harness.** Headless rendering tests using `ratatui`'s `TestBackend` to lock down visual changes in widgets and screens, complementing the existing unit tests for effects, forms, and state.
-- **Config file schema migration.** Auto-upgrade config files when fields change between versions. The macOS directory migration shipped; structural field migration (e.g. renaming or restructuring profile fields) has not.
-- **Batch operations.** Apply changes across multiple devices or networks in a single command (restart all APs of a model, update all guest SSIDs, etc.) without `xargs` choreography.
+In priority order.
+
+1. **Preview and verify network and WiFi changes.** Extend `--dry-run` to networks and WiFi, using the same resolved request that the write sends, then read the record back and report anything the controller did not apply. A wrong VLAN or SSID edit can cut off the person making it.
+2. **Open the worst site first.** A fleet view in the TUI that ranks Site Manager sites by packet loss, latency, and offline devices, and opens one without changing the saved default. The `unifly cloud` commands already read this data.
+3. **Finish dependency checks.** `refs` for WiFi networks and firewall groups, to run before a delete. An incomplete scan must say so and never read as safe.
+4. **Firmware inventory.** One command that shows the current version of every device and which have an update. The TUI already filters to devices with updates.
+5. **WiFi recommendations with evidence.** Turn the neighbor, channel, roam, and experience data into specific suggestions, each one showing the readings behind it.
+6. **Backup restore.** It ships once it has been tested end to end against a disposable console, recovery from a failed restore included.
+
+## Later
+
+Ideas without a commitment.
+
+- **Staged firmware upgrades**: roll an update out in waves and stop on a failure
+- **Traffic flows**: per-connection history from the controller's flow log
+- **QoS and traffic routes**
+- **Batch operations**: one change across many devices or networks, such as restarting every access point of a model
+- **Topology export**: GraphML or DOT from `topology`
+- **Console diagnostics**: CPU, memory, disk, and service state
+- **Config migration**: upgrade a config file when a profile field changes shape
+
+## Not Planned
+
+- **An MCP server.** [`unifly skill`](https://hyperb1iss.github.io/unifly/guide/agents/) gives agents guidance that matches the installed version, and any agent with a shell can run the CLI. A second agent surface would need its own upkeep.
+
+## Controller Compatibility Notes
+
+What we know about undocumented routes, for anyone working on the items above. Measured on Network 10.6.109 in November 2026 unless marked as reported by a third party. [unpoller](https://github.com/unpoller/unifi) and [unifi-mcp](https://github.com/sirkirby/unifi-mcp) are the other useful references.
+
+### Classic routes
+
+| Route                          | Status on 10.6.109                                                                            | What unifly does                                                   |
+| ------------------------------ | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `GET stat/event`               | 404, also on 10.2.105 and 10.6.106                                                            | Reads `system-log/all`, and uses this route when that one is a 404 |
+| `GET stat/alarm`               | 404                                                                                           | Reads `system-log/critical`, with the same fallback                |
+| `GET stat/report/*`            | Works. [Reported empty on Network 11](https://github.com/sirkirby/unifi-mcp/issues/926)       | Asks `stats/source`, then reads `stats/series` on Network 11       |
+| `GET stat/device`              | Works. [Reported to lose `stat` on 11.0.81](https://github.com/unpoller/unpoller/issues/1104) | Does not read `stat`                                               |
+| `GET stat/ips/event`           | Reported 404                                                                                  | Does not call it                                                   |
+| `GET stat/sta`, `stat/sysinfo` | Work                                                                                          | Reads them                                                         |
+
+### System log
+
+- `POST v2/api/site/{site}/system-log/all` takes `timestampFrom` and `timestampTo` in epoch milliseconds, `pageNumber` from 0, and `pageSize`. It also accepts `categories`, `severities`, and `searchText`.
+- Rows carry the categories `SECURITY`, `CLIENT_DEVICES`, `UNIFI_DEVICES`, and `AUDIT`. Asking for `MONITORING` or `SYSTEM` returns 400.
+- Firewall blocks dominate: 12,339 of 12,920 rows over 7 days were `SECURITY`, nearly all of them blocks. Filter on the `SECURITY_FIREWALL` subcategory, because intrusion alerts share the category.
+- Some rows have no `message`. Fill the `{PARAM}` placeholders in `message_raw` from `parameters`.
+- `device-alert`, `admin-activity`, `client-alert`, `update-alert`, and `threat-alert` return the same paged envelope, though `admin-activity` rows have their own shape. `critical` returns a bare list. `triggers`, `monitor`, and `vpn` are 404.
+
+### Statistics and flows
+
+- `v2/api/stats/source` answers for the whole controller: `LEGACY` on 10.6.109, `MODERN` on Network 11.
+- The modern statistics routes are reported to need a Full Admin account. View-only accounts get 403.
+- Upgrading to Network 11 is reported to discard statistics history. This is unconfirmed.
+- `POST v2/api/site/{site}/traffic-flows` is reported to return at most 50 flows per request on 10.6.109. unifly does not call it yet.

@@ -4,65 +4,78 @@ description = "Integration API, Session API, and Site Manager endpoints"
 weight = 3
 +++
 
-Unifly communicates with UniFi infrastructure through three distinct API interfaces, each with different authentication mechanisms and capabilities: the Integration API and Session API on the controller itself, and the Site Manager API in Ubiquiti's cloud.
+unifly speaks three APIs: the Integration API and the Session API on the controller itself, and the Site Manager API in Ubiquiti's cloud. Each has its own authentication and covers different ground.
 
 ## Integration API
 
-The official REST API introduced in UniFi Network 7.x+.
+Ubiquiti's documented REST API for the Network application. The client follows the [Network 11.1.61 specification](https://developer.ui.com/network/v11.1.61/openapi.json).
 
-| Aspect       | Details                                                                                         |
-| ------------ | ----------------------------------------------------------------------------------------------- |
-| **Auth**     | API key via `X-API-KEY` header                                                                  |
-| **Base URL** | `https://<controller>/proxy/network/integration/v1/` (UniFi OS) or `/integration/v1/` (Classic) |
-| **Format**   | JSON with typed responses                                                                       |
-| **Methods**  | Full CRUD plus action endpoints (GET, POST, PUT, PATCH, DELETE)                                 |
+| Aspect       | Details                                                                                            |
+| ------------ | -------------------------------------------------------------------------------------------------- |
+| **Auth**     | API key via `X-API-KEY` header                                                                     |
+| **Base URL** | `https://<controller>/proxy/network/integration/v1/` (UniFi OS) or `/integration/v1/` (standalone) |
+| **Format**   | JSON, paged with `offset` and `limit`                                                              |
+| **IDs**      | UUIDs                                                                                              |
 
 ### Covered Resources
 
-Devices, clients, networks, WiFi (WLANs), firewall policies, firewall zones, ACL rules, DNS records, traffic matching lists, hotspot vouchers, VPN servers, VPN tunnels, RADIUS profiles, WAN interfaces, sites, system info, device actions, port actions, device statistics, countries, and DPI categories/applications.
+| Access              | Resources                                                                                                                                                                                                   |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Read and write**  | Networks, WiFi broadcasts, firewall policies and zones, ACL rules, DNS policies, traffic matching lists, hotspot vouchers and guests                                                                        |
+| **Read and act on** | Devices (adopt, remove, restart, locate), switch ports (PoE power cycle), clients (guest authorization)                                                                                                     |
+| **Read only**       | Sites, WANs, VPN servers and site-to-site tunnels, RADIUS profiles, LAGs, MC-LAG domains, switch stacks, pending devices, device tags, latest device statistics, countries, DPI categories and applications |
 
 ### Limitations
 
-- No event streaming
-- No historical statistics
-- No alarm management
-
-The Session API still owns the live and historical monitoring surfaces: event streaming, stats/reporting, and admin workflows.
+It has no event stream, event history, alarms, historical statistics, NAT rules, switch port configuration, site settings, or administrators. The Session API supplies those.
 
 ## Session API
 
-The original UniFi controller API, session-based with cookie authentication.
+The API the controller's own web interface uses. Ubiquiti does not document it, and routes change between releases.
 
-| Aspect       | Details                                                                 |
-| ------------ | ----------------------------------------------------------------------- |
-| **Auth**     | Cookie session + CSRF token                                             |
-| **Base URL** | `https://<controller>/proxy/network/` (UniFi OS) or root path (Classic) |
-| **Format**   | JSON envelope: `{ "meta": {...}, "data": [...] }`                       |
-| **CSRF**     | Required on all POST/PUT/DELETE via `X-CSRF-Token` header               |
+| Aspect       | Details                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------ |
+| **Auth**     | Session cookie plus CSRF token, or `X-API-KEY` on UniFi OS. The WebSocket always needs the cookie      |
+| **Base URL** | `https://<controller>/proxy/network/` (UniFi OS) or the root path (standalone)                         |
+| **Format**   | `/api/` routes wrap results in `{ "meta": {...}, "data": [...] }`; `/v2/api/` routes return plain JSON |
+| **CSRF**     | With a cookie, required on every write via the `X-CSRF-Token` header                                   |
 
-### Exclusive Features
+### Classic Routes
 
-- `events/latest`: Recent events
-- WebSocket event streaming
-- `stat/device`: Device statistics with traffic data
-- `stat/health`: System health with ISP info, DNS, gateway details
-- `stat/report/`: Historical bandwidth and client reports
-- `cmd/sitemgr`: Device commands (adopt, restart, upgrade)
-- `stat/admin`: Administrator management
-- `rest/firewallgroup`: Firewall groups (port and address groups)
-- `rest/setting` / `set/setting/{key}`: Site-level settings sections
-- Switch port overrides (`devices ports` / `port-set`): the Integration API does not expose port VLAN configuration
+Site routes live under `/api/s/{site}/`, where `{site}` is the internal reference (`default`), not the display name.
 
-### v2 Endpoints
+| Route                                  | Used for                                                    |
+| -------------------------------------- | ----------------------------------------------------------- |
+| `stat/sta`, `stat/device`, `rest/user` | Live client and device fields, known clients, fixed IPs     |
+| `stat/health`, `stat/sysinfo`          | Site health, WAN and ISP details, controller info           |
+| `stat/event`, `stat/alarm`             | Events and alarms on controllers without the system log     |
+| `stat/report/{interval}.{type}`        | Historical statistics on controllers without the series API |
+| `stat/rogueap`, `stat/current-channel` | Neighboring access points, regulatory channels              |
+| `cmd/devmgr`                           | Firmware upgrade, provision, speed test                     |
+| `cmd/stamgr`                           | Block, unblock, kick, and forget clients; authorize guests  |
+| `cmd/sitemgr`, `cmd/backup`            | Sites and administrators, backups                           |
+| `rest/device/{id}`                     | Switch port overrides                                       |
+| `rest/firewallgroup`                   | Port and address groups                                     |
+| `rest/setting`, `set/setting/{key}`    | Site settings sections                                      |
+| `/api/stat/admin`                      | Administrators, for the whole controller                    |
+| `wss/s/{site}/events` (WebSocket)      | Live events and device statistics                           |
 
-Network Application 9+ exposes a second generation of session-authenticated endpoints under `/v2/api/site/{site}/`. These return plain JSON (no `{ meta, data }` envelope).
+### v2 Routes
 
-| Endpoint                         | Description                                   |
-| -------------------------------- | --------------------------------------------- |
-| `traffic-flow-latest-statistics` | DPI traffic flow data by application/category |
-| `nat`                            | NAT rule CRUD (DNAT, SNAT, masquerade)        |
+Newer controllers add a second generation. These live under `/v2/api/site/{site}/`, except for `stats/`, which sits directly under `/v2/api/`.
 
-Unifly's DPI cascade tries the v2 endpoint first, then falls back to `stat/sitedpi` and `stat/dpi` for older firmware. NAT rules use the v2 endpoint exclusively: the Integration API does not expose NAT on Network Application 10.1.89.
+| Route                                | Used for                                                      |
+| ------------------------------------ | ------------------------------------------------------------- |
+| `system-log/all`                     | Event history on Network 10 and later                         |
+| `system-log/critical`                | Alarms, and acknowledging them                                |
+| `system-log/client-connection/{mac}` | A client's connects, disconnects, and roams                   |
+| `stats/source`, `stats/series`       | Historical statistics on Network 11                           |
+| `traffic-flow-latest-statistics`     | DPI totals by application                                     |
+| `nat`                                | NAT rules                                                     |
+| `wifiman/{ip}/`                      | A client's WiFi experience                                    |
+| `wireguard/`, `vpn/`                 | WireGuard peers, VPN connections, OpenVPN configuration files |
+
+unifly picks the route by asking the controller. Event history and alarms try the system log first and use the classic route when the controller answers 404. Statistics read `stats/source` once per connection. DPI falls back from `traffic-flow-latest-statistics` to `stat/sitedpi`, then `stat/dpi`.
 
 ### CSRF Token Flow
 
@@ -71,31 +84,35 @@ sequenceDiagram
 participant Client
 participant Controller
 
-    Client->>Controller: POST /api/login (credentials)
+    Client->>Controller: POST /api/auth/login (credentials)
     Controller-->>Client: Set-Cookie + X-CSRF-Token header
-    Client->>Controller: POST /api/s/default/stat/health<br/>X-CSRF-Token: <token>
+    Client->>Controller: POST /proxy/network/api/s/default/cmd/devmgr<br/>with the X-CSRF-Token header
     Controller-->>Client: Response + X-Updated-CSRF-Token
-    Note over Client: Store rotated token for next request
+    Note over Client: Use the new token from here on
 
 {% end %}
 
+A standalone controller logs in at `/api/login`.
+
 {% warning() %}
-GET requests work without CSRF tokens, but all POST/PUT/DELETE requests through `/proxy/network/` will fail with 403 without one.
+With a cookie session on UniFi OS, reads work without a CSRF token, but writes under `/proxy/network/` fail with 403.
 {% end %}
 
 ## Hybrid Mode
 
-When configured with both an API key and credentials, unifly uses each API for what it does best:
+With both an API key and a login, unifly uses each API for what it does best:
 
-| Operation                               | API Used                      |
-| --------------------------------------- | ----------------------------- |
-| List/get/create/update/delete resources | Integration API (NAT uses v2) |
-| Stream events                           | Session API (WebSocket)       |
-| Query statistics                        | Session API                   |
-| Device commands                         | Session API                   |
-| System health (ISP, DNS, gateway)       | Session API                   |
+| Operation                                       | API                            |
+| ----------------------------------------------- | ------------------------------ |
+| Create, update, delete resources                | Integration (NAT uses Session) |
+| Restart, locate, adopt, or remove a device      | Integration                    |
+| Upgrade or provision a device, run a speed test | Session                        |
+| Block, unblock, kick, or forget a client        | Session                        |
+| Switch ports, firewall groups, site settings    | Session                        |
+| Event history, statistics, health               | Session                        |
+| Live events                                     | Session (WebSocket)            |
 
-This provides the most complete feature set while using the cleanest API surface available for each operation.
+[Authentication](@/guide/authentication.md) covers which mode to choose.
 
 ## Site Manager API
 
@@ -105,19 +122,21 @@ Ubiquiti's cloud API for fleets of consoles, spoken by the `SiteManagerClient`.
 | ------------ | ---------------------------------------------- |
 | **Auth**     | Site Manager API key via `X-API-KEY` header    |
 | **Base URL** | `https://api.ui.com/v1/`                       |
-| **Format**   | Plain JSON                                     |
+| **Format**   | JSON with a `data` field and `nextToken` pages |
 | **Scope**    | Account-wide: every console the key can access |
 
 Two surfaces run on the same key:
 
 - **Fleet endpoints**: hosts (consoles), sites, devices across the fleet, ISP metrics, and SD-WAN configs. These back the `unifly cloud` command group and need no controller connection.
-- **Cloud connector**: `https://api.ui.com/v1/connector/consoles/{host_id}` proxies the console's **Integration API**, so a cloud-mode profile can run the regular Integration-backed commands against a console with no direct network path. Session endpoints are not proxied; session-backed features require direct controller access.
+- **Cloud connector**: `https://api.ui.com/v1/connector/consoles/{host_id}` proxies the console's **Integration API**, so a cloud profile can run the regular Integration-backed commands against a console with no direct network path. The Session API is not proxied; commands that need it require direct controller access.
+
+[Site Manager](@/guide/cloud.md) is the guide to using it.
 
 ## Error Handling
 
-UniFi controllers return errors in different formats depending on the API:
+The two controller APIs report errors differently:
 
-- **Integration API**: Standard HTTP status codes with JSON error body
-- **Session API**: Sometimes HTTP 200 with an error wrapper: `{"error":{"code":N,"message":"..."}}`
+- **Integration API**: an HTTP status code with a JSON body
+- **Session API**: sometimes HTTP 200 with an error inside, either `{"meta":{"rc":"error","msg":"..."}}` or `{"error":{"code":N,"message":"..."}}`
 
-Unifly normalizes both into a unified `Error` type with 14 variants covering authentication failures, not-found, validation errors, rate limiting, and transport issues.
+The clients turn both into one `Error` type. `Controller` maps that to `CoreError`, whose variants name what went wrong in terms of the operation (not found, validation failed, unsupported, disconnected).

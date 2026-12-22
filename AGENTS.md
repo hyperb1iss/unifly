@@ -16,15 +16,11 @@ unifly is a Rust CLI and TUI for managing Ubiquiti UniFi network
 infrastructure. A single `unifly` binary ships three user-facing surfaces:
 
 - **CLI commands** (`unifly devices list`, etc.): 31 top-level commands
-  (30 without the `tui` feature) covering devices and switch port management
-  (`ports / ports-export / port-set`), clients, networks, WiFi, firewall
-  (policies, zones, and groups), NAT, DNS, ACL, traffic-lists, hotspot,
-  events, stats, DPI, VPN (servers, tunnels, site-to-site, remote-access,
-  clients, connections, peers, magic-site-to-site, settings), Wi-Fi
-  observability (neighbors, channels, roams, experience), site settings
-  (`settings`), cloud fleet queries, and a raw `api` escape hatch.
-- **TUI dashboard** (`unifly tui`) -- 11-screen Ratatui interface for real-time
-  monitoring and interactive management.
+  (30 without the `tui` feature). `unifly skill commands` prints the full
+  inventory, generated from Clap.
+- **TUI dashboard** (`unifly tui`): an 11-screen Ratatui interface for
+  real-time monitoring and interactive management. Nine screens have a tab;
+  Setup and Settings do not.
 - **Agent skill** at `skills/unifly/SKILL.md`: a discovery stub that loads
   version-matched guidance through `unifly skill`.
 
@@ -32,10 +28,10 @@ The binary is powered by the `unifly-api` library crate, which is also
 published independently on crates.io for Rust developers building custom
 integrations.
 
-The moat is **triple-path coverage**: unifly speaks the modern Integration
-API (REST, API key), the Session API (cookie + CSRF), and Site Manager cloud
-fleet/connector APIs. Most competing tools are one path or two; unifly can
-mix local and cloud workflows in one binary.
+The moat is **triple-path coverage**: unifly speaks the modern Integration API
+(REST, API key), the Session API (cookie + CSRF, or the API key on UniFi OS),
+and the Site Manager cloud fleet and connector APIs. Most competing tools are
+one path or two; unifly can mix local and cloud workflows in one binary.
 
 ---
 
@@ -49,7 +45,7 @@ The project uses **just** for task orchestration. All recipes live in the
 just check              # fmt-check + maintainability + clippy + test
 
 # Individual gates
-just fmt-check          # nightly rustfmt + prettier, read-only
+just fmt-check          # rustfmt + prettier, read-only
 just maintainability    # scripts/check-maintainability.sh line-count gate
 just clippy             # cargo clippy --workspace --all-targets
 just test               # cargo test --workspace
@@ -58,14 +54,14 @@ just test               # cargo test --workspace
 just fix                # clippy --fix + cargo fmt + prettier --write
 just fmt                # cargo fmt --all + prettier --write
 
-# Running
-just cli <args>         # cargo run -p unifly -- <args>
-just tui <args>         # cargo run -p unifly -- tui <args>
+# Running (reads the real config unless --demo-fleet is set)
+just cli <args>         # cargo run -p unifly, with <args>
+just tui <args>         # the same, for the tui command
+just tui --demo-fleet   # the dashboard on a synthetic fleet, offline
 
 # Targeted tests
 just test-crate unifly-api
-just test-verbose       # cargo test --workspace -- --nocapture
-just snap-review        # cargo insta review for snapshot tests
+just test-verbose       # the whole suite, with test output shown
 
 # End-to-end (dockerized controller, feature-gated)
 just e2e                # full lifecycle: up, wait, test, tear down
@@ -90,13 +86,23 @@ just docs-serve         # Zola docs site with live reload
 just clean              # cargo clean
 ```
 
-**Always run `just check` before committing.** It is the same gate CI runs.
+**Always run `just check` before committing.** CI is stricter in a few
+places: it runs clippy with `-D warnings`, so the lints that only warn
+locally fail there, and it adds `cargo deny`, doc tests, a Windows build
+with the config resolution tests, and the e2e suite.
+
+**Develop against the demo fleet, not a real network.** `--demo-fleet` (or
+`UNIFI_DEMO_FLEET=true`) serves a synthetic controller with no network,
+config, or keyring access. The TUI takes simulated writes; the CLI answers
+the read-only commands in `SUPPORTED` (`cli/demo_fleet.rs`) and refuses the
+rest. `--demo` is a different thing: it redacts what the TUI draws from a
+real controller.
 
 ---
 
 ## Workspace Layout
 
-This is a **2-crate Cargo workspace** (not 5, despite older notes):
+This is a **2-crate Cargo workspace**:
 
 ```
 crates/
@@ -106,8 +112,9 @@ crates/
 
 Dependency chain: `unifly` depends on `unifly-api`.
 
-**Edition 2024. MSRV 1.94. Resolver 3. Workspace version is pinned in
-`[workspace.package]` at `Cargo.toml`.** All member crates inherit the
+**Edition 2024. MSRV 1.94. Resolver 3.** `rust-toolchain.toml` pins the
+toolchain used for development. The workspace version is set in
+`[workspace.package]` in `Cargo.toml`. All member crates inherit the
 version via `version.workspace = true`.
 
 Published to crates.io: `unifly-api`, `unifly`. Private/internal artifacts
@@ -124,16 +131,23 @@ ClawHub and Claude Code plugin).
 
 - **`integration/`**: `IntegrationClient`, `X-API-KEY` auth, modern REST
   endpoints at `/proxy/network/integration/v1/`. Returns clean JSON with
-  UUIDs. Covers configuration CRUD (networks, wifi, firewall, nat, dns,
-  acl, hotspot, traffic-lists, wans).
+  UUIDs. Covers configuration CRUD (networks, wifi, firewall policies and
+  zones, dns, acl, hotspot, traffic-lists), device and client actions, and
+  read-only inventory such as WANs. It has no NAT.
 - **`session/`**: `SessionClient`, session cookie + CSRF for session auth,
-  plus `X-API-KEY` on UniFi OS session HTTP endpoints. Uses envelope-wrapped
-  responses at `/proxy/network/api/` and `/proxy/network/v2/api/`. Covers
-  events, stats, Wi-Fi/client observability, device commands, admin,
-  backups, DPI control. Session WebSocket still requires a session cookie.
+  plus `X-API-KEY` on UniFi OS session HTTP endpoints. `/proxy/network/api/`
+  responses are envelope-wrapped; `/proxy/network/v2/api/` returns raw JSON.
+  Covers events, stats, NAT, firewall groups, switch ports, Wi-Fi/client
+  observability, device commands, admin, backups, DPI control. The session
+  WebSocket requires a session cookie.
 
-Both clients share a common `TransportConfig` and `TlsMode`. TLS modes:
-`SystemDefaults`, `AcceptInvalid`, `CustomPem`. Credentials are wrapped in
+`site_manager/` holds the third client, `SiteManagerClient`, for the cloud
+fleet API.
+
+The clients share a common `TransportConfig` and `TlsMode`. TLS modes:
+`System`, `CustomCa(path)`, `DangerAcceptInvalid`. The library default is
+`DangerAcceptInvalid`; the CLI and TUI resolve to `System` unless told
+otherwise. Credentials are wrapped in
 `secrecy::SecretString` throughout. **Never log or display them.**
 
 ### Controller Facade
@@ -142,29 +156,36 @@ Both clients share a common `TransportConfig` and `TlsMode`. TLS modes:
 `Controller` type:
 
 ```rust
-pub struct Controller(Arc<ControllerInner>);
+pub struct Controller {
+    inner: Arc<ControllerInner>,
+}
 ```
 
 The `Arc` makes `Controller` cheaply cloneable across async tasks. Key
 operations live in submodules:
 
 - `lifecycle.rs`: connect, disconnect, reconnect
-- `runtime.rs`: background refresh loop, command processor
+- `runtime.rs`: command processor (one command at a time), live device sync
 - `query.rs` / `query/`: read-side operations
 - `commands/`: write-side operations (`execute(CoreCommand)`)
 - `payloads.rs` / `payloads/`: request body construction
-- `refresh.rs`: periodic data sync
+- `refresh.rs` / `refresh/`: `full_refresh()`, the periodic refresh
+  (`periodic.rs`), the stats poll (`poll.rs`), and the Integration and
+  Session merge (`merge.rs`)
+- `ports.rs`, `port_writes.rs`: switch port reads, planning, and writes
+- `event_history.rs`, `alarms.rs`: modern routes with a legacy fallback
 - `subscriptions.rs`: WebSocket event fan-out
-- `session_queries.rs`: Session-specific read paths, including `raw_get`/
-  `raw_post` used by the `unifly api` command
+- `session_queries.rs` / `session_queries/`: Session-specific read paths,
+  including `raw_get`/`raw_post` behind the `unifly api` command
+- `demo.rs`: hooks for the synthetic fleet in `src/demo/`
 
 ### Reactive DataStore
 
-`crates/unifly-api/src/store/` implements lock-free reactive storage:
+`crates/unifly-api/src/store/` implements reactive storage:
 
-- `EntityCollection<T>`: `DashMap` for lookup, `tokio::watch::Sender<Vec<T>>`
-  for broadcast
-- `DataStore` -- aggregate of 14 `EntityCollection`s (devices, clients,
+- `EntityCollection<T>`: `DashMap` for lookup, plus a `tokio::watch` channel
+  that broadcasts `Arc<Vec<Arc<T>>>` snapshots
+- `DataStore`: an aggregate of 14 `EntityCollection`s (devices, clients,
   networks, wifi_broadcasts, firewall_policies, firewall_zones, firewall_groups,
   nat_policies, acl_rules, dns_policies, traffic_matching_lists, vouchers,
   sites, events)
@@ -208,10 +229,9 @@ commands (`wifi neighbors`, `wifi channels`, `clients roams`, `clients wifi`),
 admin operations, DHCP reservations, and `events list` can all use session
 HTTP without a password. Use **Hybrid** when you need session WebSocket
 features such as `events watch`, or when you want maximum compatibility
-across controller variants. Merge still happens inline in `full_refresh()`
-in `controller/refresh.rs`.
+across controller variants.
 
-**Cloud mode now works for both fleet and connector paths.** `unifly cloud ...`
+**Cloud mode covers both fleet and connector paths.** `unifly cloud ...`
 talks directly to the Site Manager fleet API at `api.ui.com/v1/`, while
 regular Integration-backed commands can tunnel through the cloud connector
 when `auth_mode = "cloud"` or `--host-id` is set. Session-only commands still
@@ -228,65 +248,57 @@ crates/unifly/src/cli/
   args.rs                    # Top-level Cli struct, Command enum, GlobalOpts
   args/
     common.rs                # GlobalOpts, ListArgs, OutputFormat
-    <entity>.rs              # 24 entity-specific files (25 total with common.rs)
+    filter.rs                # the shared list filter
+    <entity>.rs              # one file per command family
   commands/
     mod.rs                   # dispatch() router
     util/
       access.rs              # ensure_integration_access / ensure_session_access
+      preview.rs             # --dry-run rendering
     <entity>.rs              # handler per entity
     <entity>/                # for entities with multiple subhandlers
   error.rs                   # CliError (thiserror + miette)
   output.rs                  # Table/JSON/YAML/plain format dispatch
+  demo_fleet.rs              # what --demo-fleet answers and --demo refuses
+  skill.rs / skill/          # embedded agent guide and its installer
 ```
 
 The pattern for every entity: `args/<entity>.rs` defines the clap structs,
 `commands/<entity>.rs` (or `<entity>/handler.rs`) implements `async fn
 handle(controller, args, global) -> Result<(), CliError>`. Dispatch happens
-in `commands/mod.rs::dispatch()` via match on `Command`.
-
-**To add a new top-level command:**
-
-1. Add a new variant to `Command` in `cli/args.rs`
-2. Create `cli/args/<new>.rs` with the clap subcommand definitions
-3. Create `cli/commands/<new>.rs` with `handle(controller, args, global)`
-4. Add the dispatch arm in `cli/commands/mod.rs::dispatch()`
-5. Verify `unifly skill commands` includes the new command automatically
-6. Update `crates/unifly/skill/commands.md` for behavior help cannot convey
+in `commands/mod.rs::route()` via an exhaustive match on `Command`.
+[Adding a New Command](#adding-a-new-command) lists the steps.
 
 ### Access Gate Gotcha
 
 `crates/unifly/src/cli/commands/util/access.rs` defines
-**`ensure_integration_access`** and **`ensure_session_access`**. The
-Integration gate is called by 8 handler files (acl, dns, hotspot,
-networks, traffic_lists, wifi, vpn for servers/tunnels, and firewall
-for policies and zones). The Session gate is called by `events`,
-`nat`, `firewall` (groups subgroup and group-name resolution inside
-policies), `devices` (ports / ports-export / port-set), and `vpn`
-(status, health, site-to-site, remote-access, clients, connections,
-peers, magic-site-to-site, settings). The `firewall` and `vpn`
-handlers dispatch the gate per-subcommand rather than at the top
-level. The top-level `settings` command has no gate call; insufficient
-auth surfaces as a raw session-client error. New commands should add
-the appropriate gate call for clean error messages when the auth mode
-is insufficient.
+**`ensure_integration_access`** and **`ensure_session_access`**. A command
+that needs one API calls its gate before doing anything, which gives a clean
+error when the auth mode is insufficient.
+
+- **Integration**: `acl`, `dns`, `hotspot`, `networks`, `traffic-lists`,
+  `wifi` (SSID commands), `vpn servers / tunnels`, `firewall policies /
+zones / audit`, and the `devices` LAG, MC-LAG, and stack reads.
+- **Session**: `events list`, `nat`, `firewall groups`, group references
+  inside `firewall policies`, `devices ports / ports-export / port-set`, and
+  every other `vpn` subcommand.
+- **Live events**: `events watch` has its own check, because an API key
+  gives Session HTTP but not the WebSocket.
+
+`firewall`, `vpn`, `devices`, `wifi`, and `events` gate per subcommand, not
+at the top level. The top-level `settings` command has no gate call, so
+insufficient auth surfaces as a raw session-client error. New commands
+should add the appropriate gate.
 
 ### Output Formats
 
-`cli/output.rs` dispatches on `OutputFormat`:
-
-```rust
-pub enum OutputFormat {
-    Table,         // default, human-facing, uses tabled crate
-    Json,          // pretty JSON
-    JsonCompact,   // single-line JSON per record
-    Yaml,          // serde_yaml_ng
-    Plain,         // one ID per line for xargs pipelines
-}
-```
-
-Every list/get handler uses `output::render(format, data)` to emit results.
-Table rendering requires implementing `tabled::Tabled` on a row struct
-(usually a local struct in the handler that borrows from the domain model).
+`cli/output.rs` dispatches on `OutputFormat` (`Table`, `Json`, `JsonCompact`,
+`Yaml`, `Plain`). List handlers call `output::render_list(format, data,
+to_row, id_fn)`, where `to_row` builds a local `tabled::Tabled` row struct
+that borrows from the domain model. Single records call
+`output::render_single(format, data, detail_fn, id_fn)`. `Plain` prints
+`id_fn` per line for xargs pipelines. Print the result with
+`output::print_output`, which honors `--quiet`.
 
 ### Global Flags and Environment
 
@@ -303,11 +315,11 @@ profile's `totp_command` (argv array, no shell, 10 s timeout, see
 re-login, which is what lets an MFA session renew when its cookie expires.
 CLI and TUI launch and `profile_to_controller_config` resolve TOTP through
 the shared controller configuration builder and `resolve_totp_provider`.
-Never wrap a value captured once as
-a provider; the session client refuses to resend a spent code anyway.
+Never wrap a value captured once as a provider; the session client refuses
+to resend a spent code anyway.
 
 `--no-cache` forces a fresh Session login, bypassing the session cookie
-cache stored under the system config dir.
+cache stored under the platform cache directory.
 
 Value resolution follows CLI flag/env > profile > `[defaults]` >
 builtin (30-second timeout, system TLS verification). A profile's
@@ -331,7 +343,7 @@ crates/unifly/src/tui/
   event.rs                   # crossterm -> Action translation
   action.rs                  # Action enum
   component.rs / screen.rs   # traits
-  data_bridge.rs             # Controller streams -> App state
+  data_bridge.rs             # Controller streams -> Actions
   app.rs / app/              # top-level App state + run loop
     navigation.rs            #  key, paste, and mouse routing
     render.rs                #  chrome, overlays, GLOBAL_KEYS / FORM_KEYS
@@ -339,6 +351,7 @@ crates/unifly/src/tui/
     commands.rs              #  confirm, run_command, spawn_op
     dispatch.rs              #  App-level action handling
     <area>.rs                #  per-area command and fetch handling
+  render_caps.rs, graphics.rs # terminal image protocol detection and charts
   screens/                   # 11 screens (Dashboard, Devices, Clients,
                              #  Networks, Firewall, Topology, Events, Stats,
                              #  Wifi, Onboarding, Settings)
@@ -356,21 +369,22 @@ Controller, and runs `App::run().await`.
 Theme access is a global singleton: `opaline::current()` returns
 `Arc<Theme>`, cheap to clone per-frame. `theme.rs` is a semantic adapter
 that maps opaline tokens to unifly-specific color accessors (e.g.
-`unifly.tx_fill`, `unifly.chart.0-5`).
+`unifly.tx_fill`, `unifly.wifi.neighbor`).
 
 `data_bridge.rs` subscribes to `EntityStream<T>` channels from the
-Controller's DataStore and pushes updates into App state. Screens read
-from App state during render. No direct Controller access from screens.
+Controller's DataStore and sends each update as an `Action`. Screens keep
+what they need in `update()` and draw from it. No direct Controller access
+from screens.
 
-**Key routing** lives in `app/navigation.rs::handle_key_event`, in this
-order: `Ctrl+c` (quit) and `Ctrl+l` (repaint) from every state; `F1`
-help; an open confirm dialog; an open prompt; the help and notification
-overlays; Setup and Settings, which take every remaining key; the
-search bar; the About overlay; `Ctrl+r` (not while the screen captures
-input, since a refresh could swap the record a form is editing); the
-active screen; and last the global keys (`handle_global_key_event`). A
-screen sees a key before the globals do, so a key it returns `None` for
-falls through to them.
+**Key routing** lives in `app/navigation.rs::handle_key_event`, in this order:
+`Ctrl+c` (quit) and `Ctrl+l` (repaint) from every state; the client diagnosis
+panel, which takes every key while open; `F1` help (not over a confirm or a
+prompt); an open confirm dialog; an open prompt; the help and notification
+overlays; Setup and Settings, which take every remaining key; the search bar;
+the About overlay; `Ctrl+r` (not while the screen captures input, since a
+refresh could swap the record a form is editing); the active screen; and last
+the global keys (`handle_global_key_event`). A screen sees a key before the
+globals do, so a key it returns `None` for falls through to them.
 
 Each screen implements `Component` (`component.rs`):
 
@@ -420,7 +434,8 @@ an action and the App runs it:
 - `Action::ShowConfirm(ConfirmRequest)` asks first. The request carries
   the prompt, a `detail` line saying what yes costs, and the action to
   dispatch on yes. `open_confirm` never replaces a pending confirm and
-  never opens over a prompt or the search bar: a confirm that arrives
+  never opens over a prompt, the search bar, or the diagnosis panel: a
+  confirm that arrives
   late, from background work, is dropped with a toast to press the key
   again.
 - `Action::OpenPrompt(PromptRequest)` asks for one value. The answer
@@ -433,9 +448,8 @@ an action and the App runs it:
 - A write whose result the store can show is checked after the refresh,
   not assumed: `app/rule_switch.rs` (firewall `E` and `L`),
   `app/wifi/ssids.rs` (SSID writes, against the record read back), and
-  the port and fixed IP paths in `app/devices_clients.rs` report "the
-  controller accepted the change but still shows the old value" as an
-  error or warning.
+  the port and fixed IP paths in `app/devices_clients.rs` report a change
+  the controller accepted but does not show as an error or warning.
 
 **Access** arrives once per connect as `Action::AccessUpdated(Access)`
 with three flags: `integration`, `session`, and `live_events`. Screens
@@ -443,10 +457,8 @@ use them to explain an empty panel (waiting, nothing there, or not
 readable with this profile) and to skip fetches the controller would
 refuse. A demo fleet session reports full access.
 
-Key integration: the `ThemeSelector` widget from `opaline::widgets` is
-embedded as a settings overlay. It holds an `Arc<Theme>` snapshot at open
-time for exact rollback on Esc (the pattern was contributed back from the
-git-iris bug fix).
+The Settings screen embeds opaline's `ThemeSelector` widget as an overlay.
+`Esc` rolls back to the theme that was active when it opened.
 
 ---
 
@@ -454,8 +466,8 @@ git-iris bug fix).
 
 Two error types, composed via `From` impls:
 
-- **`CoreError`** (`unifly-api/src/core_error.rs`): library-level, 14+
-  variants, one `From<unifly_api::Error>` impl mapping transport errors
+- **`CoreError`** (`unifly-api/src/core_error.rs`): library-level, with one
+  `From<unifly_api::Error>` impl mapping transport errors
 - **`CliError`** (`unifly/src/cli/error.rs`): CLI-level, `thiserror` +
   `miette` for rich terminal diagnostics, wraps `CoreError`
 
@@ -465,8 +477,10 @@ Two error types, composed via `From` impls:
 - CLI error messages are formatted by `miette` with color and snippets
 - **Never `.unwrap()`** on user-provided data. Workspace lint
   `clippy::unwrap_used = "deny"` enforces this
-- `?` is the standard propagation. Use `.map_err(CliError::from)` or
-  `wrap_err` when crossing layer boundaries
+- `?` is the standard propagation. Use `.map_err(CliError::from)` when a
+  layer boundary needs it
+- `CliError` picks the exit code (`exit_code` in `cli/error.rs`), which
+  scripts depend on
 
 ---
 
@@ -477,18 +491,32 @@ Two error types, composed via `From` impls:
 ```
 crates/unifly-api/tests/
   integration_client_test.rs     # wiremock-based Integration API tests
+  integration_switching_test.rs  # LAG, MC-LAG, and stack reads
   session_client_test.rs         # wiremock-based Session API tests
+  system_log_client_test.rs, critical_alerts_test.rs
+                                 # events and alarms, modern and legacy
+  stats_client_test.rs, modern_stats_test.rs, dpi_stats_test.rs
+                                 # legacy, Network 11, and DPI statistics
   site_manager_client_test.rs    # wiremock-based Site Manager cloud tests
-  controller_runtime_test.rs     # Controller lifecycle + refresh loop
+  firewall_filter_contract_test.rs  # request shapes against openapi/
+  controller_runtime_test.rs     # Controller lifecycle, refresh, and writes;
+  controller_runtime/            #  more cases, one file per area
 
 crates/unifly/tests/
-  cli_test.rs                    # assert_cmd-based CLI tests (fast, no controller)
-  e2e_test.rs                    # gated e2e suite against a dockerized controller
+  cli_test.rs, cli/              # assert_cmd-based CLI tests (no controller)
+  cli_switching_test.rs          # the devices switching commands
+  command_surface_test.rs        # documented commands parse; -F conflicts
+  config_resolution_test.rs      # flags, environment, profiles, [defaults]
+  skill_test.rs, skill_examples_test.rs  # embedded guide and payloads
+  e2e_test.rs, e2e/              # gated e2e suite, dockerized controller
 
 tests/e2e/                       # docker-compose.yml + wait-for-controller.sh
 ```
 
-Unit tests are inline in source files under `#[cfg(test)] mod tests`.
+Unit tests are inline in source files under `#[cfg(test)] mod tests`, or in
+a `tests.rs` beside the module. `crates/unifly-api/openapi/` holds the
+Integration API specifications the contract tests read.
+
 The e2e suite (`e2e_test.rs`) is feature-gated behind `--features e2e`
 and drives the built binary against a real UniFi Network controller
 running in simulation mode via `tests/e2e/docker-compose.yml`. `just
@@ -507,17 +535,9 @@ for the full provisioning findings.
 
 - **wiremock**: mock HTTP servers for the Integration, Session, and
   Site Manager client test suites.
-- **insta**: snapshot tests for output formatting. `just snap-review`
-  opens the interactive UI to approve changes. Snapshot files live next to
-  the test as `.snap` or `.snap.new`.
 - **assert_cmd** + **predicates**: CLI tests that spawn the built binary.
 - **tempfile**: per-test config dir isolation so tests don't touch
   `~/.config/unifly/`.
-- **tokio-test**: poll-based async unit tests.
-- **pretty_assertions**: better diffs on assertion failures.
-
-`insta` is built with `opt-level = 3` in `[profile.dev.package.insta]` so
-snapshot diffing is fast even in debug builds.
 
 ### Policy
 
@@ -526,8 +546,8 @@ snapshot diffing is fast even in debug builds.
   The one carve-out is the feature-gated e2e suite, which targets the
   dockerized controller and never runs in a default `cargo test`.
 - Tests must not require a specific UniFi hardware or firmware version.
-- The TUI has inline unit tests (effects, forms, screen state) but no
-  `ratatui::TestBackend` render harness yet. Adding one is welcomed.
+- Test what the TUI draws with `render_lines` in `tui/table.rs`, which
+  renders into a `ratatui::TestBackend` and returns the rows as text.
 
 ---
 
@@ -535,47 +555,25 @@ snapshot diffing is fast even in debug builds.
 
 ### Lint Configuration
 
-`Cargo.toml` enforces a strict workspace-wide lint profile:
+`[workspace.lints]` in `Cargo.toml` sets the profile. `unsafe_code` is
+forbidden. Clippy `all`, `perf`, and `pedantic` are denied, and so are
+`unwrap_used` (use `?`, `.ok()`, `.unwrap_or()`), `enum_glob_use`, and
+`out_of_bounds_indexing`.
 
-```toml
-[workspace.lints.rust]
-unsafe_code = "forbid"              # no unsafe anywhere, period
+Numeric casts, `too_many_lines`, `cognitive_complexity`, `future_not_send`,
+`manual_let_else`, and `semicolon_if_nothing_returned` only warn locally,
+but CI runs `-D warnings`. Fix them, or add a narrow `#[allow]` with a
+reason. `scripts/check-maintainability.sh` caps the length of some files and
+refuses complexity allows in them.
 
-[workspace.lints.clippy]
-all      = { level = "deny" }
-perf     = { level = "deny" }
-pedantic = { level = "deny" }
-
-unwrap_used              = "deny"   # use ?, .ok(), .unwrap_or()
-enum_glob_use            = "deny"
-out_of_bounds_indexing   = "deny"
-undocumented_unsafe_blocks = "deny"
-
-# numeric casts produce warnings (not denials, to allow pragmatism)
-cast_precision_loss      = "warn"
-cast_possible_truncation = "warn"
-cast_sign_loss           = "warn"
-
-# complexity and modernization warnings
-too_many_lines           = "warn"
-cognitive_complexity     = "warn"
-future_not_send          = "warn"
-manual_let_else          = "warn"
-semicolon_if_nothing_returned = "warn"
-```
-
-A few pedantic rules are explicitly allowed for pragmatic reasons:
-`module_name_repetitions`, `significant_drop_tightening`,
-`must_use_candidate`, `return_self_not_must_use`, `doc_markdown`,
-`missing_errors_doc`, `missing_panics_doc`. Do not disable other pedantic
-lints without a strong reason.
+A few pedantic rules are allowed workspace-wide for pragmatic reasons. Do
+not disable other pedantic lints without a strong reason.
 
 ### Format
 
 `rustfmt.toml` pins: edition 2024, 100-char max width, field init
-shorthand, try shorthand. **Nightly rustfmt is required** for stable
-output (`rustup component add rustfmt --toolchain nightly`). `just fmt`
-runs the nightly formatter.
+shorthand, try shorthand. All are stable options, so `just fmt` uses the
+pinned toolchain's rustfmt, then Prettier. CI checks with nightly rustfmt.
 
 ### Secrets
 
@@ -602,7 +600,7 @@ config when materializing `AuthCredentials`.
 - License allowlist: MIT, Apache-2.0, BSD-2/3-Clause, CDLA-Permissive-2.0,
   ISC, Unicode-3.0, Zlib, MPL-2.0
 - Wildcards are denied
-- Git sources are denied by default (all deps must come from crates.io)
+- Sources other than crates.io warn; keep all deps on crates.io anyway
 
 Run `cargo deny check` before adding or upgrading dependencies. New
 licenses require a deliberate policy update.
@@ -656,7 +654,9 @@ next release.
    not trigger cicd):
    - Rebuilds and tests via the shared rust-ci workflow
    - Builds release artifacts for 4 targets (linux amd64+arm64, macOS
-     arm64, Windows x86_64 MSVC)
+     arm64, Windows x86_64 MSVC). Linux links through `cargo zigbuild`
+     against glibc 2.28, because a plain build needs whatever glibc the
+     runner image has, and 0.17.0 shipped needing 2.43
    - Publishes `unifly-api` and `unifly` to crates.io (shared rust-publish)
    - Creates a GitHub Release with all artifacts and the notes artifact
      from the release run (git-iris regenerates them only as a fallback)
@@ -691,8 +691,7 @@ Pushing a tag by hand does not release anything.
    directory is `.gitignore`d but guard against accidental `git add -A`.
    Prefer adding files by name.
 5. **Never commit `docs/plans/`**. It is a scratch area for design notes
-   and tracking docs that should not ship. Treat it like a gitignored
-   notebook even though it is not currently gitignored.
+   and tracking docs that should not ship. The directory is gitignored.
 6. **Never delete or modify files you did not touch.** Other agents may be
    working in this repo simultaneously. Respect their in-progress work.
 7. **Never run destructive operations** (`cargo clean` in CI paths,
@@ -718,8 +717,6 @@ Three plugin manifests must stay in sync with `workspace.package.version`:
 ```
 
 The `version` field in each must match the workspace version exactly.
-These have drifted before. If the workspace is at `0.8.0`, all three must
-say `0.8.0`.
 
 The release workflow patches all three through its `version-files` input,
 so a normal release keeps them in sync. The discovery skill is versionless;
@@ -745,19 +742,18 @@ Check them by hand only when bumping the version outside `release.yml`.
   `dhcpConfiguration.mode/leaseTimeSeconds/ipAddressRange` (not
   `dhcp.server.*`). The `networks list` endpoint returns SUMMARY data
   without `ipv4Configuration`. Must fetch each network individually to
-  get full config. See `convert.rs::parse_network_fields` which handles
+  get full config. `parse_network_fields` in `convert/network.rs` handles
   both old and new styles.
 - **Integration clients lack fields** the UI shows: `wireless`,
   `uplink_device_mac`, `vlan`, `tx_bytes`, `rx_bytes`, `hostname`, IPv6
   addresses. These must come from Session API. Hybrid merge matches by MAC,
-  falling back to the IPv4 address, in `controller::refresh::merge`. Guest, authorized, and blocked
-  state is merged by MAC from `stat/sta` and `rest/user`, and block,
-  unblock, and kick go to `cmd/stamgr` whenever a session exists: a
-  blocked client that left the connected list has no Integration UUID
-  to act on.
-- **`stat/rogueap` uses epoch seconds**, not milliseconds. Passing
-  millisecond-style values or assuming stats-report semantics returns empty
-  data silently.
+  falling back to the IPv4 address, in `controller::refresh::merge`. Guest,
+  authorized, and blocked state is merged by MAC from `stat/sta` and
+  `rest/user`, and block, unblock, and kick go to `cmd/stamgr` whenever a
+  session exists: a blocked client that left the connected list has no
+  Integration UUID to act on.
+- **`stat/rogueap?within=` is a look-back in seconds**, not milliseconds.
+  A value in the wrong unit is accepted and quietly returns the wrong set.
 - **`wifiman/{ip}/` band field is `wlan_band`**, not `band`. Values are
   `2.4g` / `5g` / `6g` (station data uses `ng` / `na` / `6e`). Uplink
   devices use `display_name` (not `device_name`/`name`) and `experience`
@@ -770,7 +766,7 @@ Check them by hand only when bumping the version outside `release.yml`.
   nested `parameters` structure: event details live under
   `parameters.DEVICE_FROM.name`, `parameters.WLAN.name`,
   `parameters.SIGNAL_STRENGTH.name`, `parameters.RADIO_BAND.name`,
-  `parameters.CHANNEL.name`, etc. — **not** flat top-level fields.
+  `parameters.CHANNEL.name`, etc., **not** in flat top-level fields.
 - **`stat/current-channel`** returns country-level regulatory data, not
   per-radio rows. Channel lists are keyed by band: `channels_ng` (2.4 GHz),
   `channels_na` (5 GHz), `channels_na_dfs`, `channels_6e` (6 GHz), plus
@@ -780,7 +776,7 @@ Check them by hand only when bumping the version outside `release.yml`.
 - **Session v2 observability routes return raw JSON**, not the classic
   `{meta, data}` envelope. Use `get_raw()` / `raw_get()` patterns.
 - **Device `radios` come from the session `radio_table`**, merged with
-  `radio_table_stats` by `convert.rs::parse_session_radios`. The
+  `radio_table_stats` by `parse_session_radios` in `convert/interface.rs`. The
   Integration `interfaces` JSON is not the source.
 - **An Integration PUT replaces the whole record.** An update must send
   back every field it fetched, including ones unifly does not model
@@ -802,13 +798,24 @@ Check them by hand only when bumping the version outside `release.yml`.
   snapshot.
 - **Network writes are checked by kind.** Isolation, internet access,
   mDNS, and IPv6 exist only on some network kinds and are refused on
-  the others. IPv6 can be turned off but not on (the API needs an
-  address assignment and a prefix source), an emptied DNS list removes
-  the override key, and delete sends `force` as a query parameter only
-  when set.
+  the others. Turning IPv6 on delegates a prefix from a WAN: the one the
+  site already uses or its only one, otherwise the caller must name it
+  (`--ipv6-wan`). An emptied DNS list removes the override key, and delete
+  sends `force` as a query parameter only when set.
 
 ### CLI Quirks
 
+- **Docs are tested.** `command_surface_test.rs` parses every `unifly` line in
+  the fenced shell blocks of the README, docs, skill guides, agents, and slash
+  commands. A renamed flag fails there until the prose follows.
+- **Masked secrets never go back.** Reads replace secrets with
+  `***REDACTED***` (`***` in the settings table).
+  `session_queries/unredacted.rs` refuses a write that still holds one; call
+  it from any new write that sends a body the user may have copied from a
+  read.
+- **Request files refuse unknown keys.** Create and update requests carry
+  `deny_unknown_fields`, so a typo fails instead of vanishing. The VPN
+  requests are the exception: they pass extra fields to the controller.
 - **Create commands print the created entity on stdout** in the selected
   `--output` format: `-o plain` emits the bare ID, `-o json | jq -r .id`
   is the capture idiom. The confirmation message goes to stderr.
@@ -826,8 +833,9 @@ Check them by hand only when bumping the version outside `release.yml`.
   readback. DNS record types are `*_RECORD` tokens (`A_RECORD`, not `A`).
   Integration list pages decode per-item so one unparseable record cannot
   blank a collection, and pagination advances by the server-reported count.
-- **Default list limit is 25** with a silent truncation hint. Agents and
-  scripts should pass `--all` or `--limit 200+` for enumeration.
+- **Default list limit is 25.** The truncation notice goes to stderr, so
+  stdout looks complete. Agents and scripts should pass `--all` or
+  `--limit 200+` for enumeration.
 - **`events watch --types` takes `EventCategory` enum values** (Device,
   Client, Network, System, Admin, Firewall, Vpn, Unknown) case-insensitive,
   **not `EVT_*` glob patterns**. The matching logic is in
@@ -836,19 +844,23 @@ Check them by hand only when bumping the version outside `release.yml`.
 - **`nat policies update`** uses `--name` or `--description` (mutually
   exclusive) for the display label. Both map to the v2 API `description`
   field. The `--name` flag is the user-friendly alias.
-- **`firewall policies patch`** is the partial-update path for `logging`
-  and `reportFlowEnabled`, the only fields the controller's PATCH takes.
-  `patch --enabled` is sent as a full update (GET, then PUT of the whole
-  record), and `FirewallPolicyPatch` has no `enabled` field.
+- **`firewall policies patch`** is the partial-update path for `logging` and
+  `reportFlowEnabled` (`--report-flow`), the only fields the controller's
+  PATCH takes. `patch --enabled` is sent as a full update (GET, then PUT of
+  the whole record), and `FirewallPolicyPatch` has no `enabled` field.
 - **`firewall groups`** uses the Session API (`rest/firewallgroup`), not
   Integration. The `external_id` (UUID) in group responses is what
   firewall policies reference. Policy create/update supports
   `--dst-port-group` / `--dst-address-group` flags (and `dst_port_group`
   / `dst_address_group` shorthand fields in `--from-file` JSON) to
   resolve group names to `external_id` UUIDs automatically.
-- **`networks refs <id>`** is the only command that answers "what depends
-  on this entity before I delete it." No equivalent exists for other
-  entities yet.
+- **`--dry-run` previews a write** on `devices port-set` and on ACL and
+  firewall policy `create` and `update`. It resolves and validates the
+  request, prints the change, and sends nothing. Other writes have no
+  preview.
+- **`refs` answers "what depends on this before I delete it"** for
+  networks (`networks refs`), firewall zones (`firewall zones refs`), and
+  traffic lists (`traffic-lists refs`). Other entities have no equivalent.
 - **`unifly api <path>`** sends `integration/` paths through the
   Integration client, preserving API-key auth and cloud connector routing.
   Other paths use the Session client with automatic CSRF handling. Failed
@@ -890,15 +902,14 @@ Check them by hand only when bumping the version outside `release.yml`.
   the export, for git-diff drift detection).
 - **`settings`** (top-level) reads and writes site-level Session API
   settings. Subcommands: `list`, `get <KEY>`, `set <KEY>`, `export`.
-  Session-only — needs `auth_mode = "hybrid"` or `"session"`.
-- **`vpn` is broad now**. `vpn servers / tunnels` are read-only views
-  on the modern Integration API; `vpn site-to-site / remote-access /
-clients / peers / magic-site-to-site / settings` are Session-backed
-  and most use the Session gate. `vpn connections list/get/restart`
-  is the legacy v2 connection inventory and restart path. `vpn
-remote-access suggest-port` and `vpn remote-access download-config
-<id>` are convenience helpers; `vpn peers subnets` enumerates
-  configured peer subnets.
+  It needs Session HTTP: `hybrid`, `session`, or an API key on UniFi OS.
+- **`vpn` spans both APIs.** `vpn servers / tunnels` are read-only views on
+  the modern Integration API;
+  `vpn site-to-site / remote-access / clients / peers / magic-site-to-site / settings`
+  are Session-backed. `vpn connections list/get/restart` is the legacy v2
+  connection inventory and restart path. `vpn remote-access suggest-port` and
+  `vpn remote-access download-config <id>` are convenience helpers;
+  `vpn peers subnets` enumerates configured peer subnets.
 - **Serde defaults to PascalCase** for enums without `#[serde(rename_all
 = "...")]`. When writing JSON payload files for `--from-file`, use
   `"Gateway"` not `"gateway"`, `"Wpa2Personal"` not `"wpa2_personal"`.
@@ -1033,17 +1044,21 @@ remote-access suggest-port` and `vpn remote-access download-config
 
 ### Documentation Files
 
-- `README.md`: end-user install + usage
-- `CONTRIBUTING.md`: contributor onboarding
+- `README.md`: end-user install, features, TUI screenshots
+- `CONTRIBUTING.md`: contributor onboarding and PR workflow
 - `CHANGELOG.md`: version history
-- `ROADMAP.md`: forward-looking plans
+- `ROADMAP.md`: known limits and planned work
+- `SECURITY.md`: how to report a vulnerability
 - `AGENTS.md` / `CLAUDE.md`: this file (CLAUDE.md is a symlink)
 - `skills/unifly/SKILL.md`: agent skill for USING the CLI
+- `crates/unifly-api/README.md`: the library's crates.io page, including
+  migration notes that the changelog links to
 - `docs/content/`: Zola docs site content (guide, reference, architecture)
 - `docs/config.toml`: Zola site configuration
-- `docs/images/`: committed screenshots and GIFs
-- `docs/plans/` --**scratch area, do not commit contents** (not currently
-  gitignored but treat as ephemeral)
+- `docs/images/`: committed screenshots. The README's promo video is a GitHub
+  `user-attachments` upload (a repo file cannot play inline in a README).
+  The source cuts are attached to the v0.11.0 release only; later releases
+  do not carry them
 
 The docs site deploys via `.github/workflows/docs.yml`, which triggers
 only on `docs/**` changes (and edits to the workflow itself). Root
@@ -1051,10 +1066,12 @@ markdown changes do not redeploy the site.
 
 ### Scratch Areas
 
+All of these are gitignored, so a fresh clone or worktree lacks them:
+
 - `docs/plans/`: design docs and session tracking
 - `research/`: external research, API audit notes
 - `specs/`: early project specs, some outdated
-- `target/`: cargo build artifacts (gitignored)
+- `target/`: cargo build artifacts
 
 ---
 
@@ -1065,11 +1082,16 @@ markdown changes do not redeploy the site.
 1. Define clap args in `cli/args/<cmd>.rs`
 2. Add `Command::<Cmd>(args)` variant in `cli/args.rs`
 3. Implement `handle()` in `cli/commands/<cmd>.rs`
-4. Add dispatch arm in `cli/commands/mod.rs::dispatch`
-5. Call `util::access::ensure_integration_access` if Integration-only
+4. Add the dispatch arm in `cli/commands/mod.rs::route`
+5. Call the matching `util::access` gate if the command needs one API
 6. Verify the generated `unifly skill commands` inventory includes the command
 7. Update `crates/unifly/skill/commands.md` with operational gotchas
-8. Add a happy-path test in `crates/unifly/tests/cli_test.rs`
+8. Add a happy-path test in `crates/unifly/tests/cli_test.rs`. A command
+   that deletes or interrupts something calls `util::confirm` and joins the
+   list in `tests/cli/safety.rs`; `--from-file` conflicts with every flag it
+   replaces, which `command_surface_test.rs` enforces
+9. If the demo fleet can answer it, add the command path to `SUPPORTED` in
+   `cli/demo_fleet.rs`
 
 ### Adding a New API Endpoint
 
@@ -1084,7 +1106,7 @@ markdown changes do not redeploy the site.
 ### Adding a New Domain Type
 
 1. Define in `unifly-api/src/model/<entity>.rs`
-2. Add conversion logic in `unifly-api/src/convert.rs` (handles both
+2. Add conversion logic under `unifly-api/src/convert/` (handles both
    Integration and Session field shapes)
 3. Add an `EntityCollection<T>` to `unifly-api/src/store/data_store.rs`
    if the type is reactive
@@ -1115,24 +1137,3 @@ still needs source review when auth, output, or mutation semantics change.
 The skill command must remain offline and independent of configuration,
 credentials, and controller access. Run the skill tests in both the default
 and CLI-only builds, and check Cargo packaging includes every guide asset.
-
----
-
-## Pointers
-
-- **`README.md`**: end-user documentation, install, features, TUI
-  screenshots
-- **`CONTRIBUTING.md`**: PR workflow, code style overview
-- **`CHANGELOG.md`**: version history
-- **`ROADMAP.md`**: planned features and known gaps
-- **`skills/unifly/SKILL.md`**: agent skill for _using_ the CLI (not for
-  developing it)
-- **`Cargo.toml`**: workspace version, lints, dependencies, profiles
-- **`justfile`**: task recipes
-- **`.github/workflows/`**: CI + release + docs workflows
-- **`docs/images/`**: shipped screenshots. The README's promo video is a GitHub
-  `user-attachments` upload (a repo file cannot play inline in a README).
-  The source cuts are attached to the v0.11.0 release only; later releases
-  do not carry them
-- **`aur/update-aur.sh`**: AUR package refresh script used by
-  `just aur-update`
