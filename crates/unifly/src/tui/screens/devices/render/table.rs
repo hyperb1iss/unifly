@@ -4,18 +4,19 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Cell, Row, Table};
+use ratatui::widgets::{Block, BorderType, Borders};
 
-use unifly_api::{Device, DeviceState};
+use unifly_api::Device;
+use unifly_api::model::PortState;
 
 use crossterm::event::KeyCode;
 
-use crate::tui::table::{Column, header_row, marker, plan_columns};
+use crate::tui::table::{Sheet, known, marker};
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Click, Hint};
 use crate::tui::widgets::{bytes_fmt, status_indicator, sub_tabs, toolbar};
 
-use super::detail::{detail_height, detail_hints, render_detail};
+use super::detail::{detail_height, detail_hints, load_color, render_detail, uplink_label};
 use super::grid;
 use crate::tui::screens::devices::DevicesScreen;
 use crate::tui::screens::devices::commands::{is_gateway, is_pending, is_reachable};
@@ -177,160 +178,167 @@ fn render_filter_bar(screen: &DevicesScreen, frame: &mut Frame, area: Rect) {
     toolbar::render(frame, area, filters, sort, &mut screen.hits.borrow_mut());
 }
 
-/// Table width from which the Devices table adds its Firmware and Clients columns:
-/// a 120-column terminal, less the screen border.
+/// Table width from which the Devices table has a Firmware column: a
+/// 120-column terminal, less the screen border.
 const WIDE_TABLE: u16 = 118;
 
 /// Marks a device with a firmware update waiting.
 pub(super) const UPDATE_MARKER: &str = "\u{2191}";
-
-/// Header of the uplink rate column: bits per second, sent then received.
-const RATE_HEADER: &str = "TX/RX bps";
-
-/// One device's table cells as text, measured once for column sizing and
-/// then styled into a row.
-struct DeviceCells {
-    name: String,
-    model: String,
-    ip: String,
-    firmware: String,
-    update_available: bool,
-    clients: String,
-    cpu: String,
-    mem: String,
-    traffic: String,
-    uptime: String,
-}
-
-impl DeviceCells {
-    fn new(device: &Device) -> Self {
-        Self {
-            name: device.name.as_deref().unwrap_or("Unknown").to_owned(),
-            model: device.model.as_deref().unwrap_or("─").to_owned(),
-            ip: device.ip.map_or_else(|| "─".into(), |ip| ip.to_string()),
-            firmware: device
-                .firmware_version
-                .clone()
-                .unwrap_or_else(|| "─".into()),
-            update_available: device.firmware_updatable,
-            clients: device
-                .client_count
-                .map_or_else(|| "─".into(), |count| count.to_string()),
-            cpu: device
-                .stats
-                .cpu_utilization_pct
-                .map_or_else(|| "─".into(), |value| format!("{value:.0}%")),
-            mem: device
-                .stats
-                .memory_utilization_pct
-                .map_or_else(|| "─".into(), |value| format!("{value:.0}%")),
-            traffic: device.stats.uplink_bandwidth.as_ref().map_or_else(
-                || "─".into(),
-                |bandwidth| {
-                    format!(
-                        "{}/{}",
-                        bytes_fmt::fmt_rate_axis(rate(bandwidth.tx_bytes_per_sec)),
-                        bytes_fmt::fmt_rate_axis(rate(bandwidth.rx_bytes_per_sec))
-                    )
-                },
-            ),
-            uptime: device
-                .stats
-                .uptime_secs
-                .map_or_else(|| "─".into(), bytes_fmt::fmt_uptime),
-        }
-    }
-
-    /// A value with the update marker after it when one is waiting.
-    fn marked(&self, value: &str) -> String {
-        if self.update_available {
-            format!("{value} {UPDATE_MARKER}")
-        } else {
-            value.to_owned()
-        }
-    }
-}
-
-/// A byte rate as the float the rate formatter takes.
-#[allow(clippy::cast_precision_loss, clippy::as_conversions)]
-fn rate(bytes_per_sec: u64) -> f64 {
-    bytes_per_sec as f64
-}
 
 fn render_device_table(
     screen: &DevicesScreen,
     frame: &mut Frame,
     area: Rect,
     filtered: &[&Arc<Device>],
-    selected_index: Option<usize>,
+    selected: Option<usize>,
 ) {
     let wide = area.width >= WIDE_TABLE;
-    let cells: Vec<DeviceCells> = filtered
-        .iter()
-        .map(|device| DeviceCells::new(device))
-        .collect();
-
+    let len = filtered.len();
+    let mut sheet = Sheet::new(len, selected);
+    sheet
+        .column("", |row| {
+            Line::from(vec![
+                marker(selected == Some(row)),
+                status_indicator::status_span(filtered[row].state),
+            ])
+        })
+        .tight();
     // The update marker rides on the firmware version, and on the name
     // where the table is too narrow for a Firmware column.
-    let names = cells.iter().map(|c| {
-        if wide {
-            c.name.clone()
-        } else {
-            c.marked(&c.name)
-        }
-    });
-    let mut headers = vec!["", "Name", "Model", "IP"];
-    let mut columns = vec![
-        Column::fixed(2).tight(),
-        Column::fit("Name", names, 32).shrink_to(10),
-        Column::fit("Model", cells.iter().map(|c| &c.model), 24).shrink_to(10),
-        Column::fit("IP", cells.iter().map(|c| &c.ip), 39).shrink_to(15),
-    ];
-    if wide {
-        headers.extend(["Firmware", "Clients"]);
-        columns.extend([
-            Column::fit("Firmware", cells.iter().map(|c| c.marked(&c.firmware)), 24),
-            Column::fit("Clients", cells.iter().map(|c| &c.clients), 7),
-        ]);
-    }
-    headers.extend(["CPU", "Mem", RATE_HEADER, "Uptime"]);
-    columns.extend([
-        Column::fit("CPU", cells.iter().map(|c| &c.cpu), 5),
-        Column::fit("Mem", cells.iter().map(|c| &c.mem), 5),
-        Column::fit(RATE_HEADER, cells.iter().map(|c| &c.traffic), 15).at_least(9),
-        Column::fit("Uptime", cells.iter().map(|c| &c.uptime), 8).at_least(7),
-    ]);
-
-    let header = header_row(headers);
-    let widths = plan_columns(&columns, area.width);
-    let rows: Vec<Row> = filtered
-        .iter()
-        .zip(cells)
-        .enumerate()
-        .map(|(index, (device, mut cells))| {
-            // The marker takes two of the name's cells where it rides there.
-            let marker = usize::from(cells.update_available && !wide) * 2;
-            cells.name = grid::clipped(&widths, 1, cells.name, marker);
-            cells.model = grid::clipped(&widths, 2, cells.model, 0);
-            render_table_row(Some(index) == selected_index, device, cells, wide)
+    sheet
+        .column("Name", |row| {
+            let device = filtered[row];
+            let name = Span::styled(
+                device.name.clone().unwrap_or_else(|| "Unknown".to_owned()),
+                theme::row_name(selected == Some(row)),
+            );
+            with_marker(name, device.firmware_updatable && !wide)
         })
-        .collect();
+        .max(32)
+        .shrink_to(10);
+    sheet
+        .column("Model", |row| known(filtered[row].model.clone()))
+        .max(24)
+        .shrink_to(10);
+    sheet
+        .column("IP", |row| {
+            let address = Style::default().fg(theme::accent_tertiary());
+            known(
+                filtered[row]
+                    .ip
+                    .map(|ip| Line::styled(ip.to_string(), address)),
+            )
+        })
+        .max(39)
+        .shrink_to(15);
+    if wide {
+        sheet
+            .column("Firmware", |row| {
+                let device = filtered[row];
+                known(
+                    device
+                        .firmware_version
+                        .clone()
+                        .map(|version| with_marker(Span::raw(version), device.firmware_updatable)),
+                )
+            })
+            .max(24);
+    }
+    sheet
+        .column("Uplink", |row| known(uplink_label(screen, filtered[row])))
+        .max(32)
+        .rank(2);
+    sheet
+        .column("MAC", |row| filtered[row].mac.to_string())
+        .rank(3);
+    usage_columns(&mut sheet, filtered);
 
-    let len = rows.len();
-    let table = Table::new(rows, widths).header(header);
-
-    let state = screen.table_state.with_selected(selected_index);
+    let table = sheet.lay_out(area.width).into_table();
+    let state = screen.table_state.with_selected(selected);
     let state = screen.table_scroll.render(frame, table, area, &state, len);
     screen.hits.borrow_mut().push_table_rows(area, &state, len);
 }
 
-/// A cell's text with the update marker after it in the warning color.
-fn with_marker(text: String, marked: bool) -> Line<'static> {
+/// The columns that say how busy each device is.
+fn usage_columns<'a>(sheet: &mut Sheet<'a>, filtered: &'a [&Arc<Device>]) {
+    sheet
+        .column("Ports up", |row| known(ports_up(filtered[row])))
+        .rank(4)
+        .number();
+    sheet
+        .column("Clients", |row| {
+            known(filtered[row].client_count.map(|count| count.to_string()))
+        })
+        .rank(1)
+        .number();
+    sheet
+        .column("CPU", |row| {
+            load_cell(filtered[row].stats.cpu_utilization_pct)
+        })
+        .at_least(4)
+        .number();
+    sheet
+        .column("Mem", |row| {
+            load_cell(filtered[row].stats.memory_utilization_pct)
+        })
+        .at_least(4)
+        .number();
+    let rate = |bytes_per_sec: u64| Line::from(bytes_fmt::fmt_bits_short(bytes_per_sec));
+    sheet
+        .column("TX bps", move |row| {
+            let bandwidth = filtered[row].stats.uplink_bandwidth;
+            known(bandwidth.map(|now| rate(now.tx_bytes_per_sec)))
+        })
+        .number();
+    sheet
+        .column("RX bps", move |row| {
+            let bandwidth = filtered[row].stats.uplink_bandwidth;
+            known(bandwidth.map(|now| rate(now.rx_bytes_per_sec)))
+        })
+        .number();
+    sheet
+        .column("Uptime", |row| {
+            known(filtered[row].stats.uptime_secs.map(bytes_fmt::fmt_uptime))
+        })
+        .at_least(7)
+        .number();
+}
+
+/// A load percentage, in a warning color once it is high enough to act on.
+fn load_cell(percent: Option<f64>) -> Line<'static> {
+    known(percent.map(|value| {
+        let text = format!("{value:.0}%");
+        if value < BUSY {
+            Line::from(text)
+        } else {
+            Line::styled(text, Style::default().fg(load_color(value)))
+        }
+    }))
+}
+
+/// Load percentage from which the table colors it.
+const BUSY: f64 = 75.0;
+
+/// How many of a switching device's ports have a link: "9/24".
+fn ports_up(device: &Device) -> Option<String> {
+    if !device.has_switching || device.ports.is_empty() {
+        return None;
+    }
+    let up = device
+        .ports
+        .iter()
+        .filter(|port| port.state == PortState::Up)
+        .count();
+    Some(format!("{up}/{}", device.ports.len()))
+}
+
+/// `text` with the update marker after it in the warning color.
+fn with_marker(text: Span<'static>, marked: bool) -> Line<'static> {
     if !marked {
         return Line::from(text);
     }
     Line::from(vec![
-        Span::raw(text),
+        text,
         Span::styled(
             format!(" {UPDATE_MARKER}"),
             Style::default()
@@ -338,50 +346,6 @@ fn with_marker(text: String, marked: bool) -> Line<'static> {
                 .add_modifier(Modifier::BOLD),
         ),
     ])
-}
-
-fn render_table_row(
-    is_selected: bool,
-    device: &Device,
-    cells: DeviceCells,
-    wide: bool,
-) -> Row<'static> {
-    let status = status_indicator::status_char(device.state);
-    let status_color = match device.state {
-        DeviceState::Online => theme::success(),
-        DeviceState::Offline | DeviceState::ConnectionInterrupted | DeviceState::Isolated => {
-            theme::error()
-        }
-        DeviceState::PendingAdoption => theme::accent_primary(),
-        _ => theme::warning(),
-    };
-
-    let name_style = theme::row_name(is_selected);
-
-    let update = cells.update_available;
-    let mut row = vec![
-        Cell::from(Line::from(vec![
-            marker(is_selected),
-            Span::styled(status, Style::default().fg(status_color)),
-        ])),
-        Cell::from(with_marker(cells.name, update && !wide)).style(name_style),
-        Cell::from(cells.model),
-        Cell::from(cells.ip).style(Style::default().fg(theme::accent_tertiary())),
-    ];
-    if wide {
-        row.extend([
-            Cell::from(with_marker(cells.firmware, update)),
-            Cell::from(cells.clients),
-        ]);
-    }
-    row.extend([
-        Cell::from(cells.cpu),
-        Cell::from(cells.mem),
-        Cell::from(cells.traffic),
-        Cell::from(cells.uptime),
-    ]);
-
-    Row::new(row).style(theme::row_style(is_selected))
 }
 
 /// Hints for the device commands `device` can take in its state and under
@@ -645,11 +609,44 @@ mod tests {
                 "8.0.26 ↑",
                 "Firmware",
                 "Clients",
-                "TX/RX bps",
+                "TX bps",
             ] {
                 assert!(text.contains(expected), "missing {expected:?}:\n{text}");
             }
             assert!(!text.contains("ap-roof ↑"), "marker drawn twice:\n{text}");
+        }
+    }
+
+    #[test]
+    fn numbers_stand_under_the_end_of_their_header_at_every_width() {
+        let busy = |index, name: &str, load: f64, tx: u64| {
+            device(
+                index,
+                name,
+                &json!({ "stats": {
+                    "uptime_secs": 3_542_400,
+                    "cpu_utilization_pct": load,
+                    "uplink_bandwidth": { "tx_bytes_per_sec": tx, "rx_bytes_per_sec": 125 }
+                }}),
+            )
+        };
+        let screen = screen_of(vec![
+            busy(1, "alpha", 7.0, 50_000_000),
+            busy(2, "bravo", 100.0, 125_000),
+        ]);
+        for width in [80, 120, 183] {
+            let rows = draw(&screen, width, 12);
+            let end = |row: &str, text: &str| {
+                let at = row
+                    .find(text)
+                    .unwrap_or_else(|| panic!("{text:?} in {row}"));
+                row[..at].chars().count() + text.chars().count()
+            };
+            for (header, alpha, bravo) in [("CPU", "7%", "100%"), ("TX bps", "400M", "1M")] {
+                let edge = end(&rows[2], header);
+                assert_eq!(end(&rows[3], alpha), edge, "{rows:#?}");
+                assert_eq!(end(&rows[4], bravo), edge, "{rows:#?}");
+            }
         }
     }
 
@@ -1271,10 +1268,7 @@ mod tests {
         let phone = client(2, "phone", &wireless(-58, "aa:bb:cc:dd:ee:02"));
         screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![wired, phone])));
         let text = draw(&screen, 120, 30).join("\n");
-        assert!(
-            text.contains("Signal") && text.contains("-58 dBm"),
-            "{text}"
-        );
+        assert!(text.contains("Signal") && text.contains("-58"), "{text}");
     }
 
     #[test]

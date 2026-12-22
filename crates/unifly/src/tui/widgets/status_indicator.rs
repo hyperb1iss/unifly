@@ -22,17 +22,3 @@ pub fn status_span(state: DeviceState) -> Span<'static> {
     };
     Span::styled(symbol.to_string(), Style::default().fg(color))
 }
-
-/// Returns the status dot character without styling (for raw output).
-pub fn status_char(state: DeviceState) -> &'static str {
-    match state {
-        DeviceState::Online => "●",
-        DeviceState::Offline | DeviceState::ConnectionInterrupted | DeviceState::Isolated => "○",
-        DeviceState::PendingAdoption => "◉",
-        DeviceState::Updating
-        | DeviceState::GettingReady
-        | DeviceState::Adopting
-        | DeviceState::Deleting => "◐",
-        _ => "?",
-    }
-}

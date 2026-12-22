@@ -3,23 +3,21 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
-use ratatui::widgets::{Cell, Row, Table};
+use ratatui::style::Style;
+use ratatui::text::Line;
 
 use unifly_api::model::ClientType;
 use unifly_api::{Client, Device};
 
-use super::grid::{self, DASH};
+use super::grid;
 use super::ports::register_rows;
 use crate::tui::screens::devices::DevicesScreen;
 use crate::tui::screens::devices::commands::device_name;
 use crate::tui::screens::devices::detail::Detail;
 use crate::tui::screens::devices::view::counted;
-use crate::tui::table::{Column, header_row, marker, plan_columns};
+use crate::tui::table::{Sheet, known, marker};
 use crate::tui::theme;
-
-/// Width from which the list has room for a MAC column.
-const MAC_WIDTH: u16 = 88;
+use crate::tui::widgets::signal_bars;
 
 pub(super) fn render(
     screen: &DevicesScreen,
@@ -34,71 +32,81 @@ pub(super) fn render(
         return;
     }
 
-    let cells: Vec<ClientCells> = clients
-        .iter()
-        .map(|client| ClientCells::new(screen, device, client))
-        .collect();
-    let show_mac = area.width >= MAC_WIDTH;
-    let mut headers = vec!["", "Name", "IP"];
-    let mut columns = vec![
-        Column::fixed(1).tight(),
-        Column::fit("Name", cells.iter().map(|c| &c.name), 32).shrink_to(10),
-        Column::fit("IP", cells.iter().map(|c| &c.ip), 39).shrink_to(15),
-    ];
-    if show_mac {
-        headers.push("MAC");
-        columns.push(Column::fixed(17));
-    }
+    let selected = detail.cursor_index();
+    let len = clients.len();
+    let mut sheet = Sheet::new(len, Some(selected));
+    sheet.column("", |row| marker(row == selected)).tight();
+    sheet
+        .column("Name", |row| {
+            let name = client_name(clients[row]).to_owned();
+            Line::styled(name, theme::row_name(row == selected))
+        })
+        .max(32)
+        .shrink_to(10);
+    sheet
+        .column("IP", |row| {
+            let address = Style::default().fg(theme::accent_tertiary());
+            let ip = clients[row].primary_address();
+            known(ip.map(|ip| Line::styled(ip.to_string(), address)))
+        })
+        .max(39)
+        .shrink_to(15);
+    sheet
+        .column("MAC", |row| clients[row].mac.to_string())
+        .rank(1);
     // A gateway lists the clients of the devices behind it, so each row
     // says which one; a list that is all this device's own needs no column.
-    let via_column = cells.iter().any(|c| c.via != DASH).then(|| {
-        headers.push("Via");
-        columns.push(Column::fit("Via", cells.iter().map(|c| &c.via), 24).shrink_to(8));
-        columns.len() - 1
-    });
-    headers.push("Link");
-    columns.push(Column::fit("Link", cells.iter().map(|c| &c.link), 12));
+    if (0..len).any(|row| via(screen, device, clients[row]).is_some()) {
+        sheet
+            .column("Via", |row| known(via(screen, device, clients[row])))
+            .max(24)
+            .shrink_to(8);
+    }
+    sheet.column("Link", |row| known(link_label(clients[row])));
     // A switch's clients are wired: a column of dashes says nothing.
-    let show_signal = clients.iter().any(|client| client.wireless.is_some());
-    if show_signal {
-        headers.push("Signal");
-        columns.push(Column::fit("Signal", cells.iter().map(|c| &c.signal), 8));
+    if clients.iter().any(|client| client.wireless.is_some()) {
+        sheet
+            .column("Signal", |row| {
+                let wireless = clients[row].wireless.as_ref();
+                let dbm = wireless.and_then(|wireless| wireless.signal_dbm);
+                known(dbm.map(signal_bars::signal_reading))
+            })
+            .number();
     }
 
-    let widths = plan_columns(&columns, area.width);
-    let selected = detail.cursor_index();
-    let rows: Vec<Row> = cells
-        .into_iter()
-        .enumerate()
-        .map(|(index, cells)| {
-            let is_selected = index == selected;
-            let mut row = vec![
-                Cell::from(marker(is_selected)),
-                Cell::from(grid::clipped(&widths, 1, cells.name, 0))
-                    .style(theme::row_name(is_selected)),
-                Cell::from(cells.ip).style(Style::default().fg(theme::accent_tertiary())),
-            ];
-            if show_mac {
-                row.push(Cell::from(cells.mac));
-            }
-            if let Some(column) = via_column {
-                row.push(Cell::from(grid::clipped(&widths, column, cells.via, 0)));
-            }
-            row.push(Cell::from(cells.link));
-            if show_signal {
-                row.push(Cell::from(cells.signal).style(Style::default().fg(cells.signal_color)));
-            }
-            Row::new(row).style(theme::row_style(is_selected))
-        })
-        .collect();
-
-    let header = header_row(headers);
-    let len = rows.len();
-    let table = Table::new(rows, widths).header(header);
+    let table = sheet.lay_out(area.width).into_table();
     let drawn = detail
         .scroll
         .render(frame, table, area, &detail.cursor, len);
     register_rows(screen, area, drawn.offset(), len);
+}
+
+fn client_name(client: &Client) -> &str {
+    client
+        .name
+        .as_deref()
+        .or(client.hostname.as_deref())
+        .unwrap_or("unknown")
+}
+
+/// The device `client` attaches to, where that is not the open one.
+fn via(screen: &DevicesScreen, device: &Device, client: &Client) -> Option<String> {
+    screen
+        .attach_device(client)
+        .filter(|attached| attached.id != device.id)
+        .map(|attached| device_name(attached).to_owned())
+}
+
+/// How `client` connects: its switch port, or the kind of link.
+fn link_label(client: &Client) -> Option<String> {
+    Some(match (client.client_type, client.switch_port) {
+        (ClientType::Wired, Some(port)) => format!("port {port}"),
+        (ClientType::Wired, None) => "Wired".to_owned(),
+        (ClientType::Wireless, _) => "WiFi".to_owned(),
+        (ClientType::Vpn, _) => "VPN".to_owned(),
+        (ClientType::Teleport, _) => "Teleport".to_owned(),
+        _ => return None,
+    })
 }
 
 /// What stands in for the list when it is empty. A device can report
@@ -114,74 +122,6 @@ fn empty_note(screen: &DevicesScreen, device: &Device) -> String {
         format!("{reported} reported, the client list has not loaded yet")
     } else {
         format!("{reported} reported, but the client list links none to this device")
-    }
-}
-
-/// One client's cells as text.
-struct ClientCells {
-    name: String,
-    ip: String,
-    mac: String,
-    /// The device it attaches to, where that is not the open one.
-    via: String,
-    /// How it connects: the switch port, or the kind of link.
-    link: String,
-    signal: String,
-    signal_color: Color,
-}
-
-impl ClientCells {
-    fn new(screen: &DevicesScreen, device: &Device, client: &Client) -> Self {
-        let via = screen
-            .attach_device(client)
-            .filter(|attached| attached.id != device.id)
-            .map_or_else(
-                || DASH.to_owned(),
-                |attached| device_name(attached).to_owned(),
-            );
-        let link = match (client.client_type, client.switch_port) {
-            (ClientType::Wired, Some(port)) => format!("port {port}"),
-            (ClientType::Wired, None) => "wired".to_owned(),
-            (ClientType::Wireless, _) => "WiFi".to_owned(),
-            (ClientType::Vpn, _) => "VPN".to_owned(),
-            (ClientType::Teleport, _) => "Teleport".to_owned(),
-            _ => DASH.to_owned(),
-        };
-        let dbm = client
-            .wireless
-            .as_ref()
-            .and_then(|wireless| wireless.signal_dbm);
-        let (signal, signal_color) = dbm.map_or_else(
-            || (DASH.to_owned(), theme::text_muted()),
-            |dbm| {
-                let color = if dbm > -50 {
-                    theme::success()
-                } else if dbm > -70 {
-                    theme::accent_secondary()
-                } else if dbm > -80 {
-                    theme::warning()
-                } else {
-                    theme::error()
-                };
-                (format!("{dbm} dBm"), color)
-            },
-        );
-        Self {
-            name: client
-                .name
-                .as_deref()
-                .or(client.hostname.as_deref())
-                .unwrap_or("unknown")
-                .to_owned(),
-            ip: client
-                .primary_address()
-                .map_or_else(|| DASH.to_owned(), |ip| ip.to_string()),
-            mac: client.mac.to_string(),
-            via,
-            link,
-            signal,
-            signal_color,
-        }
     }
 }
 

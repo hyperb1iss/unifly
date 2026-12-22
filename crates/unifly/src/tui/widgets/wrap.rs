@@ -57,6 +57,26 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
+/// `text` cut to `width` columns, closing a cut with an ellipsis.
+pub fn truncate(text: &str, width: usize) -> String {
+    if width_of(text) <= width {
+        return text.to_owned();
+    }
+    let mut kept = String::new();
+    let mut used = 1;
+    for ch in text.chars() {
+        used += width_of(ch.encode_utf8(&mut [0; 4]));
+        if used > width {
+            break;
+        }
+        kept.push(ch);
+    }
+    if width > 0 {
+        kept.push('\u{2026}');
+    }
+    kept
+}
+
 /// [`wrap`] cut to `max_lines`, with an ellipsis closing a cut line.
 pub fn wrap_clamped(text: &str, width: usize, max_lines: usize) -> Vec<String> {
     let mut lines = wrap(text, width);
@@ -115,5 +135,13 @@ mod tests {
     fn wide_characters_count_two_columns() {
         let lines = wrap("日本語 日本語", 6);
         assert_eq!(lines, ["日本語", "日本語"]);
+    }
+
+    #[test]
+    fn a_cut_value_ends_in_an_ellipsis_and_fits_its_width() {
+        assert_eq!(truncate("dailies-review-station", 10), "dailies-r\u{2026}");
+        assert_eq!(truncate("short", 10), "short");
+        // Wide glyphs count by the cells they take.
+        assert!(width_of(&truncate("渲染渲染渲染渲染", 7)) <= 7);
     }
 }

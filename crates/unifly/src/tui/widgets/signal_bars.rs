@@ -1,7 +1,7 @@
 //! WiFi signal strength bars — ▂▄▆█ with color thresholds.
 
 use ratatui::style::Style;
-use ratatui::text::Span;
+use ratatui::text::{Line, Span};
 
 use crate::tui::theme;
 
@@ -32,6 +32,11 @@ pub fn signal_span(dbm: Option<i32>) -> Span<'static> {
     };
 
     Span::styled(bars.to_string(), Style::default().fg(color))
+}
+
+/// The bars and the dBm behind them, in one width whatever the signal.
+pub fn signal_reading(dbm: i32) -> Line<'static> {
+    Line::from(vec![signal_span(Some(dbm)), Span::raw(format!("{dbm:>4}"))])
 }
 
 /// A signal in a word, at the thresholds the bars change on.

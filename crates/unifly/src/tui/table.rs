@@ -17,7 +17,7 @@ use ratatui::widgets::{Row, Table, TableState};
 pub use columns::{Column, plan_columns};
 pub use groups::{day_label, group_row};
 pub use selection::reselect;
-pub use sheet::Sheet;
+pub use sheet::{Laid, Sheet, known};
 
 use crate::tui::theme;
 

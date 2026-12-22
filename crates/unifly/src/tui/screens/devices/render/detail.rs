@@ -269,7 +269,7 @@ fn overview_fields(screen: &DevicesScreen, device: &Device) -> Vec<Field> {
 
 /// What `device` connects up through: the upstream device's name and the
 /// port on it, or that the link is wireless.
-fn uplink_label(screen: &DevicesScreen, device: &Device) -> Option<String> {
+pub(super) fn uplink_label(screen: &DevicesScreen, device: &Device) -> Option<String> {
     let upstream = screen.devices.iter().find(|other| {
         device
             .uplink_device_mac
@@ -292,7 +292,7 @@ fn uplink_label(screen: &DevicesScreen, device: &Device) -> Option<String> {
 }
 
 /// Green through red as a load percentage climbs.
-fn load_color(value: f64) -> Color {
+pub(super) fn load_color(value: f64) -> Color {
     if value < 50.0 {
         theme::success()
     } else if value < 75.0 {

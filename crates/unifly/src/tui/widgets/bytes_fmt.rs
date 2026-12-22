@@ -16,11 +16,6 @@ pub fn fmt_bytes_short(bytes: u64) -> String {
     }
 }
 
-/// Format a TX/RX byte pair as "245M/52M".
-pub fn fmt_tx_rx(tx: u64, rx: u64) -> String {
-    format!("{}/{}", fmt_bytes_short(tx), fmt_bytes_short(rx))
-}
-
 /// Format seconds into a compact human duration (e.g., "47d", "4h 23m", "12m").
 pub fn fmt_uptime(secs: u64) -> String {
     let days = secs / 86400;

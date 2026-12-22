@@ -6,7 +6,8 @@ use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
-use ratatui::widgets::{Block, BorderType, Borders, Cell};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Borders};
 
 use crate::tui::action::FirewallSubTab;
 use crate::tui::theme;
@@ -174,18 +175,18 @@ impl FirewallScreen {
 }
 
 /// The ✓/✗ cell for whether a rule is enabled.
-fn enabled_cell(enabled: bool) -> Cell<'static> {
+fn enabled_cell(enabled: bool) -> Line<'static> {
     let (glyph, color) = if enabled {
         ("✓", theme::success())
     } else {
         ("✗", theme::border_unfocused())
     };
-    Cell::from(glyph).style(Style::default().fg(color))
+    Line::styled(glyph, Style::default().fg(color))
 }
 
-/// A rule's place in its evaluation order, counted from one, behind the
-/// selection arrow.
-fn position_label(is_selected: bool, position: usize) -> String {
-    let prefix = if is_selected { "▸" } else { " " };
-    format!("{prefix}{position}")
+/// A rule's place in its evaluation order, counted from one, behind `mark`.
+/// The marks stand under each other in a list whose places run to `last`.
+fn position_cell(mark: Span<'static>, position: usize, last: usize) -> Line<'static> {
+    let digits = last.to_string().len();
+    Line::from(vec![mark, Span::raw(format!("{position:>digits$}"))])
 }

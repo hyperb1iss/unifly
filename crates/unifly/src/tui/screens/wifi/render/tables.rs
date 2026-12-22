@@ -4,52 +4,27 @@
 //! saying why instead of a bare header.
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Rect};
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Span;
-use ratatui::widgets::{Cell, Row, Table};
-use std::sync::Arc;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
 
-use unifly_api::{Client, Device, DeviceState};
+use unifly_api::{Device, DeviceState};
 
 use super::panels::{bands_label, enabled_label, security_label};
-use super::{
-    band_label, health_color, health_label, kbps_to_mbps, render_notice, signal_color, signal_text,
-    state_color, state_label,
-};
+use super::{health_color, render_notice, state_color, state_label};
 use crate::tui::action::{WifiBand, WifiSortField};
 use crate::tui::screens::wifi::WifiScreen;
 use crate::tui::screens::wifi::ssid_detail::Setting;
 use crate::tui::screens::wifi::state::{
     band_from_frequency, display_client_name, display_device_name, neighbor_name,
 };
-use crate::tui::table::{Column, header_row, plan_columns};
+use crate::tui::table::{Sheet, known, marker};
 use crate::tui::theme;
+use crate::tui::widgets::signal_bars::signal_reading;
 
 /// Panel width below which the AP table folds its three band columns into
 /// one compact Channels column.
 const AP_BANDS_TABLE: u16 = 70;
-
-/// Panel width below which the wireless client table keeps only the client,
-/// signal, and health.
-const CLIENT_DETAIL_TABLE: u16 = 72;
-
-/// Panel width from which the wireless client table adds each client's
-/// SSID, band, and channel.
-const CLIENT_RADIO_TABLE: u16 = 100;
-
-/// Panel width from which the SSID table adds each SSID's network and
-/// whether it is hidden.
-const SSID_DETAIL_TABLE: u16 = 72;
-
-/// The wireless client table's text, a column at a time.
-struct ClientCells {
-    names: Vec<String>,
-    aps: Vec<String>,
-    ssids: Vec<String>,
-    radios: Vec<String>,
-    rates: Vec<String>,
-}
 
 /// A header with an arrow on the column the table is sorted by: down for
 /// largest first, up for smallest first.
@@ -67,54 +42,31 @@ fn sorted_header(label: &str, sort: WifiSortField, field: WifiSortField) -> Stri
     )
 }
 
-/// `text` as it fits column `index` of a planned table: cut text ends in
-/// an ellipsis instead of stopping mid-word.
-fn fit(widths: &[Constraint], index: usize, text: String) -> String {
-    let Some(Constraint::Length(width)) = widths.get(index) else {
-        return text;
-    };
-    let width = usize::from(*width);
-    if Span::raw(text.as_str()).width() <= width {
-        return text;
-    }
-    let mut cut = String::new();
-    let mut used = 0;
-    for ch in text.chars() {
-        let cells = Span::raw(ch.encode_utf8(&mut [0; 4]).to_owned()).width();
-        if used + cells + 1 > width {
-            break;
-        }
-        cut.push(ch);
-        used += cells;
-    }
-    cut.push('\u{2026}');
-    cut
-}
-
 /// A count, or a dash when the controller cannot report it.
 pub(super) fn count_label(count: Option<usize>) -> String {
     count.map_or_else(|| "─".to_owned(), |count| count.to_string())
 }
 
 /// How long ago a neighbor was last heard, from its age in seconds.
-fn age_label(age: Option<i64>) -> String {
-    match age {
-        None => "─".to_owned(),
-        Some(secs) if secs < 60 => format!("{}s", secs.max(0)),
-        Some(secs) if secs < 3600 => format!("{}m", secs / 60),
-        Some(secs) => format!("{}h", secs / 3600),
+fn age_label(secs: i64) -> String {
+    match secs {
+        ..60 => format!("{}s", secs.max(0)),
+        60..3600 => format!("{}m", secs / 60),
+        _ => format!("{}h", secs / 3600),
     }
 }
 
 impl WifiScreen {
     /// The Health cell of `ap`. An AP that is not online shows what it is
     /// doing instead of a score it cannot have.
-    fn ap_health_cell(&self, ap: &Device) -> (String, Color) {
+    fn ap_health_cell(&self, ap: &Device) -> Line<'static> {
         if ap.state == DeviceState::Online {
-            let health = self.ap_health(ap);
-            (health_label(health), health_color(health))
+            health_cell(self.ap_health(ap))
         } else {
-            (state_label(ap.state).to_owned(), state_color(ap.state))
+            Line::styled(
+                state_label(ap.state),
+                Style::default().fg(state_color(ap.state)),
+            )
         }
     }
 
@@ -126,42 +78,47 @@ impl WifiScreen {
         }
 
         let selected = self.ap_table_state.selected().unwrap_or(0);
-        let compact = inner.width < AP_BANDS_TABLE;
         let sort = self.ap_sort;
         let focus = self.focused_ap.as_ref().map(|focused| &focused.id);
-
-        let names: Vec<String> = aps.iter().map(|ap| display_device_name(ap)).collect();
-        let clients: Vec<String> = aps
-            .iter()
-            .map(|ap| count_label(self.ap_client_count(ap)))
-            .collect();
-        let health: Vec<(String, Color)> = aps.iter().map(|ap| self.ap_health_cell(ap)).collect();
+        let len = aps.len();
         let bands: Vec<[Vec<String>; 3]> = aps
             .iter()
             .map(|ap| radio_channels(ap, self.ap_channel_profile(ap)))
             .collect();
 
-        let mut headers = vec![
-            sorted_header(" AP", sort, WifiSortField::Name),
-            sorted_header("Clients", sort, WifiSortField::Clients),
-            sorted_header("Health", sort, WifiSortField::Health),
-        ];
-        let mut columns = vec![
-            Column::fit(&headers[0], &names, 32).pad(1).shrink_to(10),
-            Column::fit(&headers[1], &clients, 9),
-            Column::fit(&headers[2], health.iter().map(|(label, _)| label), 11),
-        ];
-        let band_cells: Vec<Vec<String>> = if compact {
+        let mut sheet = Sheet::new(len, Some(selected));
+        sheet
+            .column(sorted_header(" AP", sort, WifiSortField::Name), |row| {
+                let style = if focus == Some(&aps[row].id) {
+                    Style::default()
+                        .fg(theme::accent_tertiary())
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    theme::row_name(row == selected)
+                };
+                marked(row == selected, display_device_name(aps[row]), style)
+            })
+            .max(33)
+            .shrink_to(10);
+        sheet
+            .column(
+                sorted_header("Clients", sort, WifiSortField::Clients),
+                |row| known(self.ap_client_count(aps[row]).map(|n| n.to_string())),
+            )
+            .number();
+        sheet
+            .column(
+                sorted_header("Health", sort, WifiSortField::Health),
+                |row| self.ap_health_cell(aps[row]),
+            )
+            .number();
+        if inner.width < AP_BANDS_TABLE {
             let header = sorted_header("Channels", sort, WifiSortField::Channel);
-            let joined: Vec<String> = bands.iter().map(compact_channels).collect();
-            columns.push(Column::fit(&header, &joined, 24).shrink_to(8));
-            headers.push(header);
-            joined.into_iter().map(|label| vec![label]).collect()
+            sheet
+                .column(header, |row| known(compact_channels(&bands[row])))
+                .max(24)
+                .shrink_to(8);
         } else {
-            let labelled: Vec<Vec<String>> = bands
-                .iter()
-                .map(|bands| bands.iter().map(|labels| band_cell(labels)).collect())
-                .collect();
             for (slot, band) in WifiBand::ALL.into_iter().enumerate() {
                 // The channel sort orders by each AP's lowest channel,
                 // which is its 2.4 GHz radio.
@@ -170,119 +127,19 @@ impl WifiScreen {
                 } else {
                     band.label().to_owned()
                 };
-                let values = labelled.iter().map(|row| row[slot].as_str());
-                columns.push(Column::fit(&header, values, 32).shrink_to(7));
-                headers.push(header);
+                let bands = &bands;
+                sheet
+                    .column(header, move |row| known(band_cell(&bands[row][slot])))
+                    .max(32)
+                    .shrink_to(7);
             }
-            labelled
-        };
+        }
 
-        let widths = plan_columns(&columns, inner.width);
-        let rows: Vec<Row> = aps
-            .iter()
-            .zip(names)
-            .zip(clients)
-            .zip(health)
-            .zip(band_cells)
-            .enumerate()
-            .map(
-                |(index, ((((ap, name), clients), (health, color)), bands))| {
-                    let is_selected = index == selected;
-                    let name_style = if focus == Some(&ap.id) {
-                        Style::default()
-                            .fg(theme::accent_tertiary())
-                            .add_modifier(Modifier::BOLD)
-                    } else {
-                        theme::row_name(is_selected)
-                    };
-                    let mut cells = vec![
-                        Cell::from(fit(&widths, 0, format!("{}{name}", marker(is_selected))))
-                            .style(name_style),
-                        Cell::from(clients),
-                        Cell::from(health).style(Style::default().fg(color)),
-                    ];
-                    cells.extend(bands.into_iter().map(|label| {
-                        let style = if label == "─" {
-                            Style::default().fg(theme::text_muted())
-                        } else {
-                            Style::default()
-                        };
-                        Cell::from(label).style(style)
-                    }));
-                    Row::new(cells).style(theme::row_style(is_selected))
-                },
-            )
-            .collect();
-
-        let len = rows.len();
-        let table = Table::new(rows, widths).header(header_row(headers.iter().map(String::as_str)));
-
+        let table = sheet.lay_out(inner.width).into_table();
         let state = self
             .ap_scroll
             .render(frame, table, inner, &self.ap_table_state, len);
         self.hits.borrow_mut().push_table_rows(inner, &state, len);
-    }
-
-    /// The text of each client row, a column at a time.
-    fn client_cells(&self, clients: &[&Arc<Client>]) -> ClientCells {
-        let names: Vec<String> = clients
-            .iter()
-            .map(|client| {
-                let name = display_client_name(client);
-                if client.blocked {
-                    format!("{name} (blocked)")
-                } else {
-                    name
-                }
-            })
-            .collect();
-        let aps: Vec<String> = clients
-            .iter()
-            .map(|client| self.client_ap_name(client))
-            .collect();
-        let ssids: Vec<String> = clients
-            .iter()
-            .map(|client| {
-                client
-                    .wireless
-                    .as_ref()
-                    .and_then(|wireless| wireless.ssid.clone())
-                    .unwrap_or_else(|| "─".into())
-            })
-            .collect();
-        let radios: Vec<String> = clients
-            .iter()
-            .map(|client| {
-                let wireless = client.wireless.as_ref();
-                let channel = wireless.and_then(|wireless| wireless.channel);
-                let band = wireless
-                    .and_then(|wireless| wireless.frequency_ghz)
-                    .map(band_from_frequency);
-                match (band, channel) {
-                    (Some(band), Some(channel)) => format!("{} · ch {channel}", band_label(band)),
-                    (None, Some(channel)) => format!("ch {channel}"),
-                    (Some(band), None) => band_label(band).to_owned(),
-                    (None, None) => "─".into(),
-                }
-            })
-            .collect();
-        let rates: Vec<String> = clients
-            .iter()
-            .map(|client| {
-                let wireless = client.wireless.as_ref();
-                let tx = wireless.and_then(|wireless| wireless.tx_rate_kbps);
-                let rx = wireless.and_then(|wireless| wireless.rx_rate_kbps);
-                format!("{}/{} Mbps", kbps_to_mbps(tx), kbps_to_mbps(rx))
-            })
-            .collect();
-
-        ClientCells {
-            names,
-            aps,
-            ssids,
-            radios,
-            rates,
-        }
     }
 
     pub(super) fn render_client_table(&self, frame: &mut Frame, inner: Rect) {
@@ -293,81 +150,77 @@ impl WifiScreen {
         }
 
         let selected = self.client_table_state.selected().unwrap_or(0);
-        let detailed = inner.width >= CLIENT_DETAIL_TABLE;
-        let with_radio = inner.width >= CLIENT_RADIO_TABLE;
         let sort = self.client_sort;
+        let len = clients.len();
+        let wireless = |row: usize| clients[row].wireless.as_ref();
 
-        let ClientCells {
-            names,
-            aps,
-            ssids,
-            radios,
-            rates,
-        } = self.client_cells(&clients);
-
-        let mut headers = vec![sorted_header(" Client", sort, WifiSortField::Name)];
-        let mut columns = vec![Column::fit(&headers[0], &names, 32).pad(1).shrink_to(10)];
-        if detailed {
-            headers.push("AP".to_owned());
-            columns.push(Column::fit("AP", &aps, 24).shrink_to(8));
-        }
-        if with_radio {
-            headers.extend(["SSID".to_owned(), "Radio".to_owned()]);
-            columns.push(Column::fit("SSID", &ssids, 20).shrink_to(6));
-            columns.push(Column::fit("Radio", &radios, 16));
-        }
-        headers.extend([
-            sorted_header("Signal", sort, WifiSortField::Signal),
-            sorted_header("Health", sort, WifiSortField::Health),
-        ]);
-        columns.extend([Column::fixed(8), Column::fixed(8)]);
-        if detailed {
-            headers.push("TX/RX".to_owned());
-            columns.push(Column::fit("TX/RX", &rates, 16).at_least(14));
-        }
-
-        let widths = plan_columns(&columns, inner.width);
-        let rows: Vec<Row> = clients
-            .iter()
-            .zip(names)
-            .zip(aps.into_iter().zip(ssids).zip(radios).zip(rates))
-            .enumerate()
-            .map(|(index, ((client, name), (((ap, ssid), radio), rate)))| {
-                let is_selected = index == selected;
-                let wireless = client.wireless.as_ref();
-                let signal = wireless.and_then(|wireless| wireless.signal_dbm);
-                let health = wireless.and_then(|wireless| wireless.satisfaction);
-                let name_style = if client.blocked {
-                    Style::default().fg(theme::error())
+        let mut sheet = Sheet::new(len, Some(selected));
+        sheet
+            .column(sorted_header(" Client", sort, WifiSortField::Name), |row| {
+                let client = clients[row];
+                let name = display_client_name(client);
+                if client.blocked {
+                    let style = Style::default().fg(theme::error());
+                    marked(row == selected, format!("{name} (blocked)"), style)
                 } else {
-                    theme::row_name(is_selected)
-                };
-
-                let name = fit(&widths, 0, format!("{}{name}", marker(is_selected)));
-                let mut cells = vec![Cell::from(name).style(name_style)];
-                if detailed {
-                    cells.push(Cell::from(fit(&widths, 1, ap)));
+                    marked(row == selected, name, theme::row_name(row == selected))
                 }
-                if with_radio {
-                    cells.push(Cell::from(fit(&widths, 2, ssid)));
-                    cells.push(Cell::from(radio));
-                }
-                cells.extend([
-                    Cell::from(signal_text(signal))
-                        .style(Style::default().fg(signal_color(signal))),
-                    Cell::from(health_label(health))
-                        .style(Style::default().fg(health_color(health))),
-                ]);
-                if detailed {
-                    cells.push(Cell::from(rate));
-                }
-                Row::new(cells).style(theme::row_style(is_selected))
             })
-            .collect();
+            .max(33)
+            .shrink_to(10);
+        sheet
+            .column("AP", |row| self.client_ap_name(clients[row]))
+            .max(24)
+            .rank(1);
+        sheet
+            .column("SSID", |row| {
+                known(wireless(row).and_then(|wireless| wireless.ssid.clone()))
+            })
+            .max(20)
+            .rank(3);
+        sheet
+            .column("Radio", |row| {
+                known(wireless(row).and_then(|wireless| {
+                    let band = wireless
+                        .frequency_ghz
+                        .map(|frequency| band_from_frequency(frequency).label().to_owned());
+                    let channel = wireless.channel.map(|channel| format!("ch {channel}"));
+                    let parts: Vec<String> = band.into_iter().chain(channel).collect();
+                    (!parts.is_empty()).then(|| parts.join(" \u{00B7} "))
+                }))
+            })
+            .rank(4);
+        sheet
+            .column(
+                sorted_header("Signal", sort, WifiSortField::Signal),
+                |row| {
+                    let signal = wireless(row).and_then(|wireless| wireless.signal_dbm);
+                    known(signal.map(signal_reading))
+                },
+            )
+            .at_least(8)
+            .number();
+        sheet
+            .column(
+                sorted_header("Health", sort, WifiSortField::Health),
+                |row| health_cell(wireless(row).and_then(|wireless| wireless.satisfaction)),
+            )
+            .number();
+        let mbps = |kbps: Option<u64>| known(kbps.map(|kbps| ((kbps + 500) / 1000).to_string()));
+        sheet
+            .column("TX Mbps", move |row| {
+                mbps(wireless(row).and_then(|wireless| wireless.tx_rate_kbps))
+            })
+            .rank(2)
+            .number();
+        sheet
+            .column("RX Mbps", move |row| {
+                mbps(wireless(row).and_then(|wireless| wireless.rx_rate_kbps))
+            })
+            .rank(2)
+            .number();
 
-        let len = rows.len();
-        let table = Table::new(rows, widths).header(header_row(headers.iter().map(String::as_str)));
-
+        let table = sheet.lay_out(inner.width).into_table();
         let state = self
             .client_scroll
             .render(frame, table, inner, &self.client_table_state, len);
@@ -382,94 +235,71 @@ impl WifiScreen {
         }
 
         let selected = self.ssid_table_state.selected().unwrap_or(0);
-        let cells: Vec<[String; 7]> = ssids
-            .iter()
-            .enumerate()
-            .map(|(index, ssid)| {
-                let network = ssid.network_id.as_ref().map_or_else(
-                    || "─".to_owned(),
-                    |id| {
-                        self.network_names
-                            .get(id)
-                            .cloned()
-                            .unwrap_or_else(|| "─".to_owned())
-                    },
-                );
-                [
-                    format!("{}{}", marker(index == selected), ssid.name),
-                    enabled_label(ssid).to_owned(),
-                    count_label(self.ssid_client_count(&ssid.name)),
-                    security_label(ssid.security).to_owned(),
-                    bands_label(ssid),
-                    network,
-                    match self.ssid_setting(ssid, |ssid| ssid.hidden) {
-                        Setting::On => "hidden",
-                        Setting::Off | Setting::Absent => "─",
-                        Setting::Reading => "\u{2026}",
-                        Setting::Unknown => "?",
-                    }
-                    .to_owned(),
-                ]
-            })
-            .collect();
-
-        // Beside its detail panel the table keeps what tells SSIDs apart;
-        // the panel carries the rest.
-        let shown = if inner.width >= SSID_DETAIL_TABLE {
-            7
-        } else {
-            5
+        let len = ssids.len();
+        // An SSID that is switched off steps back as a whole.
+        let quiet = |row: usize| {
+            if ssids[row].enabled {
+                Style::default()
+            } else {
+                Style::default().fg(theme::text_muted())
+            }
         };
-        let headers = [
-            " SSID", "State", "Clients", "Security", "Bands", "Network", "Hidden",
-        ]
-        .map(str::to_owned);
-        let limits = [(32, 10), (5, 5), (7, 7), (20, 8), (16, 16), (24, 7), (6, 6)];
-        let columns: Vec<Column> = limits
-            .into_iter()
-            .enumerate()
-            .take(shown)
-            .map(|(index, (max, floor))| {
-                Column::fit(&headers[index], cells.iter().map(|c| &c[index]), max).shrink_to(floor)
-            })
-            .collect();
-        let headers = &headers[..shown];
 
-        let widths = plan_columns(&columns, inner.width);
-        let rows: Vec<Row> = cells
-            .into_iter()
-            .zip(&ssids)
-            .enumerate()
-            .map(|(index, (cells, ssid))| {
-                let state_style = Style::default().fg(if ssid.enabled {
-                    theme::success()
+        let mut sheet = Sheet::new(len, Some(selected));
+        sheet
+            .column(" SSID", |row| {
+                let style = if ssids[row].enabled {
+                    theme::row_name(row == selected)
                 } else {
-                    theme::text_muted()
-                });
-                let row = cells
-                    .into_iter()
-                    .take(shown)
-                    .enumerate()
-                    .map(|(column, text)| {
-                        let muted = text == "─" || (!ssid.enabled && column != 1);
-                        let style = if column == 1 {
-                            state_style
-                        } else if muted {
-                            Style::default().fg(theme::text_muted())
-                        } else if column == 0 {
-                            theme::row_name(index == selected)
-                        } else {
-                            Style::default()
-                        };
-                        Cell::from(fit(&widths, column, text)).style(style)
-                    });
-                Row::new(row).style(theme::row_style(index == selected))
+                    quiet(row)
+                };
+                marked(row == selected, ssids[row].name.clone(), style)
             })
-            .collect();
+            .max(33)
+            .shrink_to(10);
+        sheet.column("State", |row| {
+            let color = if ssids[row].enabled {
+                theme::success()
+            } else {
+                theme::text_muted()
+            };
+            Line::styled(enabled_label(ssids[row]), Style::default().fg(color))
+        });
+        sheet
+            .column("Clients", |row| {
+                let count = self.ssid_client_count(&ssids[row].name);
+                known(count.map(|count| Line::styled(count.to_string(), quiet(row))))
+            })
+            .number();
+        sheet
+            .column("Security", |row| {
+                Line::styled(security_label(ssids[row].security), quiet(row))
+            })
+            .shrink_to(8);
+        sheet.column("Bands", |row| {
+            Line::styled(bands_label(ssids[row]), quiet(row))
+        });
+        sheet
+            .column("Network", |row| {
+                let id = ssids[row].network_id.as_ref();
+                let name = id.and_then(|id| self.network_names.get(id).cloned());
+                known(name.map(|name| Line::styled(name, quiet(row))))
+            })
+            .max(24)
+            .rank(1);
+        sheet
+            .column("Hidden", |row| {
+                let hidden = self.ssid_setting(ssids[row], |ssid| ssid.hidden);
+                known(match hidden {
+                    Setting::On => Some("hidden"),
+                    Setting::Off | Setting::Absent => None,
+                    Setting::Reading => Some("\u{2026}"),
+                    Setting::Unknown => Some("?"),
+                })
+            })
+            .rank(2);
 
-        let len = rows.len();
-        let table = Table::new(rows, widths).header(header_row(headers.iter().map(String::as_str)));
-
+        let table = sheet.lay_out(inner.width).into_table();
         let state = self
             .ssid_scroll
             .render(frame, table, inner, &self.ssid_table_state, len);
@@ -486,78 +316,70 @@ impl WifiScreen {
 
         let selected = self.neighbor_table_state.selected().unwrap_or(0);
         let sort = self.neighbor_sort;
-        let cells: Vec<[String; 7]> = neighbors
-            .iter()
-            .enumerate()
-            .map(|(index, neighbor)| {
-                let signal = neighbor.signal.or(neighbor.rssi);
-                let name = neighbor_name(neighbor).unwrap_or("(hidden)");
+        let len = neighbors.len();
+
+        let mut sheet = Sheet::new(len, Some(selected));
+        sheet
+            .column(sorted_header(" SSID", sort, WifiSortField::Name), |row| {
+                let neighbor = neighbors[row];
+                let name = neighbor_name(neighbor);
+                let style = if neighbor.is_rogue {
+                    Style::default().fg(theme::warning())
+                } else if name.is_none() {
+                    Style::default().fg(theme::text_muted())
+                } else {
+                    theme::row_name(row == selected)
+                };
                 // Ahead of the name, where a narrow column cannot cut it.
                 let rogue = if neighbor.is_rogue { "[rogue] " } else { "" };
-                [
-                    format!("{}{rogue}{name}", marker(index == selected)),
-                    neighbor
-                        .channel
-                        .map_or_else(|| "─".to_string(), |channel| channel.to_string()),
-                    signal.map_or_else(|| "─".to_string(), |dbm| format!("{dbm} dBm")),
-                    neighbor.security.clone().unwrap_or_else(|| "─".to_string()),
-                    self.neighbor_observer(neighbor),
-                    age_label(neighbor.age),
-                    neighbor.bssid.clone(),
-                ]
+                let name = format!("{rogue}{}", name.unwrap_or("(hidden)"));
+                marked(row == selected, name, style)
             })
-            .collect();
-
-        // The BSSID is the widest and least read, so it is the first to go
-        // when the panel is narrow.
-        let headers = [
-            sorted_header(" SSID", sort, WifiSortField::Name),
-            sorted_header("Ch", sort, WifiSortField::Channel),
-            sorted_header("Signal", sort, WifiSortField::Signal),
-            sorted_header("Security", sort, WifiSortField::Security),
-            "Heard by".to_owned(),
-            "Age".to_owned(),
-            "BSSID".to_owned(),
-        ];
-        let column = |index: usize, max: u16| {
-            Column::fit(&headers[index], cells.iter().map(|c| &c[index]), max)
-        };
-        let columns = [
-            column(0, 32).shrink_to(10),
-            column(1, 5),
-            column(2, 9),
-            column(3, 24).shrink_to(8),
-            column(4, 20).shrink_to(8),
-            column(5, 4),
-            Column::fixed(17),
-        ];
-
-        let widths = plan_columns(&columns, inner.width);
-        let rows: Vec<Row> = cells
-            .into_iter()
-            .zip(&neighbors)
-            .enumerate()
-            .map(|(index, (cells, neighbor))| {
-                let hidden = neighbor_name(neighbor).is_none();
-                let row = cells.into_iter().enumerate().map(|(column, text)| {
-                    let style = if column == 0 && neighbor.is_rogue {
-                        Style::default().fg(theme::warning())
-                    } else if column == 0 && hidden {
-                        Style::default().fg(theme::text_muted())
-                    } else if column == 0 {
-                        theme::row_name(index == selected)
-                    } else {
-                        Style::default()
-                    };
-                    Cell::from(fit(&widths, column, text)).style(style)
-                });
-                Row::new(row).style(theme::row_style(index == selected))
+            .max(33)
+            .shrink_to(10);
+        sheet
+            .column(sorted_header("Ch", sort, WifiSortField::Channel), |row| {
+                known(neighbors[row].channel.map(|channel| channel.to_string()))
             })
-            .collect();
+            .number();
+        sheet
+            .column(
+                sorted_header("Signal", sort, WifiSortField::Signal),
+                |row| {
+                    let signal = neighbors[row].signal.or(neighbors[row].rssi);
+                    known(signal.map(signal_reading))
+                },
+            )
+            .number();
+        sheet
+            .column(
+                sorted_header("Security", sort, WifiSortField::Security),
+                |row| {
+                    known(neighbors[row].security.clone().map(|mode| {
+                        // The scan shouts it; the SSIDs tab says it.
+                        if mode == "OPEN" {
+                            "Open".to_owned()
+                        } else {
+                            mode
+                        }
+                    }))
+                },
+            )
+            .max(24)
+            .shrink_to(8);
+        sheet
+            .column("Heard by", |row| self.neighbor_observer(neighbors[row]))
+            .max(20)
+            .shrink_to(8);
+        sheet
+            .column("Age", |row| known(neighbors[row].age.map(age_label)))
+            .number();
+        // The widest and least read, so only where there is room.
+        sheet
+            .column("BSSID", |row| neighbors[row].bssid.clone())
+            .rank(1);
 
-        let len = rows.len();
-        let table = Table::new(rows, widths).header(header_row(headers.iter().map(String::as_str)));
-
+        let table = sheet.lay_out(inner.width).into_table();
         let state =
             self.neighbor_scroll
                 .render(frame, table, inner, &self.neighbor_table_state, len);
@@ -569,45 +391,48 @@ impl WifiScreen {
             render_notice(frame, inner, &reason);
             return;
         }
-        let rows = &self.roam_rows;
-
-        let headers = [" Time", "Event", "From", "To", "Signal", "Radio"].map(str::to_owned);
-        let columns = [
-            Column::fit(" Time", rows.iter().map(|r| &r.time), 14).pad(1),
-            Column::fit("Event", rows.iter().map(|r| &r.event), 24).shrink_to(8),
-            Column::fit("From", rows.iter().map(|r| &r.from_ap), 24).shrink_to(8),
-            Column::fit("To", rows.iter().map(|r| &r.to_ap), 24).shrink_to(8),
-            Column::fit("Signal", rows.iter().map(|r| &r.signal), 8),
-            Column::fit("Radio", rows.iter().map(|r| &r.radio), 16),
-        ];
-
-        let widths = plan_columns(&columns, inner.width);
+        let roams = &self.roam_rows;
         let selected = self.roam_table_state.selected().unwrap_or(0);
-        let table_rows: Vec<Row> = rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| {
-                Row::new(vec![
-                    Cell::from(format!("{}{}", marker(index == selected), row.time)),
-                    Cell::from(fit(&widths, 1, row.event.clone())),
-                    Cell::from(fit(&widths, 2, row.from_ap.clone())),
-                    Cell::from(fit(&widths, 3, row.to_ap.clone())),
-                    Cell::from(row.signal.clone()),
-                    Cell::from(row.radio.clone()),
-                ])
-                .style(theme::row_style(index == selected))
-            })
-            .collect();
+        let len = roams.len();
 
-        let len = table_rows.len();
-        let table =
-            Table::new(table_rows, widths).header(header_row(headers.iter().map(String::as_str)));
+        let mut sheet = Sheet::new(len, Some(selected));
+        sheet.column(" Time", |row| {
+            marked(row == selected, roams[row].time.clone(), Style::default())
+        });
+        sheet
+            .column("Event", |row| roams[row].event.clone())
+            .max(24)
+            .shrink_to(8);
+        sheet
+            .column("From", |row| roams[row].from_ap.clone())
+            .max(24)
+            .shrink_to(8);
+        sheet
+            .column("To", |row| roams[row].to_ap.clone())
+            .max(24)
+            .shrink_to(8);
+        sheet
+            .column("Signal", |row| roams[row].signal.clone())
+            .number();
+        sheet.column("Radio", |row| roams[row].radio.clone());
 
+        let table = sheet.lay_out(inner.width).into_table();
         let state = self
             .roam_scroll
             .render(frame, table, inner, &self.roam_table_state, len);
         self.hits.borrow_mut().push_table_rows(inner, &state, len);
     }
+}
+
+/// The first cell of a row: the cursor, then `name`.
+fn marked(is_selected: bool, name: String, style: Style) -> Line<'static> {
+    Line::from(vec![marker(is_selected), Span::styled(name, style)])
+}
+
+/// A WiFi experience score in the color that says how good it is.
+fn health_cell(health: Option<u8>) -> Line<'static> {
+    let style = Style::default().fg(health_color(health));
+    known(health.map(|score| Line::styled(format!("{score}%"), style)))
 }
 
 /// Each band's channels on `ap`, slotted as [2.4 GHz, 5 GHz, 6 GHz], as
@@ -641,33 +466,20 @@ fn band_slot(band: WifiBand) -> usize {
     }
 }
 
-/// One band column's cell: its channels, or a dash when the AP has no radio
-/// on that band.
-fn band_cell(labels: &[String]) -> String {
-    if labels.is_empty() {
-        "─".into()
-    } else {
-        labels.join(", ")
-    }
+/// One band column's cell: its channels, if the AP has a radio there.
+fn band_cell(labels: &[String]) -> Option<String> {
+    (!labels.is_empty()).then(|| labels.join(", "))
 }
 
 /// Every radio's channel number on one line ("1/100/133"), for the compact
 /// AP table.
-fn compact_channels(bands: &[Vec<String>; 3]) -> String {
+fn compact_channels(bands: &[Vec<String>; 3]) -> Option<String> {
     let channels: Vec<&str> = bands
         .iter()
         .flatten()
         .map(|label| label.split(' ').next().unwrap_or(label))
         .collect();
-    if channels.is_empty() {
-        "─".into()
-    } else {
-        channels.join("/")
-    }
-}
-
-fn marker(is_selected: bool) -> &'static str {
-    if is_selected { "▸" } else { " " }
+    (!channels.is_empty()).then(|| channels.join("/"))
 }
 
 #[cfg(test)]
@@ -756,7 +568,7 @@ mod tests {
                 vec!["165 · 160 MHz".to_owned()],
             ]
         );
-        assert_eq!(compact_channels(&bands), "6/116/165");
+        assert_eq!(compact_channels(&bands).as_deref(), Some("6/116/165"));
     }
 
     #[test]
@@ -796,6 +608,6 @@ mod tests {
         let bare = ap(&json!([]));
         let bands = radio_channels(&bare, Some((36, WifiBand::FiveGhz)));
         assert_eq!(bands, [vec![], vec!["36".to_owned()], vec![]]);
-        assert_eq!(compact_channels(&radio_channels(&bare, None)), "─");
+        assert_eq!(compact_channels(&radio_channels(&bare, None)), None);
     }
 }

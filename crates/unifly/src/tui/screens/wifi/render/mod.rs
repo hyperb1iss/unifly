@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use unifly_api::DeviceState;
 
-use crate::tui::action::{Action, WifiBand, WifiSubTab};
+use crate::tui::action::{Action, WifiSubTab};
 use crate::tui::screens::devices::grid;
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Click, ClickLine};
@@ -446,10 +446,6 @@ fn health_color(value: Option<u8>) -> Color {
     }
 }
 
-fn health_label(value: Option<u8>) -> String {
-    value.map_or_else(|| "─".to_string(), |score| format!("{score}%"))
-}
-
 /// What a device that is not online is doing instead.
 fn state_label(state: DeviceState) -> &'static str {
     match state {
@@ -473,32 +469,6 @@ fn state_color(state: DeviceState) -> Color {
             theme::error()
         }
         _ => theme::warning(),
-    }
-}
-
-fn band_label(band: WifiBand) -> &'static str {
-    band.label()
-}
-
-fn signal_text(signal: Option<i32>) -> String {
-    match signal {
-        Some(dbm) if dbm >= -50 => "▂▄▆█".to_string(),
-        Some(dbm) if dbm >= -60 => "▂▄▆ ".to_string(),
-        Some(dbm) if dbm >= -70 => "▂▄  ".to_string(),
-        Some(dbm) if dbm >= -80 => "▂   ".to_string(),
-        Some(_) => "·   ".to_string(),
-        None => "····".to_string(),
-    }
-}
-
-fn signal_color(signal: Option<i32>) -> Color {
-    match signal {
-        Some(dbm) if dbm >= -50 => theme::success(),
-        Some(dbm) if dbm >= -60 => theme::accent_secondary(),
-        Some(dbm) if dbm >= -70 => theme::warning(),
-        Some(dbm) if dbm >= -80 => theme::accent_tertiary(),
-        Some(_) => theme::error(),
-        None => theme::text_muted(),
     }
 }
 

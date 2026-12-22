@@ -7,12 +7,15 @@
 //! those the same way.
 
 use ratatui::layout::Constraint;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Row, Table};
 
 use super::columns::{Column, plan_columns};
 use super::header_row;
 use crate::tui::theme;
+use crate::tui::widgets::detail_grid::NONE;
+use crate::tui::widgets::wrap::truncate;
 
 /// Cells an optional column needs beyond its own width and the gap before
 /// it, so a table that adds columns never packs them edge to edge.
@@ -156,7 +159,11 @@ impl<'a> Sheet<'a> {
 
         let shown: Vec<Drawn<'a>> = drawn.into_iter().flatten().collect();
         let plan: Vec<Column> = shown.iter().map(|column| column.plan).collect();
-        let widths = plan_columns(&plan, width);
+        // The cursor keeps the first column off the left border; a table
+        // with a cell to spare keeps the last one off the right.
+        let wanted = plan.iter().map(|column| column.want().saturating_add(1));
+        let margin = u16::from(wanted.fold(0, u16::saturating_add) <= width);
+        let widths = plan_columns(&plan, width - margin);
         let mut body: Vec<Vec<Cell<'a>>> = (0..rows).map(|_| Vec::new()).collect();
         let mut headers = Vec::new();
         for (column, room) in shown.into_iter().zip(&widths) {
@@ -241,41 +248,33 @@ fn indent(mut line: Line<'_>, width: u16) -> Line<'_> {
     line
 }
 
-/// `line` cut to `width` cells, closing a cut with an ellipsis in the
-/// style of the text it cuts.
-fn clip(line: Line<'_>, width: u16) -> Line<'_> {
-    if line_width(&line) <= width || width == 0 {
-        return line;
+/// `line` cut to `width` cells. Its widest span gives way, so a mark
+/// drawn beside a long name stays whole.
+fn clip(mut line: Line<'_>, width: u16) -> Line<'_> {
+    let over = usize::from(line_width(&line).saturating_sub(width));
+    if over > 0
+        && let Some(widest) = line.spans.iter_mut().max_by_key(|span| span.width())
+    {
+        let room = widest.width().saturating_sub(over);
+        widest.content = truncate(&widest.content, room).into();
     }
-    let room = usize::from(width) - 1;
-    let mut used = 0;
-    let mut spans = Vec::new();
-    for span in line.spans {
-        let span_width = span.width();
-        if used + span_width <= room {
-            used += span_width;
-            spans.push(span);
-            continue;
-        }
-        let mut kept = String::new();
-        for ch in span.content.chars() {
-            let cells = Span::raw(ch.encode_utf8(&mut [0; 4]).to_owned()).width();
-            if used + cells > room {
-                break;
-            }
-            used += cells;
-            kept.push(ch);
-        }
-        kept.push('\u{2026}');
-        spans.push(Span::styled(kept, span.style));
-        break;
-    }
-    Line { spans, ..line }
+    line
+}
+
+/// A value the controller may not have reported, drawn as a quiet dash
+/// when it did not.
+pub fn known<T: Into<Line<'static>>>(value: Option<T>) -> Line<'static> {
+    value.map_or_else(
+        || Line::styled(NONE, Style::default().fg(theme::text_muted())),
+        Into::into,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+
+    use ratatui::text::Line;
 
     use super::Sheet;
     use crate::tui::table::render_lines;
@@ -311,6 +310,23 @@ mod tests {
             sheet.column("Clients", |row| CLIENTS[row]).number();
         });
         assert_eq!(rows[2], "a-long-name\u{2026}     142", "{rows:#?}");
+    }
+
+    #[test]
+    fn a_cut_name_keeps_the_marks_beside_it() {
+        let rows = draw(13, |sheet| {
+            sheet
+                .column(" Name", |row| {
+                    Line::from(vec![
+                        "\u{25B8}".into(),
+                        NAMES[row].into(),
+                        " \u{2191}".into(),
+                    ])
+                })
+                .shrink_to(6);
+        });
+        assert_eq!(rows[1], "\u{25B8}ap-atrium \u{2191} ", "{rows:#?}");
+        assert_eq!(rows[2], "\u{25B8}a-long-na\u{2026} \u{2191}", "{rows:#?}");
     }
 
     #[test]

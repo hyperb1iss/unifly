@@ -18,7 +18,7 @@ use crate::tui::screens::clients::commands::is_authorized;
 use crate::tui::screens::clients::state::Fetch;
 use crate::tui::screens::clients::view::{FILTER_LABELS, client_name, empty_note};
 use crate::tui::screens::devices::grid;
-use crate::tui::table::{Sheet, marker};
+use crate::tui::table::{Sheet, known, marker};
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Hint};
 use crate::tui::widgets::{bytes_fmt, signal_bars, sub_tabs, toolbar};
@@ -175,15 +175,6 @@ pub(super) fn command_hints(screen: &ClientsScreen, client: &Client) -> Vec<(u8,
     hints
 }
 
-/// The quiet dash of a value the controller did not report.
-fn dash() -> Line<'static> {
-    Line::styled(grid::DASH, Style::default().fg(theme::text_muted()))
-}
-
-fn known(value: Option<String>) -> Line<'static> {
-    value.map_or_else(dash, Line::from)
-}
-
 /// The Clients table: what tells the clients apart, then what each is
 /// doing, with more of both where the width allows.
 fn render_client_table(
@@ -269,9 +260,8 @@ fn identity_columns<'a>(
     sheet
         .column("IP", |row| {
             let address = Style::default().fg(theme::accent_tertiary());
-            filtered[row]
-                .primary_address()
-                .map_or_else(dash, |ip| Line::styled(ip.to_string(), address))
+            let ip = filtered[row].primary_address();
+            known(ip.map(|ip| Line::styled(ip.to_string(), address)))
         })
         .max(39)
         .shrink_to(15);
@@ -351,10 +341,7 @@ fn link_cell(links: &LinkIndex, client: &Client) -> Line<'static> {
         .as_ref()
         .and_then(|wireless| wireless.signal_dbm);
     if let Some(dbm) = signal {
-        return Line::from(vec![
-            signal_bars::signal_span(Some(dbm)),
-            Span::raw(format!("{dbm:>4}")),
-        ]);
+        return signal_bars::signal_reading(dbm);
     }
     known(links.port_speed(client).map(bytes_fmt::fmt_link_speed))
 }

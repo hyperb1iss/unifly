@@ -4,7 +4,7 @@
 use std::net::Ipv6Addr;
 
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Rect};
+use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -12,6 +12,7 @@ use ratatui::widgets::Paragraph;
 use unifly_api::model::{Ipv6Scope, ipv6_in_scope};
 
 use crate::tui::theme;
+pub use crate::tui::widgets::wrap::truncate;
 
 /// Narrowest column the grid lays fields out in.
 const MIN_COLUMN: usize = 34;
@@ -89,38 +90,6 @@ pub fn ipv6_fields(addresses: &[Ipv6Addr]) -> Vec<Field> {
 /// Columns `text` takes when drawn.
 pub fn width_of(text: &str) -> usize {
     Span::raw(text).width()
-}
-
-/// `text` cut to `width` columns, closing a cut with an ellipsis.
-pub fn truncate(text: &str, width: usize) -> String {
-    if width_of(text) <= width {
-        return text.to_owned();
-    }
-    let mut kept = String::new();
-    let mut used = 1;
-    for ch in text.chars() {
-        used += width_of(ch.encode_utf8(&mut [0; 4]));
-        if used > width {
-            break;
-        }
-        kept.push(ch);
-    }
-    if width > 0 {
-        kept.push('\u{2026}');
-    }
-    kept
-}
-
-/// `text` cut to the width the table planner gave column `column`, less
-/// `reserved` cells for a marker drawn after it, so a name that does not
-/// fit ends in an ellipsis instead of mid-word.
-pub fn clipped(widths: &[Constraint], column: usize, text: String, reserved: usize) -> String {
-    match widths.get(column) {
-        Some(Constraint::Length(width)) => {
-            truncate(&text, usize::from(*width).saturating_sub(reserved))
-        }
-        _ => text,
-    }
 }
 
 /// The grid's lines for an area `width` by `height`: fields run down the
@@ -321,13 +290,5 @@ mod tests {
             assert_eq!(usize::from(rows_within(15, 76, height)), drawn, "{height}");
         }
         assert_eq!(rows_within(15, 76, 11), 8);
-    }
-
-    #[test]
-    fn a_cut_value_ends_in_an_ellipsis_and_fits_its_column() {
-        assert_eq!(truncate("dailies-review-station", 10), "dailies-r\u{2026}");
-        assert_eq!(truncate("short", 10), "short");
-        // Wide glyphs count by the cells they take.
-        assert!(width_of(&truncate("渲染渲染渲染渲染", 7)) <= 7);
     }
 }

@@ -12,6 +12,7 @@ use super::punchcard::{PUNCHCARD_HEIGHT, render_punchcard};
 use super::{EventsScreen, View};
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Click};
+pub(in crate::tui::screens) use crate::tui::widgets::wrap::truncate as clip;
 
 /// List rows the heatmap must leave for it to show unasked.
 const ROOMY_LIST_ROWS: u16 = 12;
@@ -51,28 +52,6 @@ pub(super) fn severity_color(severity: EventSeverity) -> Color {
         EventSeverity::Info => theme::accent_secondary(),
         _ => theme::text_secondary(),
     }
-}
-
-/// `text` cut to `width` columns, with an ellipsis when it was cut.
-pub(in crate::tui::screens) fn clip(text: &str, width: usize) -> String {
-    if Span::raw(text).width() <= width {
-        return text.to_owned();
-    }
-    let mut clipped = String::new();
-    let mut used = 0;
-    let mut buffer = [0_u8; 4];
-    for ch in text.chars() {
-        let columns = Span::raw(&*ch.encode_utf8(&mut buffer)).width();
-        if used + columns + 1 > width {
-            break;
-        }
-        used += columns;
-        clipped.push(ch);
-    }
-    if width > 0 {
-        clipped.push('\u{2026}');
-    }
-    clipped
 }
 
 impl EventsScreen {
