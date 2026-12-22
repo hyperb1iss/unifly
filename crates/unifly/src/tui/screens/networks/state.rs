@@ -1,14 +1,15 @@
+use std::cell::RefCell;
+use std::net::IpAddr;
 use std::sync::Arc;
 
-use ratatui::widgets::TableState;
-
-use unifly_api::Network;
+use unifly_api::{EntityId, Network};
 
 use super::NetworksScreen;
 use super::edit::FormError;
+use super::form::OpenForm;
+use super::list::{Cursor, List, Listed};
 use crate::cli::commands::util::order;
-use crate::tui::action::Action;
-use crate::tui::table::{TableScroll, reselect};
+use crate::tui::action::{Action, NetworksSubTab, ServiceWrite};
 
 pub(super) fn format_lease_time(secs: u64) -> String {
     if secs >= 86400 && secs.is_multiple_of(86400) {
@@ -22,73 +23,100 @@ pub(super) fn format_lease_time(secs: u64) -> String {
     }
 }
 
+impl Listed for Network {
+    fn id(&self) -> &EntityId {
+        &self.id
+    }
+
+    fn matches(&self, query: &str) -> bool {
+        let gateway = self.gateway_ip.map(IpAddr::V4);
+        self.name.to_lowercase().contains(query)
+            || self.vlan_id.is_some_and(|vlan| vlan.to_string() == query)
+            || self
+                .subnet
+                .as_ref()
+                .is_some_and(|subnet| subnet.contains(query))
+            || crate::tui::search::address_matches(gateway, query)
+    }
+}
+
 impl NetworksScreen {
     pub fn new() -> Self {
         Self {
             focused: false,
-            networks: Arc::new(Vec::new()),
-            zones: Arc::new(Vec::new()),
+            sub_tab: NetworksSubTab::default(),
             access: None,
-            table_state: TableState::default(),
-            table_scroll: TableScroll::default(),
-            detail_open: false,
+            networks: List::default(),
+            dns: List::default(),
+            zones: Arc::default(),
+            clients: Arc::default(),
+            devices: Arc::default(),
             form: None,
-            hits: std::cell::RefCell::default(),
+            hits: RefCell::default(),
             action_tx: None,
         }
     }
 
-    pub(super) fn selected_index(&self) -> usize {
-        self.table_state.selected().unwrap_or(0)
+    /// The list of the sub-tab on show.
+    pub(super) fn active(&self) -> &dyn Cursor {
+        self.list(self.sub_tab)
     }
 
-    pub(super) fn select(&mut self, index: usize) {
-        let clamped = index.min(self.networks.len().saturating_sub(1));
-        self.table_state.select(Some(clamped));
-    }
-
-    pub(super) fn move_selection(&mut self, delta: isize) {
-        if self.networks.is_empty() {
-            return;
+    pub(super) fn list(&self, sub_tab: NetworksSubTab) -> &dyn Cursor {
+        match sub_tab {
+            NetworksSubTab::Networks => &self.networks,
+            NetworksSubTab::Dns => &self.dns,
         }
-        self.select(self.selected_index().saturating_add_signed(delta));
+    }
+
+    pub(super) fn active_mut(&mut self) -> &mut dyn Cursor {
+        match self.sub_tab {
+            NetworksSubTab::Networks => &mut self.networks,
+            NetworksSubTab::Dns => &mut self.dns,
+        }
     }
 
     pub(super) fn selected_network(&self) -> Option<&Arc<Network>> {
-        self.networks.get(self.selected_index())
+        self.networks.selected()
     }
 
     pub(super) fn apply_action(&mut self, action: &Action) {
         match action {
-            Action::NetworksUpdated(networks) => self.apply_networks_update(networks),
+            Action::NetworksUpdated(networks) => self.networks.replace(order::networks(networks)),
+            Action::DnsPoliciesUpdated(records) => self.dns.replace(order::dns_policies(records)),
             Action::FirewallZonesUpdated(zones) => self.zones = Arc::clone(zones),
+            Action::ClientsUpdated(clients) => self.clients = Arc::clone(clients),
+            Action::DevicesUpdated(devices) => self.devices = Arc::clone(devices),
             Action::AccessUpdated(access) => self.access = Some(*access),
             Action::ShowNetwork(id) => {
-                if let Some(index) = self.networks.iter().position(|held| held.id == *id) {
-                    self.select(index);
-                    self.detail_open = true;
-                }
+                self.sub_tab = NetworksSubTab::Networks;
+                self.networks.show(id);
             }
+            Action::NetworksSubTab(sub_tab) => self.sub_tab = *sub_tab,
+            Action::SearchInput(query) => self.active_mut().search(query),
+            Action::CloseSearch => self.active_mut().search(""),
             // Nothing of the old controller may stay on screen, least of
             // all a form that would save to it.
             Action::ControllerChanged => {
-                let action_tx = self.action_tx.take();
-                let focused = self.focused;
-                *self = Self::new();
-                self.action_tx = action_tx;
-                self.focused = focused;
+                *self = Self {
+                    focused: self.focused,
+                    sub_tab: self.sub_tab,
+                    action_tx: self.action_tx.take(),
+                    ..Self::new()
+                };
             }
             Action::NetworkSave(..) | Action::NetworkCreate(_) => {
-                if let Some(form) = self.form.as_mut() {
+                if let Some(OpenForm::Network(form)) = self.form.as_mut() {
                     form.saving = true;
                     form.error = None;
                 }
             }
             Action::NetworkEditResult(result) => {
-                let Some(form) = self.form.as_mut().filter(|form| form.saving) else {
+                let Some(OpenForm::Network(form)) = self.form.as_mut() else {
                     return;
                 };
                 match result {
+                    _ if !form.saving => {}
                     Ok(()) => self.form = None,
                     Err(message) => {
                         form.saving = false;
@@ -99,24 +127,33 @@ impl NetworksScreen {
                     }
                 }
             }
+            Action::ServiceWrite(ServiceWrite::CreateDns(_)) => {
+                if let Some(OpenForm::Dns(form)) = self.form.as_mut() {
+                    form.draft.sent();
+                }
+            }
+            Action::ServiceCreated(result) => self.settle_create(result),
             _ => {}
         }
     }
 
-    /// Store a refreshed network list in table order, keeping the selection
-    /// on the network it was on.
-    fn apply_networks_update(&mut self, networks: &[Arc<Network>]) {
-        let selected = self.selected_network().map(|network| network.id.clone());
-        let previous = self.table_state.selected();
-        self.networks = Arc::new(order::networks(networks));
-        let next = reselect(
-            self.networks.iter().map(|network| &network.id),
-            selected.as_ref(),
-            previous,
-        );
-        self.table_state.select(next.or(previous));
-        if self.networks.is_empty() {
-            self.detail_open = false;
+    /// A create form's request is back: the form closes over the new
+    /// entry, or stays open with the reason nothing was made.
+    fn settle_create(&mut self, result: &Result<Option<EntityId>, String>) {
+        let Some(OpenForm::Dns(form)) = self.form.as_mut() else {
+            return;
+        };
+        if !form.draft.saving {
+            return;
+        }
+        match result {
+            Err(message) => form.draft.refused(message.clone()),
+            Ok(created) => {
+                self.form = None;
+                if let Some(id) = created {
+                    self.dns.select_when_listed(id.clone());
+                }
+            }
         }
     }
 }

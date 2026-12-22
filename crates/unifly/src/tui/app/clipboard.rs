@@ -173,7 +173,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_list_offers_its_row_and_never_a_secret() {
-        use crate::tui::action::{Access, FirewallSubTab, WifiSubTab};
+        use crate::tui::action::{Access, FirewallSubTab, NetworksSubTab, WifiSubTab};
         use unifly_api::{Controller, DemoFleetOptions};
 
         let controller = Controller::demo(DemoFleetOptions::default());
@@ -188,6 +188,7 @@ mod tests {
             Action::DevicesUpdated(controller.devices_snapshot()),
             Action::ClientsUpdated(controller.clients_snapshot()),
             Action::NetworksUpdated(controller.networks_snapshot()),
+            Action::DnsPoliciesUpdated(controller.dns_policies_snapshot()),
             Action::WifiBroadcastsUpdated(controller.wifi_broadcasts_snapshot()),
             Action::FirewallZonesUpdated(controller.firewall_zones_snapshot()),
             Action::FirewallPoliciesUpdated(controller.firewall_policies_snapshot()),
@@ -203,7 +204,13 @@ mod tests {
             }
             app.copyable().iter().map(|copy| copy.what).collect()
         };
-        assert_eq!(offers(ScreenId::Networks, None), ["subnet", "ID"]);
+        for (tab, wanted) in [
+            (NetworksSubTab::Networks, ["subnet", "ID"]),
+            (NetworksSubTab::Dns, ["name", "answer"]),
+        ] {
+            let open = Some(Action::NetworksSubTab(tab));
+            assert_eq!(offers(ScreenId::Networks, open), wanted, "{tab:?}");
+        }
         for tab in FirewallSubTab::ALL {
             let open = Some(Action::FirewallSubTab(tab));
             assert_eq!(offers(ScreenId::Firewall, open), ["name", "ID"], "{tab:?}");

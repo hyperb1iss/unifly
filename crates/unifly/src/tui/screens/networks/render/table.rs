@@ -1,140 +1,102 @@
-use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
-use ratatui::widgets::{Block, BorderType, Borders, Cell, Row, Table};
+use ratatui::text::Line;
+use ratatui::widgets::{Cell, Row, Table};
 
 use unifly_api::Network;
 
 use crate::tui::screens::networks::NetworksScreen;
+use crate::tui::screens::networks::list::Cursor;
 use crate::tui::table::{Column, header_row, plan_columns};
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Hint};
-use crate::tui::widgets::detail_grid::{NONE, render_empty, render_panel, split_detail};
+use crate::tui::widgets::detail_grid::NONE;
 
 use super::detail::{detail_grid, dhcp_label, management_label};
-use super::edit::render_form;
 
-/// Rows the table keeps when the detail panel opens: its header and three
-/// networks.
-const MIN_TABLE_ROWS: u16 = 4;
-
-pub(super) fn render_screen(screen: &NetworksScreen, frame: &mut Frame, area: Rect) {
-    screen.hits.borrow_mut().clear();
-    let count = screen.networks.len();
-    let title = format!(" Networks ({count}) ");
-    let block = Block::default()
-        .title(title)
-        .title_style(theme::title_style())
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(if screen.focused {
-            theme::border_focused()
-        } else {
-            theme::border_default()
-        });
-
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
-    if screen.networks.is_empty() {
-        render_empty(frame, inner, empty_reason(screen));
-    } else {
-        let detail = screen
-            .selected_network()
-            .filter(|_| screen.detail_open)
-            .map(|network| {
-                let lines =
-                    detail_grid(network, &screen.zones).lines(inner.width.saturating_sub(2));
-                (network.name.clone(), lines)
-            });
-        let (table_area, panel) = match &detail {
-            Some((_, lines)) => split_detail(inner, lines.len(), MIN_TABLE_ROWS),
-            None => (inner, Rect::default()),
-        };
-        render_table(screen, frame, table_area);
-        if let Some((name, lines)) = detail {
-            render_panel(frame, panel, &name, lines);
+impl NetworksScreen {
+    pub(in crate::tui::screens::networks) fn networks_empty_reason(&self) -> &'static str {
+        match self.access {
+            None => "Waiting for the controller\u{2026}",
+            Some(access) if !access.integration => {
+                "Networks come from the Integration API, which this profile cannot reach. \
+                 Add an API key to it to see them."
+            }
+            Some(_) => "No networks on this site. Press c to create one.",
         }
     }
 
-    if let Some(form) = screen.form.as_ref() {
-        render_form(frame, area, form, &mut screen.hits.borrow_mut());
-    }
-}
-
-/// Why the table has nothing in it.
-fn empty_reason(screen: &NetworksScreen) -> &'static str {
-    match screen.access {
-        None => "Waiting for the controller\u{2026}",
-        Some(access) if !access.integration => {
-            "Networks come from the Integration API, which this profile cannot reach. \
-             Add an API key to it to see them."
+    /// What the status bar offers for the selected network. Nothing acts
+    /// on a network when there is none, creating one needs the Integration
+    /// API, and the default network cannot be deleted.
+    pub(in crate::tui::screens::networks) fn network_hints(&self) -> Vec<(u8, Hint)> {
+        let mut hints = Vec::new();
+        let network = self.selected_network();
+        if network.is_some() {
+            hints.push((1, Hint::button("e", "edit", click::char_key('e'))));
         }
-        Some(_) => "No networks on this site. Press c to create one.",
+        let can_create =
+            !self.networks.all().is_empty() || self.access.is_some_and(|access| access.integration);
+        if can_create {
+            hints.push((2, Hint::button("c", "new", click::char_key('c'))));
+        }
+        if network.is_some_and(|network| !network.is_default) {
+            hints.push((3, Hint::button("D", "delete", click::char_key('D'))));
+        }
+        hints
     }
-}
 
-/// What the status bar offers: the actions that work on the selected
-/// network. Nothing acts on a network when there is none, creating one
-/// needs the Integration API, and the default network cannot be deleted.
-/// The form has the keyboard while it is open and shows its own keys.
-pub(in crate::tui::screens::networks) fn status_hints(screen: &NetworksScreen) -> Vec<(u8, Hint)> {
-    if screen.form.is_some() {
-        return Vec::new();
+    pub(in crate::tui::screens::networks) fn network_detail(
+        &self,
+        network: &Network,
+        width: u16,
+    ) -> (String, Vec<Line<'static>>) {
+        (
+            network.name.clone(),
+            detail_grid(network, &self.zones).lines(width),
+        )
     }
-    let create = (2, Hint::button("c", "new", click::char_key('c')));
-    let Some(network) = screen.selected_network() else {
-        let can_create = screen.access.is_some_and(|access| access.integration);
-        return if can_create { vec![create] } else { Vec::new() };
-    };
-    let mut hints = Vec::new();
-    if !screen.detail_open {
-        hints.push((0, Hint::button("Enter", "detail", KeyCode::Enter)));
-    }
-    hints.push((1, Hint::button("e", "edit", click::char_key('e'))));
-    hints.push(create);
-    if !network.is_default {
-        hints.push((3, Hint::button("D", "delete", click::char_key('D'))));
-    }
-    if screen.detail_open {
-        hints.push((0, Hint::button("Esc", "close", KeyCode::Esc)));
-    }
-    hints
-}
 
-fn render_table(screen: &NetworksScreen, frame: &mut Frame, area: Rect) {
-    let selected_idx = screen.selected_index();
-    let cells: Vec<NetworkCells> = screen
-        .networks
-        .iter()
-        .map(|n| NetworkCells::new(n))
-        .collect();
-    let columns = [
-        Column::fit("Name", cells.iter().map(|c| &c.name), 32)
-            .pad(1)
-            .shrink_to(9),
-        Column::fit("VLAN", cells.iter().map(|c| &c.vlan), 6),
-        Column::fit("Gateway", cells.iter().map(|c| &c.gateway), 39).shrink_to(15),
-        Column::fit("Subnet", cells.iter().map(|c| &c.subnet), 43).shrink_to(18),
-        Column::fit("DHCP", cells.iter().map(|c| c.dhcp), 4),
-        Column::fit("Type", cells.iter().map(|c| c.management), 12),
-        Column::fit("IPv6", cells.iter().map(|c| &c.ipv6), 18),
-    ];
-    let header = header_row([" Name", "VLAN", "Gateway", "Subnet", "DHCP", "Type", "IPv6"]);
-    let rows: Vec<Row> = cells
-        .into_iter()
-        .enumerate()
-        .map(|(index, cells)| render_table_row(index == selected_idx, cells))
-        .collect();
+    pub(in crate::tui::screens::networks) fn render_network_table(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+    ) {
+        let selected_idx = self.networks.selected_index();
+        let cells: Vec<NetworkCells> = self
+            .networks
+            .rows()
+            .iter()
+            .map(|n| NetworkCells::new(n))
+            .collect();
+        let columns = [
+            Column::fit("Name", cells.iter().map(|c| &c.name), 32)
+                .pad(1)
+                .shrink_to(9),
+            Column::fit("VLAN", cells.iter().map(|c| &c.vlan), 6),
+            Column::fit("Gateway", cells.iter().map(|c| &c.gateway), 39).shrink_to(15),
+            Column::fit("Subnet", cells.iter().map(|c| &c.subnet), 43).shrink_to(18),
+            Column::fit("DHCP", cells.iter().map(|c| c.dhcp), 4),
+            Column::fit("Type", cells.iter().map(|c| c.management), 12),
+            Column::fit("IPv6", cells.iter().map(|c| &c.ipv6), 18),
+        ];
+        let header = header_row([" Name", "VLAN", "Gateway", "Subnet", "DHCP", "Type", "IPv6"]);
+        let rows: Vec<Row> = cells
+            .into_iter()
+            .enumerate()
+            .map(|(index, cells)| render_table_row(index == selected_idx, cells))
+            .collect();
 
-    let len = rows.len();
-    let table = Table::new(rows, plan_columns(&columns, area.width)).header(header);
+        let len = rows.len();
+        let table = Table::new(rows, plan_columns(&columns, area.width)).header(header);
 
-    let state = screen
-        .table_scroll
-        .render(frame, table, area, &screen.table_state, len);
-    screen.hits.borrow_mut().push_table_rows(area, &state, len);
+        let state = self
+            .networks
+            .scroll
+            .render(frame, table, area, self.networks.state(), len);
+        self.hits.borrow_mut().push_table_rows(area, &state, len);
+    }
 }
 
 /// One network's table cells as text, measured once for column sizing and

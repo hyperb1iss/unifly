@@ -7,8 +7,9 @@ use unifly_api::{EntityId, Network};
 use uuid::Uuid;
 
 use super::super::edit::{Field, NetworkForm, Submit};
+use super::super::form::OpenForm;
 use super::{NetworksScreen, format_lease_time};
-use crate::tui::action::{Access, Action};
+use crate::tui::action::{Access, Action, NetworksSubTab};
 use crate::tui::component::Component;
 use crate::tui::table::render_lines;
 use crate::tui::widgets::click::{self, click_label};
@@ -81,7 +82,7 @@ fn type_text(screen: &mut NetworksScreen, text: &str) {
 
 /// Focus `field` and replace what it holds with `text`.
 fn fill(screen: &mut NetworksScreen, field: Field, text: &str) {
-    let form = screen.form.as_mut().expect("open form");
+    let form = form_mut(screen);
     form.focus_on(field);
     form.edit_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
     form.edit_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
@@ -89,7 +90,7 @@ fn fill(screen: &mut NetworksScreen, field: Field, text: &str) {
 }
 
 fn toggle(screen: &mut NetworksScreen, field: Field) {
-    screen.form.as_mut().expect("open form").focus_on(field);
+    form_mut(screen).focus_on(field);
     press(screen, KeyCode::Char(' '));
 }
 
@@ -103,7 +104,17 @@ fn hints(screen: &NetworksScreen) -> String {
 }
 
 fn form(screen: &NetworksScreen) -> &NetworkForm {
-    screen.form.as_ref().expect("open form")
+    match &screen.form {
+        Some(OpenForm::Network(form)) => form,
+        _ => panic!("no network form is open"),
+    }
+}
+
+fn form_mut(screen: &mut NetworksScreen) -> &mut NetworkForm {
+    match &mut screen.form {
+        Some(OpenForm::Network(form)) => form,
+        _ => panic!("no network form is open"),
+    }
 }
 
 #[test]
@@ -115,17 +126,21 @@ fn tapping_a_row_selects_it_and_a_second_tap_toggles_its_detail() {
 
     let rows = draw(&screen, 120, 24);
     screen.handle_mouse_input(click_label(&rows, "Studio", "Studio"));
-    assert_eq!(screen.selected_index(), 1);
-    assert!(!screen.detail_open);
+    assert_eq!(screen.active().selected_index(), 1);
+    assert!(!screen.networks.detail_open);
 
     let rows = draw(&screen, 120, 24);
     screen.handle_mouse_input(click_label(&rows, "Studio", "Studio"));
-    assert!(screen.detail_open);
+    assert!(screen.networks.detail_open);
 
     press(&mut screen, KeyCode::Char('e'));
     let rows = draw(&screen, 120, 24);
     screen.handle_mouse_input(click_label(&rows, "Primary LAN", "Primary LAN"));
-    assert_eq!(screen.selected_index(), 1, "the form holds the input");
+    assert_eq!(
+        screen.active().selected_index(),
+        1,
+        "the form holds the input"
+    );
     assert!(
         !rows.iter().any(|row| row.contains("toggle")),
         "Space would type into the Name field, so no toggle button"
@@ -306,10 +321,6 @@ fn a_draft_that_cannot_be_saved_stays_open_with_the_reason_on_its_field() {
     assert!(self::form(&screen).error.is_none());
 }
 
-fn form_mut(screen: &mut NetworksScreen) -> &mut NetworkForm {
-    screen.form.as_mut().expect("open form")
-}
-
 #[test]
 fn ranges_typed_with_dhcp_off_keep_the_draft_until_it_is_on() {
     for initially_enabled in [false, true] {
@@ -423,7 +434,12 @@ fn a_short_terminal_scrolls_the_form_to_the_focused_field() {
 #[test]
 fn networks_list_by_name_and_selection_follows_the_network() {
     let names = |screen: &NetworksScreen| -> Vec<String> {
-        screen.networks.iter().map(|n| n.name.clone()).collect()
+        screen
+            .networks
+            .rows()
+            .iter()
+            .map(|n| n.name.clone())
+            .collect()
     };
 
     let mut screen = screen_with(vec![
@@ -433,7 +449,7 @@ fn networks_list_by_name_and_selection_follows_the_network() {
     ]);
     assert_eq!(names(&screen), vec!["guest", "IoT", "Studio"]);
 
-    screen.select(1);
+    screen.active_mut().select(1);
     screen.apply_action(&Action::NetworksUpdated(Arc::new(vec![
         network(2, "IoT", 40),
         network(4, "Cameras", 50),
@@ -450,7 +466,7 @@ fn networks_list_by_name_and_selection_follows_the_network() {
 #[test]
 fn edits_save_to_the_network_they_were_opened_on() {
     let mut screen = screen_with(vec![network(1, "Guest", 30), network(2, "IoT", 40)]);
-    screen.select(1);
+    screen.active_mut().select(1);
     press(&mut screen, KeyCode::Char('e'));
 
     // IoT disappears while its form is open; the row now holds Guest.
@@ -469,7 +485,7 @@ fn edits_save_to_the_network_they_were_opened_on() {
         network(1, "Guest", 30),
         network(3, "Cameras", 50),
     ])));
-    screen.select(0);
+    screen.active_mut().select(0);
     press(&mut screen, KeyCode::Char('e'));
     press(&mut screen, KeyCode::Char('!'));
     screen.apply_action(&Action::NetworksUpdated(Arc::new(vec![
@@ -661,8 +677,8 @@ fn the_screen_draws_no_hint_row_and_the_detail_takes_only_its_rows() {
         network(2, "Studio", 10),
     ]);
     // The last row inside the border is the table's, not a row of keys.
-    let rows = draw(&screen, 80, 5);
-    assert!(rows[3].contains("Studio"), "{}", rows.join("\n"));
+    let rows = draw(&screen, 80, 6);
+    assert!(rows[4].contains("Studio"), "{}", rows.join("\n"));
 
     press(&mut screen, KeyCode::Enter);
     let rows = draw(&screen, 100, 40);
@@ -691,7 +707,7 @@ fn hints_offer_the_actions_that_work_on_the_selected_network() {
 
     // Deleting the default network is refused, so it is not offered.
     assert_eq!(hints(&screen), "Enter detail  e edit  c new");
-    screen.select(1);
+    screen.active_mut().select(1);
     assert_eq!(hints(&screen), "Enter detail  e edit  c new  D delete");
 
     // An open detail swaps the way in for the way out, last.
@@ -737,7 +753,10 @@ fn an_empty_table_says_why_and_offers_only_what_works() {
     assert_eq!(hints(&screen), "c new");
 
     press(&mut screen, KeyCode::Enter);
-    assert!(!screen.detail_open, "there is nothing to show a detail of");
+    assert!(
+        !screen.networks.detail_open,
+        "there is nothing to show a detail of"
+    );
 }
 
 #[test]
@@ -748,8 +767,8 @@ fn a_new_controller_drops_the_networks_the_detail_and_the_form() {
 
     screen.apply_action(&Action::ControllerChanged);
 
-    assert!(screen.networks.is_empty());
-    assert!(screen.form.is_none() && !screen.detail_open);
+    assert!(screen.networks.rows().is_empty());
+    assert!(screen.form.is_none() && !screen.networks.detail_open);
     assert!(screen.access.is_none());
     assert!(screen.focused, "it is still the screen on show");
 }
@@ -765,7 +784,7 @@ fn the_default_network_is_not_offered_for_deletion() {
         matches!(&refused, Some(Action::Notify(notice)) if notice.message.contains("default network")),
         "{refused:?}"
     );
-    screen.select(1);
+    screen.active_mut().select(1);
     assert!(matches!(
         press(&mut screen, KeyCode::Char('D')),
         Some(Action::RequestDeleteNetwork(id)) if id == EntityId::Uuid(Uuid::from_u128(2))
@@ -791,4 +810,19 @@ fn lease_time_formats_common_units() {
     assert_eq!(format_lease_time(3600), "1h");
     assert_eq!(format_lease_time(120), "2m");
     assert_eq!(format_lease_time(90), "90s");
+}
+
+#[test]
+fn a_jump_to_a_network_leaves_the_other_tab_and_a_search_that_hides_it() {
+    let mut screen = screen_with(vec![network(1, "LAN", 10), network(2, "IoT", 40)]);
+    screen.apply_action(&Action::SearchInput("lan".into()));
+    screen.apply_action(&Action::NetworksSubTab(NetworksSubTab::Dns));
+    let wanted = EntityId::Uuid(Uuid::from_u128(2));
+    screen.apply_action(&Action::ShowNetwork(wanted.clone()));
+    assert_eq!(screen.sub_tab, NetworksSubTab::Networks);
+    assert_eq!(screen.search_query(), Some(""));
+    assert_eq!(
+        screen.networks.detailed().map(|held| &held.id),
+        Some(&wanted)
+    );
 }

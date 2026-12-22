@@ -5,12 +5,13 @@ use std::sync::Arc;
 use crossterm::event::KeyEvent;
 use serde_json::Value;
 use unifly_api::model::{
-    AclRule, Alarm, FirewallPolicy, FirewallZone, NatPolicy, PoeMode, PortProfile, WifiBroadcast,
+    AclRule, Alarm, DnsPolicy, FirewallPolicy, FirewallZone, NatPolicy, PoeMode, PortProfile,
+    WifiBroadcast,
 };
 use unifly_api::session_models::{ChannelAvailability, RogueAp};
 use unifly_api::{
-    Client, CreateNetworkRequest, Device, EntityId, Event, EventHistoryQuery, Network,
-    UpdateNetworkRequest,
+    Client, CreateDnsPolicyRequest, CreateNetworkRequest, Device, EntityId, Event,
+    EventHistoryQuery, Network, UpdateNetworkRequest,
 };
 
 use crate::tui::screen::ScreenId;
@@ -81,6 +82,27 @@ impl FirewallSubTab {
         Self::AclRules,
         Self::NatPolicies,
     ];
+}
+
+/// Networks screen sub-tab: the networks, then the services they offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NetworksSubTab {
+    #[default]
+    Networks,
+    Dns,
+}
+
+impl NetworksSubTab {
+    pub const ALL: [Self; 2] = [Self::Networks, Self::Dns];
+}
+
+/// A write to one of the network's services. Each is checked against
+/// what the controller reports afterwards.
+#[derive(Debug, Clone)]
+pub enum ServiceWrite {
+    SetDnsEnabled { id: EntityId, on: bool },
+    DeleteDns(EntityId),
+    CreateDns(Box<CreateDnsPolicyRequest>),
 }
 
 /// WiFi dashboard sub-tab.
@@ -630,6 +652,14 @@ pub enum Action {
         switch: RuleSwitch,
         on: bool,
     },
+    // ── services ──────────────────────────────────────────────────
+    NetworksSubTab(NetworksSubTab),
+    DnsPoliciesUpdated(Arc<Vec<Arc<DnsPolicy>>>),
+    ServiceWrite(ServiceWrite),
+    /// The open create form's request is back: the new entry to select
+    /// once the list shows it, or why nothing was created.
+    ServiceCreated(Result<Option<EntityId>, String>),
+
     // ── WiFi ──────────────────────────────────────────────────────
     /// The neighbor scan could not be read; the WiFi screen shows why.
     WifiNeighborsFailed(String),

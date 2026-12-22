@@ -259,7 +259,7 @@ impl App {
                 self.search_input.set(query);
             }
             None => self.show_notification(Notification::info(
-                "Search works on Devices, Clients, Topology, Events, and WiFi",
+                "Search works on Devices, Clients, Networks, Topology, Events, and WiFi",
             )),
         }
     }

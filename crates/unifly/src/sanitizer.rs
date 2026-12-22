@@ -8,8 +8,8 @@ use dashmap::DashMap;
 use regex::Regex;
 
 use unifly_api::model::{
-    AclRule, Alarm, FirewallPolicy, FirewallZone, IpSpec, Ipv6Scope, NatPolicy, TrafficFilter,
-    WifiBroadcast,
+    AclRule, Alarm, DnsPolicy, FirewallPolicy, FirewallZone, IpSpec, Ipv6Scope, NatPolicy,
+    TrafficFilter, WifiBroadcast,
 };
 use unifly_api::session::models::RogueAp;
 use unifly_api::{Client, Device, Event, HealthSummary, MacAddress, Network};
@@ -697,6 +697,16 @@ impl Sanitizer {
         p
     }
 
+    /// A record's name and answer are free text: either can hold a name to
+    /// redact or a public address.
+    pub fn sanitize_dns_policy(&self, record: &DnsPolicy) -> DnsPolicy {
+        let mut r = record.clone();
+        r.domain = self.sanitize_text(&r.domain);
+        r.value = self.sanitize_text(&r.value);
+        r.server_domain = r.server_domain.as_deref().map(|s| self.sanitize_text(s));
+        r
+    }
+
     pub fn sanitize_rogue_ap(&self, ap: &RogueAp) -> RogueAp {
         let mut r = ap.clone();
         if self.redact_ssids {
@@ -846,6 +856,14 @@ impl Sanitizer {
         Arc::new(
             v.iter()
                 .map(|p| Arc::new(self.sanitize_nat_policy(p)))
+                .collect(),
+        )
+    }
+
+    pub fn sanitize_dns_policies(&self, v: &[Arc<DnsPolicy>]) -> Arc<Vec<Arc<DnsPolicy>>> {
+        Arc::new(
+            v.iter()
+                .map(|r| Arc::new(self.sanitize_dns_policy(r)))
                 .collect(),
         )
     }
@@ -1564,6 +1582,29 @@ mod tests {
             !drawn.to_lowercase().contains("aa:bb:cc:00:11:22"),
             "{drawn}"
         );
+    }
+
+    #[test]
+    fn a_dns_record_shows_no_real_name_or_wan_address() {
+        let s = Sanitizer::new(&test_config());
+        let record = |kind: &str, domain: &str, value: &str| {
+            s.sanitize_dns_policy(
+                &serde_json::from_value(serde_json::json!({
+                    "id": "r1", "policy_type": kind, "enabled": true, "domain": domain,
+                    "value": value, "server_domain": value, "origin": null, "ttl_seconds": null,
+                }))
+                .expect("DNS record fixture"),
+            )
+        };
+        let spf = record("TxtRecord", "alice.example", "v=spf1 ip4:8.8.4.4 -all");
+        assert!(!spf.domain.contains("alice"), "{}", spf.domain);
+        assert!(!spf.value.contains("8.8.4.4"), "{}", spf.value);
+        let alias = record("CnameRecord", "www.example", "alice.example");
+        for shown in [Some(alias.value), alias.server_domain] {
+            assert!(!shown.expect("kept").contains("alice"));
+        }
+        let host = record("ARecord", "nas.example", "10.0.10.5");
+        assert_eq!(host.value, "10.0.10.5", "a LAN address gives nothing away");
     }
 
     #[test]

@@ -4,7 +4,8 @@ use unifly_api::EntityId;
 
 use super::NetworksScreen;
 use super::edit::{FormError, NetworkForm, Submit, Target};
-use crate::tui::action::{Action, ConfirmRequest, Notification};
+use super::form::{Keyed, OpenForm};
+use crate::tui::action::{Action, ConfirmRequest, NetworksSubTab, Notification};
 use crate::tui::widgets::click::{self, Click};
 
 impl NetworksScreen {
@@ -14,49 +15,72 @@ impl NetworksScreen {
         }
 
         match key.code {
-            KeyCode::Char('j') | KeyCode::Down => self.move_selection(1),
-            KeyCode::Char('k') | KeyCode::Up => self.move_selection(-1),
-            KeyCode::Char('g') => self.select(0),
-            KeyCode::Char('G') => self.select(self.networks.len().saturating_sub(1)),
+            KeyCode::Char('j') | KeyCode::Down => self.active_mut().step(1),
+            KeyCode::Char('k') | KeyCode::Up => self.active_mut().step(-1),
+            KeyCode::Char('g') => self.active_mut().select(0),
+            KeyCode::Char('G') => self.active_mut().select(usize::MAX),
             KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.move_selection(10);
+                self.active_mut().step(10);
             }
             KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.move_selection(-10);
+                self.active_mut().step(-10);
             }
-            // With no network there is nothing to show a detail of.
-            KeyCode::Enter if !self.networks.is_empty() => {
-                self.detail_open = !self.detail_open;
-            }
+            KeyCode::Char('l') | KeyCode::Right => return Some(self.step_sub_tab(1)),
+            KeyCode::Char('h') | KeyCode::Left => return Some(self.step_sub_tab(-1)),
+            KeyCode::Enter => self.active_mut().toggle_detail(),
             // A consumed Esc still returns an action, or the App would go on
             // to its global Esc and jump back to the previous screen.
-            KeyCode::Esc if self.detail_open => {
-                self.detail_open = false;
+            KeyCode::Esc if self.active().detail_open() => {
+                self.active_mut().set_detail(false);
                 return Some(Action::Invalidate);
             }
-            KeyCode::Char('e') => {
-                let network = self.selected_network()?;
-                self.form = Some(NetworkForm::edit(network));
-                // The detail stays behind the form, to read while editing.
-                self.detail_open = true;
+            code => {
+                return match self.sub_tab {
+                    NetworksSubTab::Networks => self.handle_network_key(code),
+                    NetworksSubTab::Dns => self.handle_dns_key(code),
+                };
             }
-            KeyCode::Char('c') => return self.open_create_form(),
-            KeyCode::Char('D') => return self.request_delete(),
-            _ => {}
         }
         None
+    }
+
+    fn handle_network_key(&mut self, key: KeyCode) -> Option<Action> {
+        match key {
+            KeyCode::Char('e') => {
+                let form = NetworkForm::edit(self.selected_network()?);
+                self.form = Some(OpenForm::Network(Box::new(form)));
+                // The detail stays behind the form, to read while editing.
+                self.networks.detail_open = true;
+                None
+            }
+            KeyCode::Char('c') => self.open_create_form(),
+            KeyCode::Char('D') => self.request_delete(),
+            _ => None,
+        }
+    }
+
+    /// Show the sub-tab `delta` along, wrapping at either end.
+    fn step_sub_tab(&mut self, delta: isize) -> Action {
+        let tabs = NetworksSubTab::ALL;
+        let at = tabs
+            .iter()
+            .position(|tab| *tab == self.sub_tab)
+            .unwrap_or(0);
+        let step = delta.rem_euclid(isize::try_from(tabs.len()).unwrap_or(1));
+        self.sub_tab = tabs[at.saturating_add_signed(step) % tabs.len()];
+        Action::NetworksSubTab(self.sub_tab)
     }
 
     /// Open the form for a new network, where the controller can take one.
     /// Networks on screen prove the Integration API answers, whatever the
     /// access report says.
     fn open_create_form(&mut self) -> Option<Action> {
-        if self.networks.is_empty() && self.access.is_some_and(|access| !access.integration) {
+        if self.networks.all().is_empty() && self.access.is_some_and(|access| !access.integration) {
             return Some(Action::Notify(Notification::warning(
                 "Creating a network needs the Integration API: add an API key to this profile",
             )));
         }
-        self.form = Some(NetworkForm::create());
+        self.form = Some(OpenForm::Network(Box::new(NetworkForm::create())));
         None
     }
 
@@ -94,26 +118,20 @@ impl NetworksScreen {
         }
     }
 
-    /// Mouse and touch input: rows and key hints by click, the list by
-    /// wheel. The form holds the input while it is open.
+    /// Mouse and touch input: rows, sub-tabs, and key hints by click, the
+    /// list by wheel. A form holds the input while it is open.
     pub(super) fn handle_mouse_input(&mut self, mouse: MouseEvent) -> Option<Action> {
-        if let Some(form) = self.form.as_mut() {
-            if form.saving {
+        if let Some(form) = self.form.as_mut().map(OpenForm::get_mut) {
+            if form.is_saving() {
                 return None;
             }
             if let Some(delta) = click::wheel_delta(mouse) {
-                form.step_focus(delta);
+                form.move_focus(delta);
                 return None;
             }
             return match self.hits.borrow().clicked(mouse)? {
                 Click::Row(index) => {
-                    // A tap focuses the field, and flips it when it is a
-                    // yes/no field: there is nothing else to do with one.
-                    let field = form.fields().get(index).copied()?;
-                    form.focus_on(field);
-                    if field.is_toggle() {
-                        form.toggle();
-                    }
+                    form.tap(index);
                     None
                 }
                 Click::Key(key) => Some(Action::PressKey(key)),
@@ -122,19 +140,24 @@ impl NetworksScreen {
         }
 
         if let Some(delta) = click::wheel_delta(mouse) {
-            self.move_selection(delta);
+            self.active_mut().step(delta);
             return None;
         }
         let target = self.hits.borrow().clicked(mouse)?;
         match target {
             Click::Row(index) => {
+                let list = self.active_mut();
                 // A second tap on the selected row toggles its detail, like `Enter`.
-                if self.selected_index() == index {
-                    self.detail_open = !self.detail_open;
+                if list.selected_index() == index {
+                    list.toggle_detail();
                 } else {
-                    self.select(index);
+                    list.select(index);
                 }
                 None
+            }
+            Click::Tab(index) => {
+                self.sub_tab = *NetworksSubTab::ALL.get(index)?;
+                Some(Action::NetworksSubTab(self.sub_tab))
             }
             Click::Key(key) => Some(Action::PressKey(key)),
             _ => None,
@@ -143,33 +166,29 @@ impl NetworksScreen {
 
     fn handle_form_key(&mut self, key: KeyEvent) -> Option<Action> {
         let form = self.form.as_mut()?;
-        // The controller has the draft: it stays as sent until it answers.
-        if form.saving {
-            return None;
-        }
-        match key.code {
-            KeyCode::Esc => {
+        match form.get_mut().handle_key(key) {
+            Keyed::Stay => None,
+            Keyed::Close => {
                 self.form = None;
+                None
             }
-            KeyCode::Enter => return self.submit_form(),
-            KeyCode::Tab | KeyCode::Down => form.step_focus(1),
-            KeyCode::BackTab | KeyCode::Up => form.step_focus(-1),
-            KeyCode::Char(' ') if form.focused().is_toggle() => form.toggle(),
-            _ => {
-                form.edit_key(key);
-            }
+            Keyed::Submit => match form {
+                OpenForm::Network(_) => self.submit_network(),
+                OpenForm::Dns(_) => self.submit_dns(),
+            },
         }
-        None
     }
 
     /// Validate the draft and send it. A draft that cannot be saved stays
     /// open with the reason on the field to fix.
-    fn submit_form(&mut self) -> Option<Action> {
-        let form = self.form.as_mut()?;
+    fn submit_network(&mut self) -> Option<Action> {
+        let Some(OpenForm::Network(form)) = self.form.as_mut() else {
+            return None;
+        };
         // Save to the network the form was opened on, never to whatever
         // row the selection sits on after a refresh.
         if let Target::Edit { id, name } = &form.target
-            && !self.networks.iter().any(|network| &network.id == id)
+            && !self.networks.all().iter().any(|network| &network.id == id)
         {
             let gone = Notification::warning(format!(
                 "{name} is no longer on the controller, so nothing was saved"

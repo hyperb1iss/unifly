@@ -1,0 +1,260 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use serde_json::json;
+use uuid::Uuid;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use unifly_api::{Controller, DemoFleetOptions, EntityId};
+
+use crate::config::DemoConfig;
+use crate::sanitizer::Sanitizer;
+use crate::tui::action::{
+    Access, Action, NetworksSubTab, Notification, NotificationLevel, ServiceWrite,
+};
+use crate::tui::app::App;
+use crate::tui::app::firewall::tests::{SITE, controller, mount_refresh, page};
+use crate::tui::screen::ScreenId;
+use crate::tui::table::render_lines;
+
+async fn demo() -> Controller {
+    let demo = Controller::demo(DemoFleetOptions::default());
+    demo.connect().await.expect("demo fleet connects");
+    demo
+}
+
+/// Process queued actions until one carries a toast, and return it.
+async fn toast(app: &mut App) -> Notification {
+    loop {
+        let action = tokio::time::timeout(Duration::from_secs(10), app.action_rx.recv())
+            .await
+            .expect("the write reports back")
+            .expect("the action channel stays open");
+        app.process_action(&action).expect("action");
+        if let Action::OpFinished { notification, .. } | Action::Notify(notification) = action {
+            return notification;
+        }
+    }
+}
+
+fn write(app: &mut App, write: ServiceWrite) {
+    app.process_action(&Action::ServiceWrite(write))
+        .expect("write");
+}
+
+/// The Networks screen on `sub_tab`, as a connected app shows it.
+fn open(app: &mut App, sub_tab: NetworksSubTab) {
+    app.active_screen = ScreenId::Networks;
+    app.process_action(&Action::AccessUpdated(Access {
+        integration: true,
+        session: true,
+        live_events: true,
+    }))
+    .expect("access");
+    app.process_action(&Action::NetworksSubTab(sub_tab))
+        .expect("sub-tab");
+}
+
+/// Press keys on the active screen, processing what each returns.
+fn press(app: &mut App, keys: impl IntoIterator<Item = KeyCode>) {
+    for code in keys {
+        let action = app
+            .handle_key_event(KeyEvent::new(code, KeyModifiers::NONE))
+            .expect("key");
+        if let Some(action) = action {
+            app.process_action(&action).expect("action");
+        }
+    }
+}
+
+fn type_text(app: &mut App, text: &str) {
+    press(app, text.chars().map(KeyCode::Char));
+}
+
+fn drawn(app: &App) -> String {
+    let screen = app
+        .screens
+        .get(&ScreenId::Networks)
+        .expect("the Networks screen");
+    render_lines(120, 30, |frame, area| screen.render(frame, area)).join("\n")
+}
+
+fn dns_record(controller: &Controller, domain: &str) -> Option<(EntityId, bool)> {
+    controller
+        .dns_policies_snapshot()
+        .iter()
+        .find(|record| record.domain == domain)
+        .map(|record| (record.id.clone(), record.enabled))
+}
+
+#[tokio::test]
+async fn a_dns_record_can_be_switched_off_and_deleted() {
+    let demo = demo().await;
+    let mut app = App::new(Some(demo.clone()), None, false, true);
+    let name = "nas.neonharbor.example";
+    let (id, _) = dns_record(&demo, name).expect("the demo record");
+
+    write(
+        &mut app,
+        ServiceWrite::SetDnsEnabled {
+            id: id.clone(),
+            on: false,
+        },
+    );
+    assert_eq!(
+        app.notices.messages(),
+        [format!("Disabling {name}\u{2026}")]
+    );
+    let notification = toast(&mut app).await;
+    assert_eq!(notification.message, format!("Disabled {name}"));
+    assert_eq!(dns_record(&demo, name), Some((id.clone(), false)));
+
+    write(&mut app, ServiceWrite::DeleteDns(id.clone()));
+    let notification = toast(&mut app).await;
+    assert_eq!(notification.level, NotificationLevel::Success);
+    assert_eq!(notification.message, format!("Deleted {name}"));
+    assert_eq!(dns_record(&demo, name), None);
+
+    // The record is gone, so nothing more is sent for it.
+    write(&mut app, ServiceWrite::DeleteDns(id));
+    assert_eq!(
+        app.notices.latest().map(|toast| toast.message.as_str()),
+        Some("That DNS record is no longer on the controller")
+    );
+}
+
+#[tokio::test]
+async fn a_new_dns_record_closes_its_form_and_a_refused_one_keeps_it() {
+    let demo = demo().await;
+    let mut app = App::new(Some(demo.clone()), None, false, true);
+    open(&mut app, NetworksSubTab::Dns);
+
+    let fill = |app: &mut App, name: &str| {
+        press(app, [KeyCode::Char('c'), KeyCode::Tab]);
+        type_text(app, name);
+        press(app, [KeyCode::Tab]);
+        type_text(app, "10.40.20.5");
+        press(app, [KeyCode::Enter]);
+    };
+    fill(&mut app, "vault.neonharbor.example");
+    assert!(drawn(&app).contains("Saving"), "{}", drawn(&app));
+    let notification = toast(&mut app).await;
+    assert_eq!(notification.message, "Created vault.neonharbor.example");
+    assert!(!drawn(&app).contains("New DNS record"));
+    assert!(dns_record(&demo, "vault.neonharbor.example").is_some());
+
+    // The screen's list has not caught up, so the controller is the one
+    // to refuse the duplicate, and its reason lands in the form.
+    fill(&mut app, "vault.neonharbor.example");
+    let refusal = tokio::time::timeout(Duration::from_secs(10), app.action_rx.recv())
+        .await
+        .expect("an answer")
+        .expect("open channel");
+    let refused = matches!(&refusal, Action::ServiceCreated(Err(_)));
+    app.process_action(&refusal).expect("answer");
+    let text = drawn(&app);
+    let kept = text.contains("New DNS record") && !text.contains("Saving");
+    assert!(refused && kept, "{refusal:?}\n{text}");
+}
+
+#[tokio::test]
+async fn without_a_connection_a_create_form_says_nothing_was_sent() {
+    let mut app = App::new(None, None, false, true);
+    open(&mut app, NetworksSubTab::Dns);
+    press(&mut app, [KeyCode::Char('c'), KeyCode::Tab]);
+    type_text(&mut app, "nas.example");
+    press(&mut app, [KeyCode::Tab]);
+    type_text(&mut app, "10.0.0.5");
+    press(&mut app, [KeyCode::Enter]);
+    let answer = app.action_rx.try_recv().expect("the form hears back");
+    app.process_action(&answer).expect("answer");
+    assert!(
+        drawn(&app).contains("Not connected to a controller"),
+        "{}",
+        drawn(&app)
+    );
+}
+
+const RECORD: u128 = 0xd45;
+
+/// The controller answers 200 to both writes and changes nothing. The
+/// toasts must say so, not "Disabled" and "Deleted".
+#[tokio::test]
+async fn a_dns_write_the_controller_accepted_but_did_not_make_is_an_error() {
+    let server = MockServer::start().await;
+    let controller = controller(&server).await;
+    mount_refresh(&server).await;
+    let id = Uuid::from_u128(RECORD);
+    let held = json!({
+        "id": id, "type": "A_RECORD", "enabled": true, "domain": "nas.studio.example",
+        "ipv4Address": "10.40.20.5", "ttlSeconds": 300,
+        "metadata": {"origin": "USER_DEFINED"},
+    });
+    let list = format!("/proxy/network/integration/v1/sites/{SITE}/dns/policies");
+    Mock::given(method("GET"))
+        .and(path(list.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(std::slice::from_ref(&held))))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    for verb in ["GET", "PUT", "DELETE"] {
+        Mock::given(method(verb))
+            .and(path(format!("{list}/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(held.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    controller
+        .refresh_dns_policies()
+        .await
+        .expect("first read of the records");
+    let mut app = App::new(Some(controller), None, false, true);
+    let id = EntityId::Uuid(id);
+
+    write(
+        &mut app,
+        ServiceWrite::SetDnsEnabled {
+            id: id.clone(),
+            on: false,
+        },
+    );
+    let notification = toast(&mut app).await;
+    assert_eq!(notification.level, NotificationLevel::Error);
+    assert_eq!(
+        notification.message,
+        "The controller accepted the change, but nas.studio.example is still enabled"
+    );
+
+    write(&mut app, ServiceWrite::DeleteDns(id));
+    let notification = toast(&mut app).await;
+    assert_eq!(notification.level, NotificationLevel::Error);
+    assert_eq!(
+        notification.message,
+        "The controller accepted the delete, but nas.studio.example is still there"
+    );
+    server.verify().await;
+}
+
+/// Under redaction the store still holds the real name, so a toast has to
+/// go through the sanitizer like the list did.
+#[tokio::test]
+async fn a_redacted_record_is_named_by_its_stand_in() {
+    let demo = demo().await;
+    let (id, _) = dns_record(&demo, "nas.neonharbor.example").expect("the demo record");
+    let sanitizer = Arc::new(Sanitizer::new(&DemoConfig {
+        redact_names: vec!["neonharbor".into()],
+        ..DemoConfig::default()
+    }));
+    let mut app = App::new(Some(demo), Some(sanitizer), false, true);
+    write(&mut app, ServiceWrite::DeleteDns(id));
+    let notification = toast(&mut app).await;
+    assert!(notification.message.starts_with("Deleted "));
+    assert!(
+        !notification.message.to_lowercase().contains("neonharbor"),
+        "{}",
+        notification.message
+    );
+}

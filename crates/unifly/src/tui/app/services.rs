@@ -1,0 +1,187 @@
+//! App-side work for the Networks screen's service tabs. Every write is
+//! checked against what the controller reports afterwards: it can accept
+//! a change and not make it, and a toast must not claim otherwise.
+
+use std::sync::Arc;
+
+use color_eyre::eyre::Result;
+use tracing::warn;
+
+use unifly_api::model::DnsPolicy;
+use unifly_api::{
+    Command, CommandResult, Controller, CreateDnsPolicyRequest, EntityId, UpdateDnsPolicyRequest,
+};
+
+use super::App;
+use super::networks_firewall::accepts_writes;
+use crate::tui::action::{Action, Notification, ServiceWrite};
+use crate::tui::screen::ScreenId;
+use crate::tui::screens::networks::dns_record_name;
+
+fn dns_record(controller: &Controller, id: &EntityId) -> Option<Arc<DnsPolicy>> {
+    controller
+        .dns_policies_snapshot()
+        .iter()
+        .find(|record| &record.id == id)
+        .cloned()
+}
+
+/// What to say when a write went through and reading its result did not.
+fn unread(what: &str, error: &unifly_api::CoreError) -> Notification {
+    warn!(%error, "refresh after a service write failed");
+    Notification::warning(format!(
+        "{what}, but the result could not be read back: {error}"
+    ))
+}
+
+impl App {
+    pub(super) fn handle_services_action(&mut self, action: &Action) -> Result<bool> {
+        match action {
+            Action::DnsPoliciesUpdated(_) => {
+                self.forward_to_screen(ScreenId::Networks, action)?;
+            }
+            Action::ServiceWrite(write) => match write {
+                ServiceWrite::SetDnsEnabled { id, on } => self.set_dns_enabled(id, *on),
+                ServiceWrite::DeleteDns(id) => self.delete_dns_record(id),
+                ServiceWrite::CreateDns(request) => {
+                    // The form locks while the controller has its draft.
+                    self.forward_to_screen(ScreenId::Networks, action)?;
+                    self.create_dns_record(request);
+                }
+            },
+            // The form draws the failure, so it is sanitized like a toast.
+            Action::ServiceCreated(result) => {
+                let shown = result.clone().map_err(|error| self.shown_text(&error));
+                self.forward_to_screen(ScreenId::Networks, &Action::ServiceCreated(shown))?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// The controller and the record a key was pressed on, or a toast that
+    /// says which of them is gone.
+    fn dns_target(&mut self, id: &EntityId) -> Option<(Controller, String)> {
+        let Some(controller) = self.controller.clone() else {
+            self.show_notification(Notification::error("Not connected"));
+            return None;
+        };
+        let Some(record) = dns_record(&controller, id) else {
+            self.report_gone("That DNS record");
+            return None;
+        };
+        let name = self.shown_text(&dns_record_name(&record));
+        Some((controller, name))
+    }
+
+    fn set_dns_enabled(&mut self, id: &EntityId, on: bool) {
+        let Some((controller, name)) = self.dns_target(id) else {
+            return;
+        };
+        let (doing, done, still) = if on {
+            ("Enabling", "Enabled", "disabled")
+        } else {
+            ("Disabling", "Disabled", "enabled")
+        };
+        let id = id.clone();
+        self.spawn_op(&format!("{doing} {name}\u{2026}"), async move {
+            let command = Command::UpdateDnsPolicy {
+                id: id.clone(),
+                update: UpdateDnsPolicyRequest {
+                    enabled: Some(on),
+                    ..UpdateDnsPolicyRequest::default()
+                },
+            };
+            if let Err(error) = controller.execute(command).await {
+                warn!(%error, "DNS record switch failed");
+                return Notification::error(error.to_string());
+            }
+            if let Err(error) = controller.refresh_dns_policies().await {
+                return unread(&format!("The change to {name} was sent"), &error);
+            }
+            match dns_record(&controller, &id) {
+                Some(record) if record.enabled == on => {
+                    Notification::success(format!("{done} {name}"))
+                }
+                Some(_) => Notification::error(format!(
+                    "The controller accepted the change, but {name} is still {still}"
+                )),
+                None => Notification::warning(format!("{name} is no longer on the controller")),
+            }
+        });
+    }
+
+    fn delete_dns_record(&mut self, id: &EntityId) {
+        let Some((controller, name)) = self.dns_target(id) else {
+            return;
+        };
+        let id = id.clone();
+        self.spawn_op(&format!("Deleting {name}\u{2026}"), async move {
+            let command = Command::DeleteDnsPolicy { id: id.clone() };
+            if let Err(error) = controller.execute(command).await {
+                warn!(%error, "deleting a DNS record failed");
+                return Notification::error(error.to_string());
+            }
+            if let Err(error) = controller.refresh_dns_policies().await {
+                return unread(&format!("Deleting {name} was sent"), &error);
+            }
+            if dns_record(&controller, &id).is_some() {
+                return Notification::error(format!(
+                    "The controller accepted the delete, but {name} is still there"
+                ));
+            }
+            Notification::success(format!("Deleted {name}"))
+        });
+    }
+
+    /// Send the open form's record. The form hears how it went as
+    /// [`Action::ServiceCreated`]: it closes over the new record, or keeps
+    /// the draft with the reason.
+    fn create_dns_record(&mut self, request: &CreateDnsPolicyRequest) {
+        let Some(controller) = self.create_target() else {
+            return;
+        };
+        let name = self.shown_text(&request.name);
+        let command = Command::CreateDnsPolicy(request.clone());
+        let tx = self.action_tx.clone();
+        tokio::spawn(async move {
+            let created = match controller.execute(command).await {
+                Ok(CommandResult::DnsPolicy(record)) => Some(record.id),
+                Ok(_) => None,
+                Err(error) => {
+                    warn!(%error, "creating a DNS record failed");
+                    let _ = tx.send(Action::ServiceCreated(Err(error.to_string())));
+                    return;
+                }
+            };
+            let toast = match controller.refresh_dns_policies().await {
+                Err(error) => unread(&format!("{name} was created"), &error),
+                Ok(()) => match &created {
+                    Some(id) if dns_record(&controller, id).is_none() => Notification::warning(
+                        format!("The controller accepted {name}, but does not list it"),
+                    ),
+                    _ => Notification::success(format!("Created {name}")),
+                },
+            };
+            let _ = tx.send(Action::ServiceCreated(Ok(created)));
+            let _ = tx.send(Action::Notify(toast));
+        });
+    }
+
+    /// The controller a create form's draft goes to. Without one that
+    /// takes writes, the form hears why nothing was sent.
+    fn create_target(&self) -> Option<Controller> {
+        let refusal = match &self.controller {
+            Some(controller) if accepts_writes(controller) => return Some(controller.clone()),
+            Some(_) => "The controller is not connected, so nothing was sent",
+            None => "Not connected to a controller",
+        };
+        let _ = self
+            .action_tx
+            .send(Action::ServiceCreated(Err(refusal.to_owned())));
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests;

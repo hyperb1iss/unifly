@@ -131,6 +131,7 @@ pub async fn spawn_data_bridge(
     let mut fw_zones = controller.firewall_zones();
     let mut acl_rules = controller.acl_rules();
     let mut nat_policies = controller.nat_policies();
+    let mut dns_policies = controller.dns_policies();
     let mut wifi = controller.wifi_broadcasts();
     let mut events = controller.events();
     let mut conn_state = controller.connection_state();
@@ -174,6 +175,10 @@ pub async fn spawn_data_bridge(
     let _ = action_tx.send(Action::NatPoliciesUpdated(san_vec!(
         nat_policies.current(),
         sanitize_nat_policies
+    )));
+    let _ = action_tx.send(Action::DnsPoliciesUpdated(san_vec!(
+        dns_policies.current(),
+        sanitize_dns_policies
     )));
     let _ = action_tx.send(Action::WifiBroadcastsUpdated(san_vec!(
         wifi.current(),
@@ -238,6 +243,10 @@ pub async fn spawn_data_bridge(
             Some(n) = nat_policies.changed() => {
                 let n = san_vec!(n, sanitize_nat_policies);
                 let _ = action_tx.send(Action::NatPoliciesUpdated(n));
+            }
+            Some(d) = dns_policies.changed() => {
+                let d = san_vec!(d, sanitize_dns_policies);
+                let _ = action_tx.send(Action::DnsPoliciesUpdated(d));
             }
             Some(w) = wifi.changed() => {
                 let w = san_vec!(w, sanitize_wifi_broadcasts);

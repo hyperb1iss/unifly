@@ -16,6 +16,7 @@ mod palette;
 mod render;
 mod rule_switch;
 mod screens;
+mod services;
 mod setup;
 mod stats;
 mod wifi;
