@@ -263,3 +263,28 @@ async fn a_request_file_that_is_not_there_is_named() {
     assert_eq!(code, Some(1), "{stderr}");
     assert!(stderr.contains("no-such-lab.json"), "{stderr}");
 }
+
+#[tokio::test]
+async fn a_second_label_on_a_nat_rule_is_refused_not_dropped() {
+    let server = mock_api_key_controller().await;
+    let rule = payload(&json!({
+        "name": "Web", "description": "Reverse proxy", "type": "destination",
+        "translated_address": "10.0.10.50",
+    }));
+    let rule = rule.path().to_str().expect("utf-8 path");
+    let (_, stderr) = refused(&server, &["nat", "policies", "create", "-F", rule]);
+    assert!(stderr.contains("one label"), "{stderr}");
+    let flags = [
+        "nat",
+        "policies",
+        "create",
+        "--type",
+        "masquerade",
+        "--name",
+        "Web",
+        "--description",
+        "Reverse proxy",
+    ];
+    assert_eq!(refused(&server, &flags).0, Some(2));
+    assert_read_only(&server).await;
+}

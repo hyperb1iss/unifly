@@ -264,9 +264,9 @@ async fn handle_create(
         serde_json::from_value(util::read_json_file(path)?)?
     } else {
         CreateNatPolicyRequest {
-            name: name.unwrap_or_default(),
+            name: name.or(description).unwrap_or_default(),
             nat_type: nat_type.unwrap_or_default(),
-            description,
+            description: None,
             enabled,
             interface_id: interface_id.map(EntityId::from),
             protocol,

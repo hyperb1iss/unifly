@@ -37,15 +37,16 @@ pub enum NatPoliciesCommand {
 
     /// Create a NAT policy
     Create {
-        /// Policy name
-        #[arg(long, required_unless_present = "from_file")]
+        /// Policy name (the display label)
+        #[arg(long, required_unless_present_any = ["from_file", "description"])]
         name: Option<String>,
 
         /// NAT type: masquerade, source, or destination
         #[arg(long = "type", required_unless_present = "from_file")]
         nat_type: Option<String>,
 
-        /// Network/VLAN interface ID (UUID)
+        /// Network the rule is tied to: where traffic enters for destination
+        /// NAT, where it leaves for the others (network UUID or Session ID)
         #[arg(long)]
         interface_id: Option<String>,
 
@@ -81,8 +82,8 @@ pub enum NatPoliciesCommand {
         #[arg(long, default_value = "true", action = clap::ArgAction::Set)]
         enabled: bool,
 
-        /// Policy description
-        #[arg(long)]
+        /// Another name for --name: a rule has one label
+        #[arg(long, conflicts_with = "name")]
         description: Option<String>,
 
         /// Read the request from a JSON or JSONC file
@@ -103,7 +104,8 @@ pub enum NatPoliciesCommand {
         #[arg(long = "type")]
         nat_type: Option<String>,
 
-        /// Network/VLAN interface ID (UUID)
+        /// Network the rule is tied to: where traffic enters for destination
+        /// NAT, where it leaves for the others (network UUID or Session ID)
         #[arg(long)]
         interface_id: Option<String>,
 

@@ -39,6 +39,18 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         Command::CreateNatPolicy(req) => {
             let session = require_session(session)?;
 
+            // The controller keeps one label, so a second would be lost.
+            if req
+                .description
+                .as_ref()
+                .is_some_and(|text| *text != req.name)
+            {
+                return Err(CoreError::ValidationFailed {
+                    message: "a NAT rule has one label: leave `description` out, or make it the \
+                              same as `name`"
+                        .into(),
+                });
+            }
             let nat_type = nat_kind(&req.nat_type)?;
             let protocol = req.protocol.as_deref().map(nat_protocol).transpose()?;
 
