@@ -87,6 +87,7 @@ mod tests {
 
     /// Press `key` and return what it put on the clipboard.
     fn press(app: &mut App, key: char) -> Option<String> {
+        frame(app);
         let shift = if key.is_uppercase() {
             KeyModifiers::SHIFT
         } else {
@@ -140,9 +141,9 @@ mod tests {
     #[test]
     fn a_question_or_a_form_keeps_the_letter() {
         let mut app = app_on(ScreenId::Devices, None);
-        app.pending_confirm = Some(ConfirmRequest::new("Go on?", Action::Invalidate));
+        app.open_confirm(&ConfirmRequest::new("Go on?", Action::Invalidate));
         assert_eq!(press(&mut app, 'y'), None);
-        assert!(app.pending_confirm.is_none(), "it answered the question");
+        assert!(app.asked().is_none(), "it answered the question");
 
         let mut app = app_on(ScreenId::Networks, None);
         press(&mut app, 'e');

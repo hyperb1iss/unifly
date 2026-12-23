@@ -463,6 +463,8 @@ mod tests {
     use crate::tui::screen::ScreenId;
     use crate::tui::table::render_lines;
 
+    use crate::tui::app::focus::Overlay;
+
     fn app() -> App {
         let mut app = App::new(None, None, false, true);
         app.active_screen = ScreenId::Dashboard;
@@ -477,12 +479,12 @@ mod tests {
             "unifly 100.0.0 available (installed 0.16.0)  {link}"
         ));
         for (width, height, help) in [(80, 8, false), (12, 24, false), (80, 24, true)] {
-            app.help_visible = help;
+            app.overlay = help.then_some(Overlay::Help);
             let _ = render_lines(width, height, |frame, _| app.render(frame));
             assert!(app.notices.pending_release.is_some());
             assert!(app.notices.is_empty());
         }
-        app.help_visible = false;
+        app.overlay = None;
         let text = render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
         assert!(text.contains("100.0.0 available") && text.contains(link));
         assert!(app.notices.pending_release.is_none());
@@ -569,7 +571,7 @@ mod tests {
         app.notices.dismiss_sticky();
         assert!(app.notices.is_empty());
 
-        app.notices_visible = true;
+        app.open(Overlay::Notices);
         let text = render_lines(100, 30, |frame, _| app.render(frame)).join("\n");
         assert!(text.contains("Notifications"), "{text}");
         assert!(
@@ -606,7 +608,7 @@ mod tests {
         for index in 0..30 {
             app.show_notification(Notification::info(format!("result {index:02}")));
         }
-        app.notices_visible = true;
+        app.open(Overlay::Notices);
         let press = |app: &mut App, key| {
             app.handle_key_event(KeyCode::Char(key).into())
                 .expect("key");

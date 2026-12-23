@@ -196,9 +196,6 @@ impl App {
             self.report_gone("That network");
             return;
         }
-        if self.pending_confirm.is_some() {
-            return;
-        }
         let name = self.shown_name(&self.network_name(id));
         let checking = self.begin_progress(&format!("Checking what uses {name}\u{2026}"));
         let id = id.clone();

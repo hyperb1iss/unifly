@@ -1,6 +1,5 @@
 use std::future::Future;
 
-use color_eyre::eyre::Result;
 use tracing::warn;
 
 use unifly_api::{Command, EntityId, MacAddress};
@@ -18,7 +17,7 @@ fn run(command: Command, pending: String, done: String) -> Action {
 
 impl App {
     #[allow(clippy::too_many_lines)]
-    pub(super) fn handle_command_action(&mut self, action: &Action) -> Result<bool> {
+    pub(super) fn handle_command_action(&mut self, action: &Action) -> bool {
         match action {
             Action::RequestRestart(id) => {
                 let name = self.resolve_device_name(id);
@@ -38,7 +37,7 @@ impl App {
                 let name = self.resolve_device_name(id);
                 let Some(mac) = self.resolve_device_mac(id) else {
                     self.report_gone(&name);
-                    return Ok(true);
+                    return true;
                 };
                 // The controller does not report the locate LED, so the
                 // app tracks what it switched on, and only once the
@@ -57,7 +56,7 @@ impl App {
                 };
                 let Some(controller) = self.controller.clone() else {
                     self.show_notification(Notification::error("Not connected"));
-                    return Ok(true);
+                    return true;
                 };
                 let (tx, id) = (self.action_tx.clone(), id.clone());
                 self.spawn_op(&pending, async move {
@@ -87,7 +86,7 @@ impl App {
                 let name = self.resolve_device_name(id);
                 let Some(mac) = self.resolve_device_mac(id) else {
                     self.report_gone(&name);
-                    return Ok(true);
+                    return true;
                 };
                 self.confirm(
                     ConfirmRequest::new(
@@ -173,14 +172,6 @@ impl App {
                 });
             }
             Action::ShowConfirm(confirm) => self.open_confirm(confirm),
-            Action::ConfirmYes => {
-                if let Some(confirm) = self.pending_confirm.take() {
-                    self.action_tx.send(*confirm.action)?;
-                }
-            }
-            Action::ConfirmNo => {
-                self.pending_confirm = None;
-            }
             Action::Run { command, notice } => {
                 self.run_command((**command).clone(), notice);
             }
@@ -190,34 +181,16 @@ impl App {
             } => {
                 self.finish_progress(*progress, notification);
             }
-            _ => return Ok(false),
+            _ => return false,
         }
 
-        Ok(true)
+        true
     }
 
-    /// Open a confirmation, unless the keyboard already belongs to another
-    /// question. A confirm can arrive late, from background work started
-    /// by a key press; it must never replace the dialog being read, or
-    /// land over a prompt or the search bar and take a typed `y` as its
-    /// answer.
-    fn open_confirm(&mut self, confirm: &ConfirmRequest) {
-        if self.keys_held() {
-            self.show_notification(Notification::warning(format!(
-                "Not asked while something else was open: {} Press the key again.",
-                confirm.prompt
-            )));
-            return;
-        }
-        self.pending_confirm = Some(confirm.clone());
-    }
-
-    /// Ask before `request` runs. Opens on the next action, so a second
-    /// request cannot replace a dialog the user is reading.
+    /// Ask before `request` runs. Opens on the next action, behind any
+    /// question already on its way.
     pub(super) fn confirm(&mut self, request: ConfirmRequest) {
-        if self.pending_confirm.is_none() {
-            let _ = self.action_tx.send(Action::ShowConfirm(request));
-        }
+        let _ = self.action_tx.send(Action::ShowConfirm(request));
     }
 
     /// Ask before a client command, built from the client's name and real
@@ -375,9 +348,9 @@ mod tests {
         );
         assert!(app.action_rx.try_recv().is_err());
         app.process_action(&queued).expect("show confirmation");
-        assert!(app.pending_confirm.is_some());
-        app.process_action(&Action::ConfirmNo).expect("cancel");
-        assert!(app.pending_confirm.is_none());
+        assert!(app.asked().is_some());
+        assert!(app.answer('n').is_none());
+        assert!(app.asked().is_none());
         assert!(app.action_rx.try_recv().is_err());
     }
 
@@ -485,7 +458,7 @@ mod tests {
         app.process_action(&ask("Delete network Guest?"))
             .expect("second");
         assert_eq!(
-            app.pending_confirm.as_ref().map(|c| c.prompt.as_str()),
+            app.asked().map(|c| c.prompt.as_str()),
             Some("Restart sw-core?"),
             "the dialog being read was replaced"
         );
@@ -498,7 +471,7 @@ mod tests {
             "{}",
             toast.message
         );
-        app.process_action(&Action::ConfirmNo).expect("dismiss");
+        app.answer('n');
 
         // A prompt and the search bar hold the keyboard the same way.
         app.process_action(&Action::OpenPrompt(
@@ -507,12 +480,12 @@ mod tests {
         .expect("prompt");
         app.process_action(&ask("Delete network Guest?"))
             .expect("over a prompt");
-        assert!(app.pending_confirm.is_none());
-        app.prompt = None;
+        assert!(app.asked().is_none());
+        app.overlay = None;
         app.search_active = true;
         app.process_action(&ask("Delete network Guest?"))
             .expect("over search");
-        assert!(app.pending_confirm.is_none());
+        assert!(app.asked().is_none());
     }
 
     #[test]
@@ -673,9 +646,9 @@ mod tests {
             .expect("restart request");
         let confirm = app.action_rx.try_recv().expect("a confirmation is queued");
         app.process_action(&confirm).expect("show the confirmation");
-        assert!(app.pending_confirm.is_some());
+        assert!(app.asked().is_some());
         assert_hidden(&mut app, &secrets, "the restart confirmation");
-        app.process_action(&Action::ConfirmNo).expect("dismiss");
+        app.answer('n');
 
         for request in [
             Action::RequestLocate(device.id.clone()),
@@ -686,9 +659,7 @@ mod tests {
             if matches!(next, Action::ShowConfirm(_)) {
                 app.process_action(&next).expect("show confirmation");
                 assert_hidden(&mut app, &secrets, "the kick confirmation");
-                app.process_action(&Action::ConfirmYes)
-                    .expect("confirm kick");
-                let run = next_action(&mut app).await;
+                let run = app.answer('y').expect("yes runs the kick");
                 app.process_action(&run).expect("run the command");
                 next = next_action(&mut app).await;
             }
@@ -860,8 +831,7 @@ mod tests {
             .expect("restart request");
         let confirm = app.action_rx.try_recv().expect("a confirmation is queued");
         app.process_action(&confirm).expect("show the confirmation");
-        app.process_action(&Action::ConfirmYes).expect("confirm");
-        let run = app.action_rx.try_recv().expect("the command is queued");
+        let run = app.answer('y').expect("yes runs the restart");
         app.process_action(&run).expect("run the command");
 
         let toast = tokio::time::timeout(Duration::from_secs(10), app.action_rx.recv())

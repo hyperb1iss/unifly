@@ -61,6 +61,7 @@ fn open(app: &mut App, sub_tab: NetworksSubTab) {
 /// Press keys on the active screen, processing what each returns.
 fn press(app: &mut App, keys: impl IntoIterator<Item = KeyCode>) {
     for code in keys {
+        render_lines(100, 30, |frame, _| app.render(frame));
         let action = app
             .handle_key_event(KeyEvent::new(code, KeyModifiers::NONE))
             .expect("key");

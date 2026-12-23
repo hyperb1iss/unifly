@@ -9,11 +9,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::App;
-use crate::tui::action::PromptRequest;
+use super::focus::{Confirm, Prompt};
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Click, Hint, HitMap};
-use crate::tui::widgets::line_input::LineInput;
-use crate::tui::widgets::modal::Modal;
+use crate::tui::widgets::modal::{Modal, centered};
 use crate::tui::widgets::wrap::wrap;
 
 /// Columns of the dialogs that ask something.
@@ -44,9 +43,148 @@ fn styled(lines: Vec<String>, style: Style) -> impl Iterator<Item = Line<'static
         .map(move |line| Line::from(Span::styled(line, style)))
 }
 
+/// Where a dialog of `text` rows goes, and how many of them it shows:
+/// between the bars where it fits whole, and over the whole frame where it
+/// needs the rows.
+fn dialog_place((area, content): (Rect, Rect), text: usize) -> (Rect, usize) {
+    let height = |within: Rect| centered(within, (DIALOG_WIDTH, rows(text, DIALOG_ROWS))).height;
+    let within = if height(content) < rows(text, DIALOG_ROWS) {
+        area
+    } else {
+        content
+    };
+    let room = usize::from(height(within).saturating_sub(2));
+    (within, room.min(text))
+}
+
+/// The room for `text` rows of a dialog. The blank row under the title goes
+/// when the text needs it.
+fn dialog_text(inner: Rect, text: usize) -> Rect {
+    if usize::from(inner.height) > text {
+        below_the_title(inner)
+    } else {
+        inner
+    }
+}
+
+impl Confirm {
+    /// The confirm dialog, sized to its text: the question, what saying
+    /// yes costs, and the two answers. One that needs more rows than the
+    /// frame has scrolls, never past a row it has not shown, and offers yes
+    /// once the last one has been on screen.
+    pub(super) fn render(
+        &mut self,
+        frame: &mut Frame,
+        place: (Rect, Rect),
+        scroll: &mut usize,
+        hits: &mut HitMap<Click>,
+    ) {
+        let width = dialog_width(place.1).saturating_sub(FRAME_WIDTH);
+        let question = Style::default()
+            .fg(theme::text_primary())
+            .add_modifier(Modifier::BOLD);
+        let mut text: Vec<Line> =
+            styled(wrap(&self.request.prompt, usize::from(width)), question).collect();
+        if let Some(detail) = &self.request.detail {
+            let cost = Style::default().fg(theme::text_secondary());
+            text.extend(styled(wrap(detail, usize::from(width)), cost));
+        }
+        let (within, mut room) = dialog_place(place, text.len());
+        // A box too narrow for a character shows none of it.
+        if text.iter().any(|line| line.width() > usize::from(width)) {
+            room = 0;
+        }
+
+        self.rows = text.len();
+        if self.width != width {
+            self.width = width;
+            self.seen = 0;
+        }
+        let first = (*scroll).min(self.seen).min(self.rows - room);
+        *scroll = first;
+        self.seen = self.seen.max(first + room);
+
+        let mut keys = vec![Hint::button("n", "cancel", click::char_key('n'))];
+        if self.read() {
+            keys.insert(0, Hint::button("y", "confirm", click::char_key('y')));
+            if room < self.rows {
+                keys.push(Hint::info("\u{2191}/\u{2193}", "scroll"));
+            }
+        } else if room > 0 {
+            keys.insert(0, Hint::button("\u{2193}", "read on", KeyCode::Down));
+        }
+        let title = if room > 0 {
+            "Confirm"
+        } else {
+            "Enlarge the terminal to confirm"
+        };
+        let size = (DIALOG_WIDTH, rows(self.rows, DIALOG_ROWS));
+        let inner = Modal::new(title)
+            .border(theme::warning())
+            .footer(&keys)
+            .draw(frame, within, size, hits);
+        let first = u16::try_from(first).unwrap_or(u16::MAX);
+        frame.render_widget(
+            Paragraph::new(text).scroll((first, 0)),
+            dialog_text(inner, self.rows),
+        );
+    }
+}
+
+impl Prompt {
+    /// The one-line prompt: what is asked, the field, guidance, and the
+    /// two ways out. Where not all of that fits, the field stays.
+    pub(super) fn render(
+        &mut self,
+        frame: &mut Frame,
+        place: (Rect, Rect),
+        hits: &mut HitMap<Click>,
+    ) {
+        let text_width = usize::from(dialog_width(place.1).saturating_sub(FRAME_WIDTH));
+        let mut field = vec![Span::styled("\u{203A} ", theme::key_hint_key())];
+        field.extend(self.input.spans(
+            text_width.saturating_sub(2),
+            true,
+            (self.request.secret && !self.revealed).then_some('\u{25CF}'),
+            Style::default().fg(theme::accent_secondary()),
+        ));
+        let mut text = vec![
+            Line::from(Span::styled(
+                self.request.label.clone(),
+                Style::default().fg(theme::text_secondary()),
+            )),
+            Line::from(field),
+        ];
+        if let Some(hint) = &self.request.hint {
+            text.extend(styled(wrap(hint, text_width), theme::key_hint()));
+        }
+
+        let mut keys = vec![
+            Hint::button("Enter", "save", KeyCode::Enter),
+            Hint::button("Esc", "cancel", KeyCode::Esc),
+        ];
+        if self.request.secret {
+            let reveal = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+            let label = if self.revealed { "hide" } else { "show" };
+            keys.push(Hint::button("^t", label, reveal));
+        }
+        let (within, room) = dialog_place(place, text.len());
+        self.drawn = room > 0;
+        let size = (DIALOG_WIDTH, rows(text.len(), DIALOG_ROWS));
+        let inner = Modal::new(&self.request.title)
+            .footer(&keys)
+            .draw(frame, within, size, hits);
+        let place = dialog_text(inner, text.len());
+        if room == 1 {
+            text.remove(0);
+        }
+        frame.render_widget(Paragraph::new(text), place);
+    }
+}
+
 impl App {
-    /// Move a help or notifications overlay that is longer than its box.
-    /// The next frame stops it at the end.
+    /// Move an overlay that is longer than its box. The next frame stops
+    /// it at the end.
     pub(super) fn scroll_overlay(&mut self, by: isize) {
         self.overlay_scroll = self.overlay_scroll.saturating_add_signed(by);
     }
@@ -63,83 +201,6 @@ impl App {
             _ => return false,
         }
         true
-    }
-
-    /// The confirm dialog, sized to its text: the question, what saying
-    /// yes costs, and the two answers.
-    pub(super) fn render_confirm_dialog(
-        frame: &mut Frame,
-        area: Rect,
-        prompt: &str,
-        detail: Option<&str>,
-        hits: &mut HitMap<Click>,
-    ) {
-        let text_width = usize::from(dialog_width(area).saturating_sub(FRAME_WIDTH));
-        let question = Style::default()
-            .fg(theme::text_primary())
-            .add_modifier(Modifier::BOLD);
-        let mut text: Vec<Line> = styled(wrap(prompt, text_width), question).collect();
-        if let Some(detail) = detail {
-            let cost = Style::default().fg(theme::text_secondary());
-            text.extend(styled(wrap(detail, text_width), cost));
-        }
-        let inner = Modal::new("Confirm")
-            .border(theme::warning())
-            .footer(&[
-                Hint::button("y", "confirm", click::char_key('y')),
-                Hint::button("n", "cancel", click::char_key('n')),
-            ])
-            .draw(
-                frame,
-                area,
-                (DIALOG_WIDTH, rows(text.len(), DIALOG_ROWS)),
-                hits,
-            );
-        frame.render_widget(Paragraph::new(text), below_the_title(inner));
-    }
-
-    /// The one-line prompt: what is asked, the field, guidance, and the
-    /// two ways out.
-    pub(super) fn render_prompt(
-        frame: &mut Frame,
-        area: Rect,
-        title: &str,
-        (request, input, revealed): (&PromptRequest, &LineInput, bool),
-        hits: &mut HitMap<Click>,
-    ) {
-        let text_width = usize::from(dialog_width(area).saturating_sub(FRAME_WIDTH));
-        let mut field = vec![Span::styled("\u{203A} ", theme::key_hint_key())];
-        field.extend(input.spans(
-            text_width.saturating_sub(2),
-            true,
-            (request.secret && !revealed).then_some('\u{25CF}'),
-            Style::default().fg(theme::accent_secondary()),
-        ));
-        let mut text = vec![
-            Line::from(Span::styled(
-                request.label.clone(),
-                Style::default().fg(theme::text_secondary()),
-            )),
-            Line::from(field),
-        ];
-        if let Some(hint) = &request.hint {
-            text.extend(styled(wrap(hint, text_width), theme::key_hint()));
-        }
-
-        let mut keys = vec![
-            Hint::button("Enter", "save", KeyCode::Enter),
-            Hint::button("Esc", "cancel", KeyCode::Esc),
-        ];
-        if request.secret {
-            let reveal = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
-            let label = if revealed { "hide" } else { "show" };
-            keys.push(Hint::button("^t", label, reveal));
-        }
-        let size = (DIALOG_WIDTH, rows(text.len(), DIALOG_ROWS));
-        let inner = Modal::new(title)
-            .footer(&keys)
-            .draw(frame, area, size, hits);
-        frame.render_widget(Paragraph::new(text), below_the_title(inner));
     }
 
     pub(super) fn render_about_overlay(frame: &mut Frame, area: Rect, hits: &mut HitMap<Click>) {
@@ -364,6 +425,7 @@ pub(super) fn help_column(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tui::app::focus::Overlay;
     use crate::tui::screen::ScreenId;
     use crate::tui::table::render_lines;
 
@@ -373,7 +435,7 @@ mod tests {
     fn help_taller_than_the_terminal_scrolls_to_its_last_key() {
         let mut app = App::new(None, None, false, true);
         app.active_screen = ScreenId::Devices;
-        app.help_visible = true;
+        app.open(Overlay::Help);
         let shown = |app: &mut App| render_lines(80, 14, |frame, _| app.render(frame)).join("\n");
 
         let top = shown(&mut app);

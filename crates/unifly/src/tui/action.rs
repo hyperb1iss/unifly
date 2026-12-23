@@ -475,7 +475,8 @@ pub enum Action {
     ShowAlarms(Option<EntityId>),
     /// Inspect a site-scoped MAC without changing the current screen.
     DiagnoseClient(unifly_api::MacAddress),
-    /// Press a key as if it were typed, for a tapped key hint.
+    /// A screen's answer to a tap on a key hint: the App handles the key
+    /// at once, as if it had been typed.
     PressKey(KeyEvent),
     GoBack,
 
@@ -583,8 +584,6 @@ pub enum Action {
     OpenPrompt(PromptRequest),
     /// The prompt's answer, delivered to the active screen.
     PromptSubmitted(String),
-    ConfirmYes,
-    ConfirmNo,
 
     // ── Search ────────────────────────────────────────────────────
     OpenSearch,

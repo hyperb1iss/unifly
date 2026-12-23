@@ -1,7 +1,10 @@
+use std::time::Instant;
+
 use color_eyre::eyre::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 
 use super::App;
+use super::focus::Overlay;
 use crate::tui::action::{Action, Notification};
 use crate::tui::screen::ScreenId;
 use crate::tui::widgets::click::{self, Click};
@@ -9,7 +12,7 @@ use crate::tui::widgets::line_input::Edit;
 
 /// Whether a key is a Ctrl or Alt chord. AltGr reports as both and types
 /// an ordinary character, so it is not one.
-fn is_chord(key: KeyEvent) -> bool {
+pub(super) fn is_chord(key: KeyEvent) -> bool {
     key.modifiers.contains(KeyModifiers::CONTROL) != key.modifiers.contains(KeyModifiers::ALT)
 }
 
@@ -31,10 +34,33 @@ fn list_alias(key: KeyEvent) -> KeyEvent {
     }
 }
 
+/// Keys while About is open.
+fn about_key(key: KeyEvent) -> Option<Action> {
+    if is_chord(key) {
+        return None;
+    }
+    match key.code {
+        KeyCode::Esc | KeyCode::Char('a' | 'q') => Some(Action::ToggleAbout),
+        KeyCode::Char('d') => Some(Action::OpenDonate),
+        KeyCode::Char('g') => {
+            super::dispatch::open_url("https://github.com/hyperb1iss/unifly");
+            None
+        }
+        _ => None,
+    }
+}
+
 impl App {
     /// Map a key event to an action. Global keys are handled here;
     /// screen-specific keys are delegated to the active screen component.
     pub(super) fn handle_key_event(&mut self, key: KeyEvent) -> Result<Option<Action>> {
+        let held = self.key_run.press(key, Instant::now());
+        self.route_key(key, held)
+    }
+
+    /// Give a key to whatever has the keyboard. `held` says that it can be
+    /// the key before it, still held down.
+    pub(super) fn route_key(&mut self, key: KeyEvent, held: bool) -> Result<Option<Action>> {
         self.needs_redraw = true;
 
         // Raw mode leaves no SIGINT, so Ctrl+C has to quit from every state,
@@ -51,59 +77,33 @@ impl App {
         }
 
         // F1 is help where `?` cannot be: a form would type it.
-        let modal = self.pending_confirm.is_some()
-            || self.prompt.is_some()
-            || self.palette.is_some()
-            || self.theme_picker.is_some();
-        if key.code == KeyCode::F(1) && !modal {
+        let takes_every_key = matches!(
+            self.overlay,
+            Some(
+                Overlay::Confirm(_) | Overlay::Prompt(_) | Overlay::Palette(_) | Overlay::Theme(_)
+            )
+        );
+        if key.code == KeyCode::F(1) && !takes_every_key {
             return Ok(Some(Action::ToggleHelp));
         }
 
-        if self.pending_confirm.is_some() {
-            if is_chord(key) {
+        match &self.overlay {
+            Some(Overlay::Confirm(_)) => return Ok(self.handle_confirm_key(key, held)),
+            Some(Overlay::Prompt(_)) => return Ok(self.handle_prompt_key(key)),
+            Some(Overlay::Palette(_)) => {
+                self.handle_palette_key(key)?;
                 return Ok(None);
             }
-            return Ok(match key.code {
-                KeyCode::Char('y' | 'Y') => Some(Action::ConfirmYes),
-                KeyCode::Char('n' | 'N') | KeyCode::Esc => Some(Action::ConfirmNo),
-                _ => None,
-            });
-        }
-
-        if self.prompt.is_some() {
-            return Ok(self.handle_prompt_key_event(key));
-        }
-
-        if (self.help_visible || self.notices_visible) && self.overlay_scroll_key(key) {
-            return Ok(None);
-        }
-
-        if self.help_visible {
-            return Ok(match key.code {
-                KeyCode::Esc | KeyCode::Char('?' | 'q') if !is_chord(key) => {
-                    Some(Action::ToggleHelp)
-                }
-                _ => None,
-            });
-        }
-
-        if self.notices_visible {
-            return Ok(match key.code {
-                KeyCode::Esc | KeyCode::Char('n' | 'q') if !is_chord(key) => {
-                    Some(Action::ToggleNotices)
-                }
-                _ => None,
-            });
-        }
-
-        if self.theme_picker.is_some() {
-            self.handle_theme_picker_key(key);
-            return Ok(None);
-        }
-
-        if self.palette.is_some() {
-            self.handle_palette_key(key)?;
-            return Ok(None);
+            Some(Overlay::Theme(_)) => {
+                self.handle_theme_picker_key(key);
+                return Ok(None);
+            }
+            Some(Overlay::Help) => return Ok(self.handle_list_key(key, '?', Action::ToggleHelp)),
+            Some(Overlay::Notices) => {
+                return Ok(self.handle_list_key(key, 'n', Action::ToggleNotices));
+            }
+            Some(Overlay::About) => return Ok(about_key(key)),
+            None => {}
         }
 
         // Setup and Settings take every remaining key: no global shortcut
@@ -116,21 +116,6 @@ impl App {
 
         if self.search_active {
             return self.handle_search_key_event(key);
-        }
-
-        if self.about_visible {
-            if is_chord(key) {
-                return Ok(None);
-            }
-            return Ok(match key.code {
-                KeyCode::Esc | KeyCode::Char('a' | 'q') => Some(Action::ToggleAbout),
-                KeyCode::Char('d') => Some(Action::OpenDonate),
-                KeyCode::Char('g') => {
-                    super::dispatch::open_url("https://github.com/hyperb1iss/unifly");
-                    None
-                }
-                _ => None,
-            });
         }
 
         // Read before forwarding: a key that closes the form (Esc) must not
@@ -165,16 +150,17 @@ impl App {
     /// it is dropped: a paste must never run as a burst of shortcut keys.
     pub(super) fn handle_paste(&mut self, text: &str) -> Option<Action> {
         self.needs_redraw = true;
-        if self.pending_confirm.is_some() {
-            return None;
-        }
-        if let Some((_, input)) = &mut self.prompt {
-            input.paste(text, |_| true);
-            return None;
-        }
-        if self.palette.is_some() {
-            self.paste_into_palette(text);
-            return None;
+        match &mut self.overlay {
+            Some(Overlay::Prompt(prompt)) => {
+                prompt.input.paste(text, |_| true);
+                return None;
+            }
+            Some(Overlay::Palette(palette)) => {
+                palette.paste(text);
+                return None;
+            }
+            Some(_) => return None,
+            None => {}
         }
         if self.search_active {
             return self
@@ -183,7 +169,7 @@ impl App {
                 .consumed()
                 .then(|| Action::SearchInput(self.search_input.text().to_owned()));
         }
-        if self.keys_held() {
+        if self.diagnosis.is_some() {
             return None;
         }
         let screen = self.screens.get_mut(&self.active_screen)?;
@@ -202,11 +188,16 @@ impl App {
         if !matches!(mouse.kind, MouseEventKind::Moved | MouseEventKind::Up(_)) {
             self.needs_redraw = true;
         }
+        // The pointer is on the last frame. When something else has taken
+        // the input since, nothing it could hit there is what it meant.
+        if !self.frame_is_current() {
+            return Ok(None);
+        }
         // App chrome sits on top: the tab and status bars, and any overlay,
         // whose backdrop covers the screen beneath it.
         if let Some(target) = self.hits.clicked(mouse) {
             return match target {
-                Click::Key(key) => self.handle_key_event(key),
+                Click::Key(key) => self.route_key(key, false),
                 Click::Action(action) => Ok(Some(action)),
                 // The palette's rows are the only ones the App draws.
                 Click::Row(row) => {
@@ -219,12 +210,10 @@ impl App {
 
         // Overlays hold wheel turns and drags too, as they do for keys.
         if let Some(by) = click::wheel_delta(mouse) {
-            if let Some(picker) = &mut self.theme_picker {
-                picker.step(by);
-            } else if self.help_visible || self.notices_visible {
-                self.scroll_overlay(by);
-            } else {
-                self.step_palette(by);
+            match &mut self.overlay {
+                Some(Overlay::Theme(picker)) => picker.step(by),
+                Some(Overlay::Palette(palette)) => palette.step(by),
+                _ => self.scroll_overlay(by),
             }
         }
         if self.overlay_open() {
@@ -238,10 +227,14 @@ impl App {
             return Ok(None);
         }
 
-        if let Some(screen) = self.screens.get_mut(&self.active_screen) {
-            return screen.handle_mouse_event(mouse);
+        let Some(screen) = self.screens.get_mut(&self.active_screen) else {
+            return Ok(None);
+        };
+        // A tapped key hint is that key, pressed now.
+        match screen.handle_mouse_event(mouse)? {
+            Some(Action::PressKey(key)) => self.route_key(key, false),
+            action => Ok(action),
         }
-        Ok(None)
     }
 
     /// Open the search bar on the active screen's filter, so a filter kept
@@ -288,42 +281,16 @@ impl App {
             .is_some_and(|screen| screen.captures_input())
     }
 
-    /// Keys while a prompt is open: Enter hands its text to the active
-    /// screen, Esc drops it, and everything else edits the line.
-    fn handle_prompt_key_event(&mut self, key: KeyEvent) -> Option<Action> {
+    /// Keys while the help or the notification history is open: the ones
+    /// that scroll it, and `Esc`, `q`, or the key that opened it to close.
+    fn handle_list_key(&mut self, key: KeyEvent, opener: char, close: Action) -> Option<Action> {
+        if self.overlay_scroll_key(key) || is_chord(key) {
+            return None;
+        }
         match key.code {
-            KeyCode::Esc => {
-                self.prompt = None;
-                None
-            }
-            // A secret is taken exactly as typed: a passphrase may begin
-            // or end with a space.
-            KeyCode::Enter => self.prompt.take().map(|(request, input)| {
-                let text = if request.secret {
-                    input.text()
-                } else {
-                    input.text().trim()
-                };
-                Action::PromptSubmitted(text.to_owned())
-            }),
-            // A masked value typed blind can lock a network out: Ctrl+T
-            // shows it, and hides it again.
-            KeyCode::Char('t') if is_ctrl(key, 't') => {
-                if self
-                    .prompt
-                    .as_ref()
-                    .is_some_and(|(request, _)| request.secret)
-                {
-                    self.prompt_revealed = !self.prompt_revealed;
-                }
-                None
-            }
-            _ => {
-                if let Some((_, input)) = &mut self.prompt {
-                    input.handle_key(key);
-                }
-                None
-            }
+            KeyCode::Esc | KeyCode::Char('q') => Some(close),
+            KeyCode::Char(ch) if ch == opener => Some(close),
+            _ => None,
         }
     }
 
@@ -483,11 +450,11 @@ mod tests {
         let devices = click_label(&rows, "6 Topo", "2 Devices");
 
         // A tap outside the help overlay closes it rather than switching.
-        app.help_visible = true;
+        app.open(Overlay::Help);
         render(&mut app, 120);
         let action = app.handle_mouse_event(devices).expect("click");
         assert!(matches!(action, Some(Action::ToggleHelp)), "{action:?}");
-        app.help_visible = false;
+        app.overlay = None;
 
         app.search_active = true;
         render(&mut app, 120);
@@ -591,31 +558,23 @@ mod tests {
         app.active_screen = ScreenId::Events;
         let rows = render(&mut app, 120);
 
+        // The screen takes the key as if it had been typed: `v` opens
+        // its alarms view.
         let action = app
             .handle_mouse_event(click_label(&rows, "v alarms", "alarms"))
             .expect("click handling");
-        let Some(Action::PressKey(key)) = action else {
-            panic!("expected a key press, got {action:?}");
-        };
-        assert_eq!(key, crate::tui::widgets::click::char_key('v'));
-
-        // The screen takes the key as if it had been typed: `v` opens
-        // its alarms view.
-        app.process_action(&Action::PressKey(key))
-            .expect("key press handling");
-        let queued = app.action_rx.try_recv().expect("the press dispatches");
-        assert!(matches!(queued, Action::Invalidate), "{queued:?}");
+        assert!(matches!(action, Some(Action::Invalidate)), "{action:?}");
         assert!(render(&mut app, 120)[0].contains("Alarms (0)"));
-        app.process_action(&Action::PressKey(key))
-            .expect("key press handling");
-        app.action_rx.try_recv().expect("the press dispatches");
 
-        // A pressed key the screen leaves alone reaches the global keys:
-        // Events leaves `?` to the App, which opens help.
-        app.process_action(&Action::PressKey(crate::tui::widgets::click::char_key('?')))
-            .expect("key press handling");
-        let queued = app.action_rx.try_recv().expect("the press dispatches");
-        assert!(matches!(queued, Action::ToggleHelp), "{queued:?}");
+        // So it does with a hint the screen draws itself.
+        app.active_screen = ScreenId::Clients;
+        let rows = render(&mut app, 120);
+        let sort = rows[1].trim_start_matches('\u{2502}').to_owned();
+        let action = app
+            .handle_mouse_event(click_label(&rows, "s sort", "sort"))
+            .expect("click handling");
+        assert!(!matches!(action, Some(Action::PressKey(_))), "{action:?}");
+        assert!(!render(&mut app, 120)[1].contains(&sort));
     }
 
     #[test]
@@ -629,7 +588,7 @@ mod tests {
                 .expect("click handling")
         };
 
-        app.help_visible = true;
+        app.open(Overlay::Help);
         let rows = draw(&mut app);
         assert!(
             app.handle_mouse_event(click_label(&rows, "Everywhere", "Everywhere"))
@@ -639,26 +598,30 @@ mod tests {
         );
         let action = tap(&mut app, "Esc close", "close");
         assert!(matches!(action, Some(Action::ToggleHelp)), "{action:?}");
-        app.help_visible = false;
+        app.overlay = None;
 
-        app.about_visible = true;
+        app.open(Overlay::About);
         let action = tap(&mut app, "d donate", "donate");
         assert!(matches!(action, Some(Action::OpenDonate)), "{action:?}");
         let action = tap(&mut app, "Esc close", "close");
         assert!(matches!(action, Some(Action::ToggleAbout)), "{action:?}");
-        app.about_visible = false;
+        app.overlay = None;
 
-        app.pending_confirm = Some(crate::tui::action::ConfirmRequest::new(
+        app.open_confirm(&crate::tui::action::ConfirmRequest::new(
             "Restart sw-core?",
             Action::Refresh,
         ));
         let action = tap(&mut app, "confirm", "confirm");
-        assert!(matches!(action, Some(Action::ConfirmYes)), "{action:?}");
+        assert!(matches!(action, Some(Action::Refresh)), "{action:?}");
+        assert!(app.asked().is_none());
+
+        app.open_confirm(&crate::tui::action::ConfirmRequest::new(
+            "Restart sw-core?",
+            Action::Refresh,
+        ));
         let action = tap(&mut app, "6 Topo", "2 Devices");
-        assert!(
-            matches!(action, Some(Action::ConfirmNo)),
-            "a tap outside answers no: {action:?}"
-        );
+        assert!(action.is_none(), "a tap outside answers no: {action:?}");
+        assert!(app.asked().is_none());
     }
 
     #[test]
@@ -882,7 +845,7 @@ mod tests {
     #[test]
     fn the_help_overlay_fits_a_24_row_terminal_whole() {
         let mut app = dashboard_app();
-        app.help_visible = true;
+        app.open(Overlay::Help);
         let text = render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
 
         for needed in [
@@ -900,7 +863,7 @@ mod tests {
     #[test]
     fn the_help_overlay_lists_search_only_where_it_filters_and_wraps_long_rows() {
         let mut app = dashboard_app();
-        app.help_visible = true;
+        app.open(Overlay::Help);
         let text = render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
         assert!(!text.contains("Search this screen"), "{text}");
 
@@ -948,13 +911,13 @@ mod tests {
         quits(&mut app, "search");
         assert_eq!(app.search_input.text(), "", "nothing was typed");
         app.search_active = false;
-        app.help_visible = true;
+        app.open(Overlay::Help);
         quits(&mut app, "help");
-        app.help_visible = false;
-        app.about_visible = true;
+        app.overlay = None;
+        app.open(Overlay::About);
         quits(&mut app, "about");
-        app.about_visible = false;
-        app.pending_confirm = Some(crate::tui::action::ConfirmRequest::new(
+        app.overlay = None;
+        app.open_confirm(&crate::tui::action::ConfirmRequest::new(
             "Restart sw-core?",
             Action::Refresh,
         ));
@@ -998,7 +961,7 @@ mod tests {
         assert!(app.running);
 
         // A confirmation is not answered by a chord either.
-        app.pending_confirm = Some(crate::tui::action::ConfirmRequest::new(
+        app.open_confirm(&crate::tui::action::ConfirmRequest::new(
             "Restart sw-core?",
             Action::Refresh,
         ));
@@ -1117,7 +1080,7 @@ mod tests {
             matches!(submitted, Some(Action::PromptSubmitted(ref text)) if text == "10.40.20.5"),
             "{submitted:?}"
         );
-        assert!(app.prompt.is_none());
+        assert!(app.prompted().is_none());
 
         // A secret is masked until Ctrl+T shows it.
         app.process_action(&Action::OpenPrompt(crate::tui::action::PromptRequest {
@@ -1145,6 +1108,7 @@ mod tests {
                 ..Default::default()
             }))
             .expect("open");
+            render(&mut app, 100);
             let submitted = app
                 .handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE))
                 .expect("key");
@@ -1158,10 +1122,11 @@ mod tests {
             crate::tui::action::PromptRequest::default(),
         ))
         .expect("open");
+        render(&mut app, 100);
         let cancelled = app
             .handle_key_event(key(KeyCode::Esc, KeyModifiers::NONE))
             .expect("key");
-        assert!(cancelled.is_none() && app.prompt.is_none());
+        assert!(cancelled.is_none() && app.prompted().is_none());
     }
 
     #[test]
@@ -1187,7 +1152,7 @@ mod tests {
         app.process_action(&Action::ToggleHelp).expect("close help");
 
         // A question asked over the wizard is drawn and can be answered.
-        app.pending_confirm = Some(crate::tui::action::ConfirmRequest::new(
+        app.open_confirm(&crate::tui::action::ConfirmRequest::new(
             "Discard your changes?",
             Action::Refresh,
         ));
@@ -1196,7 +1161,7 @@ mod tests {
         let yes = app
             .handle_key_event(key(KeyCode::Char('y'), KeyModifiers::NONE))
             .expect("key");
-        assert!(matches!(yes, Some(Action::ConfirmYes)), "{yes:?}");
+        assert!(matches!(yes, Some(Action::Refresh)), "{yes:?}");
     }
 
     #[test]

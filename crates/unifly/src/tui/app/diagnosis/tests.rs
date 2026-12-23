@@ -310,7 +310,7 @@ async fn copying_takes_the_client_in_view_and_the_palette_opens_over_it() {
     );
     assert!(draw(&mut app, 120, 30).contains("Jump to"));
     press(&mut app, KeyCode::Esc.into());
-    assert!(app.palette.is_none());
+    assert!(app.overlay.is_none());
     assert!(app.diagnosis.is_some(), "Esc closes one thing at a time");
     controller.disconnect().await;
 }

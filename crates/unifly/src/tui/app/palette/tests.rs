@@ -10,6 +10,7 @@ use crate::tui::action::{
     Access, Action, ConfirmRequest, FirewallSubTab, NetworksSubTab, WifiSubTab,
 };
 use crate::tui::app::App;
+use crate::tui::app::focus::Overlay;
 use crate::tui::screen::ScreenId;
 use crate::tui::screens::devices::fixtures;
 use crate::tui::table::render_lines;
@@ -24,8 +25,10 @@ fn ctrl_k() -> KeyEvent {
     KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL)
 }
 
-/// Press a key and handle what it asks for, as the run loop does.
+/// Press a key on what is drawn and handle what it asks for, as the run
+/// loop does.
 fn press(app: &mut App, key: KeyEvent) {
+    frame(app);
     if let Some(action) = app.handle_key_event(key).expect("key") {
         app.process_action(&action).expect("action");
     }
@@ -52,9 +55,16 @@ fn seen(app: &mut App, text: &str) -> bool {
     frame(app).iter().any(|row| row.contains(text))
 }
 
+fn palette(app: &App) -> &Palette {
+    match &app.overlay {
+        Some(Overlay::Palette(palette)) => palette,
+        _ => panic!("the palette is open"),
+    }
+}
+
 /// The names the open palette lists, top to bottom.
 fn listed(app: &App) -> Vec<String> {
-    let palette = app.palette.as_ref().expect("an open palette");
+    let palette = palette(app);
     palette
         .rows
         .iter()
@@ -64,8 +74,7 @@ fn listed(app: &App) -> Vec<String> {
 }
 
 fn selected(app: &App) -> String {
-    let palette = app.palette.as_ref().expect("an open palette");
-    palette
+    palette(app)
         .selected()
         .expect("a selection")
         .label
@@ -128,12 +137,12 @@ fn the_same_key_opens_and_closes_it_and_esc_stays_on_the_screen() {
     press(&mut app, ctrl_k());
     assert!(seen(&mut app, "Jump to"));
     press(&mut app, ctrl_k());
-    assert!(app.palette.is_none());
+    assert!(app.overlay.is_none());
 
     press(&mut app, key(KeyCode::Char('3')));
     press(&mut app, ctrl_k());
     press(&mut app, key(KeyCode::Esc));
-    assert!(app.palette.is_none());
+    assert!(app.overlay.is_none());
     assert_eq!(app.active_screen, ScreenId::Clients);
 }
 
@@ -144,7 +153,7 @@ fn a_field_with_the_keyboard_keeps_the_key() {
         .expect("switch");
     press(&mut app, key(KeyCode::Char('e')));
     press(&mut app, ctrl_k());
-    assert!(app.palette.is_none(), "it deletes to the end of the line");
+    assert!(app.overlay.is_none(), "it deletes to the end of the line");
 }
 
 #[test]
@@ -153,8 +162,8 @@ fn typed_letters_go_to_the_query_and_not_to_the_app() {
     press(&mut app, ctrl_k());
     type_text(&mut app, "q?2 n");
     assert_eq!(app.active_screen, ScreenId::Dashboard);
-    assert!(app.running && !app.help_visible && !app.notices_visible);
-    assert_eq!(app.palette.as_ref().expect("open").input.text(), "q?2 n");
+    assert!(app.running);
+    assert_eq!(palette(&app).input.text(), "q?2 n");
 }
 
 #[test]
@@ -275,13 +284,13 @@ fn a_tap_opens_the_row_it_lands_on_and_one_outside_closes() {
         .position(|row| row.contains("Networks") && row.contains('4') && row.contains('\u{2502}'))
         .expect("the Networks row");
     click(&mut app, 40, u16::try_from(row).expect("row"));
-    assert!(app.palette.is_none());
+    assert!(app.overlay.is_none());
     assert_eq!(app.active_screen, ScreenId::Networks);
 
     press(&mut app, ctrl_k());
     frame(&mut app);
     click(&mut app, 0, HEIGHT - 1);
-    assert!(app.palette.is_none(), "a tap outside closes it");
+    assert!(app.overlay.is_none(), "a tap outside closes it");
     assert_eq!(app.active_screen, ScreenId::Networks);
 }
 
@@ -294,10 +303,10 @@ fn a_late_question_does_not_open_over_the_query() {
         Action::Quit,
     )))
     .expect("confirm");
-    assert!(app.pending_confirm.is_none());
+    assert!(app.asked().is_none());
     type_text(&mut app, "y");
     assert!(app.running);
-    assert_eq!(app.palette.as_ref().expect("open").input.text(), "y");
+    assert_eq!(palette(&app).input.text(), "y");
 }
 
 #[test]
@@ -308,7 +317,7 @@ fn another_controller_leaves_nothing_of_the_last_one() {
     press(&mut app, ctrl_k());
     app.process_action(&Action::ControllerChanged)
         .expect("switch");
-    assert!(app.palette.is_none());
+    assert!(app.overlay.is_none());
     press(&mut app, ctrl_k());
     assert!(!listed(&app).contains(&"IoT".to_owned()));
     type_text(&mut app, "sw-core");
@@ -409,7 +418,7 @@ async fn opening_it_reads_the_vpns_once() {
     app.handle_paste("soundstage b");
     assert_eq!(selected(&app), "Soundstage B", "it fills in while open");
 
-    app.palette = None;
+    app.overlay = None;
     assert!(!asks(&mut app), "they are known now");
 }
 
@@ -448,11 +457,11 @@ fn a_picked_theme_is_saved_where_the_session_keeps_things() {
         press(app, ctrl_k());
         type_text(app, "theme");
         press(app, key(KeyCode::Enter));
-        assert!(app.theme_picker.is_some());
+        assert!(matches!(app.overlay, Some(Overlay::Theme(_))));
         // The picker opens on the theme that is on, so this changes nothing
         // for the tests running beside this one.
         press(app, key(KeyCode::Enter));
-        assert!(app.theme_picker.is_none());
+        assert!(app.overlay.is_none());
     };
 
     let dir = tempfile::tempdir().expect("tempdir");

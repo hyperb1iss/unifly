@@ -6,6 +6,7 @@ mod devices_clients;
 mod diagnosis;
 mod dispatch;
 mod firewall;
+mod focus;
 mod lifecycle;
 mod monitor;
 mod navigation;
@@ -34,7 +35,7 @@ use tracing::info;
 use unifly_api::Controller;
 
 use crate::sanitizer::Sanitizer;
-use crate::tui::action::{Access, Action, ConfirmRequest, PromptRequest, StatsPeriod};
+use crate::tui::action::{Access, Action, StatsPeriod};
 use crate::tui::component::Component;
 use crate::tui::effects::EffectStack;
 use crate::tui::event::{Event, EventReader};
@@ -43,7 +44,6 @@ use crate::tui::screens::create_screens;
 use crate::tui::terminal::Tui;
 use crate::tui::widgets::click::{Click, HitMap};
 use crate::tui::widgets::line_input::LineInput;
-use crate::tui::widgets::theme_picker::ThemePicker;
 
 /// Connection status as seen by the TUI.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -72,27 +72,25 @@ pub struct App {
     connection_status: ConnectionStatus,
     /// Why the last connect attempt failed, shown next to the indicator.
     connection_error: Option<String>,
-    /// Help overlay visibility.
-    help_visible: bool,
-    /// About overlay visibility.
-    about_visible: bool,
-    /// Search overlay visibility.
+    /// What is open over the screen.
+    overlay: Option<focus::Overlay>,
+    /// How many overlays have been opened.
+    opened: u64,
+    /// Rows a scrolling overlay is moved by.
+    overlay_scroll: usize,
+    /// Whose input the last frame was drawn for.
+    drawn_for: Option<focus::InputOwner>,
+    /// The last key pressed.
+    key_run: focus::KeyRun,
+    /// Whether the search bar has the keyboard.
     search_active: bool,
     /// The search bar's text and cursor.
     search_input: LineInput,
-    /// Notification history overlay visibility.
-    notices_visible: bool,
     diagnosis: Option<diagnosis::Panel>,
-    /// The open jump palette.
-    palette: Option<palette::Palette>,
     /// What the palette searches: the lists the screens were last sent.
     inventory: palette::Inventory,
     /// The palette's latest jumps, newest first.
     recent_jumps: VecDeque<palette::Target>,
-    /// The open theme picker.
-    theme_picker: Option<ThemePicker>,
-    /// Rows the help or notifications overlay is scrolled by.
-    overlay_scroll: usize,
     /// Text on its way to the terminal's clipboard.
     clipboard: Option<String>,
     /// The toast that said what was last copied.
@@ -118,12 +116,6 @@ pub struct App {
     /// Handle of the newest data bridge task — successors chain on it so
     /// bridge lifetimes never overlap on the same controller.
     bridge_handle: Option<tokio::task::JoinHandle<()>>,
-    /// Pending confirmation dialog (blocks other input while active).
-    pending_confirm: Option<ConfirmRequest>,
-    /// Open one-line prompt and the text typed into it.
-    prompt: Option<(PromptRequest, LineInput)>,
-    /// Whether the open prompt's masked value is being shown for now.
-    prompt_revealed: bool,
     /// Toasts on screen and the history of everything shown.
     notices: notify::Notices,
     /// Consumed by the first successful connection, including after setup.
@@ -199,17 +191,16 @@ impl App {
             running: true,
             connection_status: ConnectionStatus::default(),
             connection_error: None,
-            help_visible: false,
-            about_visible: false,
+            overlay: None,
+            opened: 0,
+            overlay_scroll: 0,
+            drawn_for: None,
+            key_run: focus::KeyRun::default(),
             search_active: false,
             search_input: LineInput::default(),
-            notices_visible: false,
             diagnosis: None,
-            palette: None,
             inventory: palette::Inventory::default(),
             recent_jumps: VecDeque::new(),
-            theme_picker: None,
-            overlay_scroll: 0,
             clipboard: None,
             copy_toast: None,
             config_path: None,
@@ -221,9 +212,6 @@ impl App {
             sanitizer,
             data_cancel: CancellationToken::new(),
             bridge_handle: None,
-            pending_confirm: None,
-            prompt: None,
-            prompt_revealed: false,
             notices: notify::Notices::default(),
             update_check_pending: false,
             update_notice: None,
@@ -406,26 +394,6 @@ impl App {
             self.update_notice = None;
         }
         result.ok()
-    }
-
-    /// Whether a dialog, prompt, search bar, or overlay is open over the
-    /// screen and takes the keys.
-    fn overlay_open(&self) -> bool {
-        self.pending_confirm.is_some()
-            || self.prompt.is_some()
-            || self.search_active
-            || self.help_visible
-            || self.about_visible
-            || self.notices_visible
-            || self.palette.is_some()
-            || self.theme_picker.is_some()
-    }
-
-    /// Whether something other than the screen has the keys. A question
-    /// that comes back late from background work must not open then: it
-    /// would take a typed `y` as its answer.
-    fn keys_held(&self) -> bool {
-        self.overlay_open() || self.diagnosis.is_some()
     }
 
     pub(super) fn should_draw(&self) -> bool {

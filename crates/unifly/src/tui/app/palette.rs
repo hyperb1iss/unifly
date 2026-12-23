@@ -20,6 +20,7 @@ use self::index::{Command, Entry};
 pub(super) use self::index::{Inventory, Target};
 use self::score::Query;
 use super::App;
+use super::focus::Overlay;
 use crate::tui::action::{Action, Notification};
 use crate::tui::screen::ScreenId;
 use crate::tui::screens::settings::write_default_to;
@@ -182,9 +183,15 @@ impl Palette {
         }
     }
 
-    fn step(&mut self, by: isize) {
+    pub(super) fn step(&mut self, by: isize) {
         self.cursor = self.cursor.saturating_add_signed(by);
         self.settle(by);
+    }
+
+    pub(super) fn paste(&mut self, text: &str) {
+        if self.input.paste(text, |_| true) == Edit::Changed {
+            self.rank();
+        }
     }
 
     /// Apply a key that moves the cursor or edits the query.
@@ -210,21 +217,22 @@ impl Palette {
 impl App {
     /// Open the palette over the active screen, or close it.
     pub(super) fn toggle_palette(&mut self) {
-        if self.palette.take().is_some() {
-            return;
-        }
         // No update brings the VPNs, so they are read once someone may be
         // looking for one.
-        if self.access.session && !self.inventory.has_vpns() {
+        let opening = !self.overlay_open();
+        if opening && self.access.session && !self.inventory.has_vpns() {
             let _ = self.action_tx.send(Action::RequestVpn);
         }
-        self.palette = Some(Palette::new(&self.inventory, &self.recent_jumps));
+        self.toggle(Overlay::Palette(Palette::new(
+            &self.inventory,
+            &self.recent_jumps,
+        )));
     }
 
     /// Keep an update's list for the palette, and show it in an open one.
     pub(super) fn index_update(&mut self, action: &Action) {
         if self.inventory.note(action)
-            && let Some(palette) = &mut self.palette
+            && let Some(Overlay::Palette(palette)) = &mut self.overlay
         {
             palette.reindex(&self.inventory);
         }
@@ -233,19 +241,18 @@ impl App {
     /// Forget the site: nothing of one controller may be offered on
     /// another.
     pub(super) fn reset_palette(&mut self) {
-        self.palette = None;
         self.inventory = Inventory::default();
         self.recent_jumps.clear();
     }
 
     pub(super) fn handle_palette_key(&mut self, key: KeyEvent) -> Result<()> {
-        let Some(palette) = &mut self.palette else {
+        let Some(Overlay::Palette(palette)) = &mut self.overlay else {
             return Ok(());
         };
         match key.code {
-            KeyCode::Esc => self.palette = None,
+            KeyCode::Esc => self.overlay = None,
             // The key that opened it closes it.
-            KeyCode::Char('k') if key.modifiers == KeyModifiers::CONTROL => self.palette = None,
+            KeyCode::Char('k') if key.modifiers == KeyModifiers::CONTROL => self.overlay = None,
             KeyCode::Enter => {
                 let row = palette.cursor;
                 self.choose_from_palette(row)?;
@@ -255,31 +262,16 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn paste_into_palette(&mut self, text: &str) {
-        if let Some(palette) = &mut self.palette
-            && palette.input.paste(text, |_| true) == Edit::Changed
-        {
-            palette.rank();
-        }
-    }
-
-    pub(super) fn step_palette(&mut self, by: isize) {
-        if let Some(palette) = &mut self.palette {
-            palette.step(by);
-        }
-    }
-
     /// Close the palette and go to the entry on `row` of its list.
     pub(super) fn choose_from_palette(&mut self, row: usize) -> Result<()> {
-        let chosen = self.palette.as_ref().and_then(|palette| {
-            palette
-                .entry_on(*palette.rows.get(row)?)
-                .map(|entry| entry.target.clone())
-        });
-        let Some(target) = chosen else {
+        let Some(Overlay::Palette(palette)) = &self.overlay else {
             return Ok(());
         };
-        self.palette = None;
+        let Some(entry) = palette.rows.get(row).and_then(|row| palette.entry_on(*row)) else {
+            return Ok(());
+        };
+        let target = entry.target.clone();
+        self.overlay = None;
         // A command is a key away already; what is worth offering again is
         // a place.
         if !matches!(target, Target::Command(_) | Target::Screen(_)) {
@@ -327,16 +319,16 @@ impl App {
 
 impl App {
     pub(super) fn open_theme_picker(&mut self) {
-        self.theme_picker = Some(ThemePicker::open());
+        self.open(Overlay::Theme(ThemePicker::open()));
     }
 
     pub(super) fn handle_theme_picker_key(&mut self, key: KeyEvent) {
-        let pick = match &mut self.theme_picker {
-            Some(picker) => picker.handle_key(key),
-            None => return,
+        let Some(Overlay::Theme(picker)) = &mut self.overlay else {
+            return;
         };
+        let pick = picker.handle_key(key);
         if pick != Pick::Open {
-            self.theme_picker = None;
+            self.overlay = None;
         }
         if let Pick::Theme(theme_id) = pick {
             self.keep_theme(theme_id);

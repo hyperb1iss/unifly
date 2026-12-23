@@ -9,6 +9,7 @@ use ratatui::{
     widgets::Paragraph,
 };
 
+use super::focus::Overlay;
 use super::{App, ConnectionStatus};
 use crate::tui::action::Action;
 use crate::tui::screen::ScreenId;
@@ -43,6 +44,11 @@ impl App {
     /// and ensuring effects animate primary content without obscuring
     /// transient UI.
     pub(super) fn render(&mut self, frame: &mut Frame) {
+        self.render_layers(frame);
+        self.frame_drawn();
+    }
+
+    fn render_layers(&mut self, frame: &mut Frame) {
         let now = Instant::now();
         let delta = now.duration_since(self.last_frame);
         self.last_frame = now;
@@ -110,44 +116,26 @@ impl App {
         self.active_screen == ScreenId::Setup || self.active_screen == ScreenId::Settings
     }
 
-    /// Draw the dialogs and overlays that sit on top of any screen,
-    /// centered in `content`: the frame without its tab and status bars,
-    /// which stay whole under one.
+    /// Draw what is open over the screen, centered in `content`: the frame
+    /// without its tab and status bars, which stay whole under it. What
+    /// needs more rows than that has the whole `area`.
     fn render_overlays(&mut self, frame: &mut Frame, area: Rect, content: Rect) {
-        if let Some(confirm) = &self.pending_confirm {
-            let prompt = self.shown_text(&confirm.prompt);
-            let detail = confirm.detail.as_deref().map(|text| self.shown_text(text));
-            Self::render_confirm_dialog(frame, content, &prompt, detail.as_deref(), &mut self.hits);
-        }
-
-        if let Some((request, input)) = &self.prompt {
-            let title = self.shown_text(&request.title);
-            Self::render_prompt(
-                frame,
-                content,
-                &title,
-                (request, input, self.prompt_revealed),
-                &mut self.hits,
-            );
-        }
-
-        if self.notices_visible {
-            self.render_notices_overlay(frame, content);
-        }
-
-        if self.about_visible {
-            Self::render_about_overlay(frame, content, &mut self.hits);
-        }
-
-        if let Some(palette) = &self.palette {
-            palette.render(frame, content, &mut self.hits);
-        }
-        if let Some(picker) = &mut self.theme_picker {
-            picker.render(frame, content, &mut self.hits);
-        }
-
-        if self.help_visible {
-            self.render_help_overlay(frame, area, content);
+        match &mut self.overlay {
+            Some(Overlay::Confirm(confirm)) => {
+                confirm.render(
+                    frame,
+                    (area, content),
+                    &mut self.overlay_scroll,
+                    &mut self.hits,
+                );
+            }
+            Some(Overlay::Prompt(prompt)) => prompt.render(frame, (area, content), &mut self.hits),
+            Some(Overlay::Palette(palette)) => palette.render(frame, content, &mut self.hits),
+            Some(Overlay::Theme(picker)) => picker.render(frame, content, &mut self.hits),
+            Some(Overlay::Help) => self.render_help_overlay(frame, area, content),
+            Some(Overlay::Notices) => self.render_notices_overlay(frame, content),
+            Some(Overlay::About) => Self::render_about_overlay(frame, content, &mut self.hits),
+            None => {}
         }
     }
 

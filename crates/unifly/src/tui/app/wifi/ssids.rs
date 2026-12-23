@@ -85,17 +85,6 @@ impl App {
         busy
     }
 
-    /// Open `request` now, unless a dialog or another prompt is up. The
-    /// prompt opens in this call and not through the queue, so nothing
-    /// handled in between can open a dialog underneath it.
-    pub(super) fn open_ssid_prompt(&mut self, request: &PromptRequest) {
-        if self.pending_confirm.is_some() || self.prompt.is_some() {
-            return;
-        }
-        let input = crate::tui::widgets::line_input::LineInput::new(request.initial.clone());
-        self.prompt = Some((request.clone(), input));
-    }
-
     /// Read from the controller whether the SSID hides its name. The list
     /// does not say, so the toggle's direction comes from this read and
     /// never from what a screen last drew.
@@ -202,8 +191,9 @@ impl App {
         };
         // Opened in this call, behind the checks above, and not through
         // the queue: whatever is handled next finds the dialog up.
-        self.pending_confirm =
-            Some(ConfirmRequest::new(prompt, write).detail(format!("{REPROVISION} {effect}")));
+        self.open_confirm(
+            &ConfirmRequest::new(prompt, write).detail(format!("{REPROVISION} {effect}")),
+        );
         Ok(())
     }
 
@@ -220,7 +210,7 @@ impl App {
             None if real == shown => real,
             None => String::new(),
         };
-        self.open_ssid_prompt(&PromptRequest {
+        self.open_prompt(&PromptRequest {
             title: format!("Rename {shown}"),
             label: "Network name (SSID)".to_owned(),
             initial,
@@ -461,6 +451,7 @@ mod tests {
 
     use super::*;
     use crate::tui::action::{NotificationLevel, WifiSubTab};
+    use crate::tui::app::focus::Overlay;
 
     /// The demo fleet on the WiFi screen's SSIDs tab, with the list the
     /// controller gave: summaries only.
@@ -505,12 +496,20 @@ mod tests {
         handle_until(app, |action| matches!(action, Action::OpFinished { .. })).await;
     }
 
+    /// Press a key on what is drawn, and handle what it asks for.
     fn press(app: &mut App, key: char) {
+        crate::tui::table::render_lines(120, 30, |frame, _| app.render(frame));
         let pressed = app
             .handle_key_event(KeyEvent::from(KeyCode::Char(key)))
             .expect("key")
             .expect("the key does something");
         app.process_action(&pressed).expect("key action");
+        drain(app);
+    }
+
+    fn say_yes(app: &mut App) {
+        let run = app.answer('y').expect("yes runs the write");
+        app.process_action(&run).expect("write");
         drain(app);
     }
 
@@ -527,8 +526,8 @@ mod tests {
 
         // The first SSID in name order is enabled, so `E` asks to disable.
         press(&mut app, 'E');
-        assert!(app.pending_confirm.is_some(), "E asks first");
-        press(&mut app, 'y');
+        assert!(app.asked().is_some(), "E asks first");
+        say_yes(&mut app);
         finish_write(&mut app).await;
 
         let disabled: Vec<_> = controller
@@ -575,15 +574,12 @@ mod tests {
         ] {
             app.process_action(&Action::RequestSsidVisibilityToggle(crew.id.clone()))
                 .expect("H");
-            assert!(
-                app.pending_confirm.is_none(),
-                "nothing is asked before the read"
-            );
+            assert!(app.asked().is_none(), "nothing is asked before the read");
             handle_until(&mut app, |action| {
                 matches!(action, Action::WifiAnswer { .. })
             })
             .await;
-            let confirm = app.pending_confirm.clone().expect("a confirmation");
+            let confirm = app.asked().cloned().expect("a confirmation");
             assert_eq!(confirm.prompt, asks);
             assert!(
                 confirm
@@ -603,7 +599,7 @@ mod tests {
                 "nothing is written before the answer"
             );
 
-            press(&mut app, 'y');
+            say_yes(&mut app);
             finish_write(&mut app).await;
             assert_eq!(
                 controller
@@ -649,7 +645,8 @@ mod tests {
 
     /// The prompt that is open, closed again as Esc would.
     fn opened_prompt(app: &mut App) -> PromptRequest {
-        let (request, _) = app.prompt.take().expect("a prompt is open");
+        let request = app.prompted().cloned().expect("a prompt is open");
+        app.overlay = None;
         request
     }
 
@@ -739,15 +736,13 @@ mod tests {
         let first = names[0].to_owned();
 
         press(&mut app, 'N');
-        let (request, _) = app.prompt.as_ref().expect("the prompt is open");
-        assert_eq!(request.initial, first);
-        app.prompt = None;
+        assert_eq!(opened_prompt(&mut app).initial, first);
         app.process_action(&Action::PromptSubmitted("Loft Net".into()))
             .expect("answer");
         drain(&mut app);
-        let confirm = app.pending_confirm.clone().expect("a confirmation");
+        let confirm = app.asked().cloned().expect("a confirmation");
         assert_eq!(confirm.prompt, format!("Rename {first} to Loft Net?"));
-        press(&mut app, 'y');
+        say_yes(&mut app);
         finish_write(&mut app).await;
 
         let after = controller.wifi_broadcasts_snapshot();
@@ -767,14 +762,14 @@ mod tests {
         let first = names[0].to_owned();
 
         press(&mut app, 'D');
-        let confirm = app.pending_confirm.clone().expect("D asks first");
+        let confirm = app.asked().cloned().expect("D asks first");
         assert_eq!(confirm.prompt, format!("Delete {first}?"));
         assert_eq!(
             controller.wifi_broadcasts_snapshot().len(),
             before.len(),
             "nothing is deleted before the answer"
         );
-        press(&mut app, 'y');
+        say_yes(&mut app);
         finish_write(&mut app).await;
 
         let after = controller.wifi_broadcasts_snapshot();
@@ -827,16 +822,16 @@ mod tests {
         type Open = (&'static str, fn(&mut App));
         let opened: [Open; 5] = [
             ("the search bar", |app| app.search_active = true),
-            ("the help", |app| app.help_visible = true),
-            ("the notification list", |app| app.notices_visible = true),
+            ("the help", |app| app.open(Overlay::Help)),
+            ("the notification list", |app| app.open(Overlay::Notices)),
             ("a prompt", |app| {
-                app.open_ssid_prompt(&PromptRequest {
+                app.open_prompt(&PromptRequest {
                     title: "Rename".into(),
                     ..PromptRequest::default()
                 });
             }),
             ("another question", |app| {
-                app.pending_confirm = Some(ConfirmRequest::new("Delete it?", Action::Invalidate));
+                app.open_confirm(&ConfirmRequest::new("Delete it?", Action::Invalidate));
             }),
         ];
         for (what, open) in opened {
@@ -846,10 +841,7 @@ mod tests {
             app.process_action(&answer).expect("the answer");
             drain(&mut app);
 
-            let asked = app
-                .pending_confirm
-                .as_ref()
-                .map(|confirm| confirm.prompt.clone());
+            let asked = app.asked().map(|confirm| confirm.prompt.clone());
             assert!(
                 asked.as_deref().is_none_or(|prompt| prompt == "Delete it?"),
                 "over {what} the answer asked {asked:?}"
@@ -869,7 +861,7 @@ mod tests {
         app.active_screen = ScreenId::Devices;
         app.process_action(&answer).expect("the answer");
         drain(&mut app);
-        assert!(app.pending_confirm.is_none());
+        assert!(app.asked().is_none());
         assert!(app.notices.latest().is_none());
         controller.disconnect().await;
     }
@@ -883,7 +875,7 @@ mod tests {
         // `N` and `P` were pressed in the same pass the answer arrived in:
         // the answer is handled first and their requests after it.
         app.process_action(&answer).expect("the answer");
-        assert!(app.pending_confirm.is_some(), "the question is up at once");
+        assert!(app.asked().is_some(), "the question is up at once");
         app.process_action(&Action::RequestSsidRename {
             id: ssid.id.clone(),
             typed: None,
@@ -897,7 +889,7 @@ mod tests {
         .expect("P");
         drain(&mut app);
         assert!(
-            app.prompt.is_none(),
+            app.prompted().is_none(),
             "a prompt under the question would lose its keys to it"
         );
         controller.disconnect().await;
@@ -983,10 +975,7 @@ mod tests {
             .expect("H during a write");
 
         finish_write(&mut app).await;
-        assert!(
-            app.pending_confirm.is_none(),
-            "no toggle was read meanwhile"
-        );
+        assert!(app.asked().is_none(), "no toggle was read meanwhile");
         assert_eq!(
             controller
                 .get_wifi_broadcast_detail(&ssid.id)
@@ -1159,14 +1148,14 @@ mod tests {
             .expect("sub-tab");
 
         press(&mut app, 'H');
-        assert!(app.pending_confirm.is_none(), "H reads before it asks");
+        assert!(app.asked().is_none(), "H reads before it asks");
         handle_until(&mut app, |action| {
             matches!(action, Action::WifiAnswer { .. })
         })
         .await;
-        let confirm = app.pending_confirm.clone().expect("a confirmation");
+        let confirm = app.asked().cloned().expect("a confirmation");
         assert_eq!(confirm.prompt, "Announce Backstage again?");
-        press(&mut app, 'y');
+        say_yes(&mut app);
         finish_write(&mut app).await;
 
         let toast = app.notices.latest().expect("a toast");

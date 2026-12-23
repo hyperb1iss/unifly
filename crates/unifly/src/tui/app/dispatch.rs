@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use color_eyre::eyre::Result;
 
+use super::focus::Overlay;
 use super::{App, ConnectionStatus};
 use crate::tui::action::{Action, Notification};
 use crate::tui::screen::ScreenId;
@@ -13,7 +14,7 @@ impl App {
     pub(super) fn process_action(&mut self, action: &Action) -> Result<()> {
         let invalidates = action_invalidates(action);
         if self.handle_monitor_action(action)?
-            || self.handle_command_action(action)?
+            || self.handle_command_action(action)
             || self.handle_networks_firewall_action(action)?
             || self.handle_services_action(action)?
             || self.handle_devices_clients_action(action)?
@@ -37,11 +38,6 @@ impl App {
                 self.terminal_size = (*w, *h);
             }
             Action::SwitchScreen(target) => self.switch_screen(*target)?,
-            Action::PressKey(key) => {
-                if let Some(next) = self.handle_key_event(*key)? {
-                    self.action_tx.send(next)?;
-                }
-            }
             Action::GoBack => {
                 // Going back does not arm another "back", or Esc would
                 // bounce between the same two screens.
@@ -50,12 +46,7 @@ impl App {
                     self.previous_screen = None;
                 }
             }
-            Action::OpenPrompt(request) => {
-                let input =
-                    crate::tui::widgets::line_input::LineInput::new(request.initial.clone());
-                self.prompt = Some((request.clone(), input));
-                self.prompt_revealed = false;
-            }
+            Action::OpenPrompt(request) => self.open_prompt(request),
             Action::Repaint => {
                 self.repaint = true;
             }
@@ -70,17 +61,9 @@ impl App {
             Action::TogglePalette => self.toggle_palette(),
             Action::CopySelection(index) => self.copy_selection(*index),
             Action::OpenThemePicker => self.open_theme_picker(),
-            Action::ToggleHelp => {
-                self.help_visible = !self.help_visible;
-                self.overlay_scroll = 0;
-            }
-            Action::ToggleNotices => {
-                self.notices_visible = !self.notices_visible;
-                self.overlay_scroll = 0;
-            }
-            Action::ToggleAbout => {
-                self.about_visible = !self.about_visible;
-            }
+            Action::ToggleHelp => self.toggle(Overlay::Help),
+            Action::ToggleNotices => self.toggle(Overlay::Notices),
+            Action::ToggleAbout => self.toggle(Overlay::About),
             Action::OpenSearch => self.open_search(),
             Action::SearchSubmit => {
                 // The screen keeps filtering by the query; only the bar
@@ -169,6 +152,14 @@ impl App {
             }
             Action::ControllerChanged => {
                 self.diagnosis = None;
+                // What is asked, and what the palette lists, is about the
+                // controller that went.
+                if matches!(
+                    self.overlay,
+                    Some(Overlay::Confirm(_) | Overlay::Prompt(_) | Overlay::Palette(_))
+                ) {
+                    self.overlay = None;
+                }
                 self.reset_palette();
                 self.locating.clear();
                 self.forward_to_all_screens(action)?;

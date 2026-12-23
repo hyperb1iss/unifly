@@ -29,7 +29,9 @@ fn sync(app: &mut App, demo: &Controller) {
         .expect("networks");
 }
 
+/// Press a key on what is drawn.
 fn press(app: &mut App, code: KeyCode) {
+    screen(app);
     let key = KeyEvent::new(code, KeyModifiers::NONE);
     if let Some(action) = app.handle_key_event(key).expect("key") {
         app.process_action(&action).expect("action");
@@ -112,9 +114,8 @@ async fn a_refused_save_keeps_the_form_and_a_good_one_closes_it_on_fresh_data() 
     press(&mut app, KeyCode::Backspace);
     type_text(&mut app, &render_vlan.to_string());
     press(&mut app, KeyCode::Enter);
-    assert!(app.pending_confirm.is_some(), "a VLAN change asks first");
+    assert!(app.asked().is_some(), "a VLAN change asks first");
     press(&mut app, KeyCode::Char('y'));
-    run_until(&mut app, |action| matches!(action, Action::NetworkSave(..))).await;
     assert!(
         screen(&mut app).contains("Saving\u{2026}"),
         "the form says it is saving while the controller has the draft"
@@ -142,7 +143,7 @@ async fn a_refused_save_keeps_the_form_and_a_good_one_closes_it_on_fresh_data() 
     press(&mut app, KeyCode::BackTab);
     type_text(&mut app, " B");
     press(&mut app, KeyCode::Enter);
-    assert!(app.pending_confirm.is_some(), "a VLAN change asks first");
+    assert!(app.asked().is_some(), "a VLAN change asks first");
     press(&mut app, KeyCode::Char('y'));
     run_until(&mut app, |action| matches!(action, Action::Notify(_))).await;
 
@@ -249,7 +250,7 @@ async fn a_delete_check_that_comes_back_to_something_else_does_not_ask() {
     let checked = "Checked what uses Studio. Press D on it again to delete it.";
     let after_the_check = |app: &App| {
         (
-            app.pending_confirm.is_some(),
+            app.asked().is_some(),
             app.notices.latest().map(|toast| toast.message.clone()),
         )
     };
