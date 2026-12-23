@@ -3,6 +3,8 @@
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 use unifly_api::{Controller, DemoFleetOptions, VpnInventory};
 
 use super::NetworksScreen;
@@ -56,6 +58,68 @@ impl Site {
         }
     }
 
+    /// One whose names take two cells a letter, none, or are not there.
+    fn odd(mut self) -> Self {
+        const NAMES: [&str; 6] = [
+            "東京スタジオの録音室とその隣の編集室",
+            "e\u{301}\u{323}\u{302}e\u{301}\u{323}\u{302} Zoe\u{308}",
+            "\u{301}\u{200d}\u{200b}",
+            "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467} 家",
+            "شبكة الضيوف في الطابق الأول",
+            "",
+        ];
+        fn renamed<T: Clone>(
+            held: &Arc<Vec<Arc<T>>>,
+            rename: impl Fn(&mut T, String),
+        ) -> Arc<Vec<Arc<T>>> {
+            let rename = |(index, row): (usize, &Arc<T>)| {
+                let mut row = T::clone(row);
+                rename(&mut row, NAMES[index % NAMES.len()].to_owned());
+                Arc::new(row)
+            };
+            Arc::new(held.iter().enumerate().map(rename).collect())
+        }
+        for update in &mut self.updates {
+            *update = match update {
+                Action::NetworksUpdated(held) => {
+                    Action::NetworksUpdated(renamed(held, |row, name| row.name = name))
+                }
+                Action::FirewallZonesUpdated(held) => {
+                    Action::FirewallZonesUpdated(renamed(held, |row, name| row.name = name))
+                }
+                Action::ClientsUpdated(held) => {
+                    Action::ClientsUpdated(renamed(held, |row, name| row.name = Some(name)))
+                }
+                Action::DnsPoliciesUpdated(held) => {
+                    Action::DnsPoliciesUpdated(renamed(held, |row, name| {
+                        row.value.clone_from(&name);
+                        row.domain = name;
+                    }))
+                }
+                Action::VouchersUpdated(held) => {
+                    Action::VouchersUpdated(renamed(held, |row, name| row.name = Some(name)))
+                }
+                Action::VpnFetched(Ok(vpn)) => {
+                    let mut vpn = VpnInventory::clone(vpn);
+                    let mut names = NAMES.iter().cycle().map(|name| (*name).to_owned());
+                    let mut next = || names.next().unwrap_or_default();
+                    vpn.servers.iter_mut().for_each(|row| row.name = next());
+                    vpn.clients.iter_mut().for_each(|row| row.name = next());
+                    for tunnel in &mut vpn.site_to_site {
+                        tunnel.name = next();
+                        tunnel.remote_host = Some(next());
+                    }
+                    for peer in vpn.peers.iter_mut().flatten() {
+                        peer.name = next();
+                    }
+                    Action::VpnFetched(Ok(Arc::new(vpn)))
+                }
+                _ => continue,
+            };
+        }
+        self
+    }
+
     fn screen(&self, sub_tab: NetworksSubTab) -> NetworksScreen {
         let mut screen = NetworksScreen::new();
         for update in &self.updates {
@@ -99,4 +163,66 @@ async fn the_help_and_the_status_bar_name_the_keys_that_work() {
             }
         }
     }
+}
+
+/// Draw a sub-tab at every height a terminal can have, with its details
+/// and its form, and press its keys there. A release build aborts on a
+/// panic, so a row too few would end the session.
+async fn draw_at_every_size(sub_tab: NetworksSubTab) {
+    use KeyCode::{BackTab, Backspace, Char, Enter, Esc, Left, Null, Right, Tab};
+    // Each row is drawn once, after its last key. The first field takes
+    // text the terminal has trouble with, and `Enter` refuses the draft.
+    let form = [
+        vec![Char('家'), Char('\u{301}'), Left, Right, Tab, Char(' ')],
+        vec![Char('9'), Backspace, BackTab, BackTab, Enter],
+        vec![Esc],
+    ];
+    let mut steps = vec![
+        vec![Null],
+        vec![Char('E'), Char('D'), Char('R'), Enter],
+        vec![Char('G'), Char('k'), Char('E'), Char('D'), Char('R')],
+        vec![Char('g'), Char('j'), Esc],
+    ];
+    for open in ['c', 'e'] {
+        steps.push(vec![Char(open)]);
+        steps.extend(form.clone());
+    }
+    for site in [Site::empty(), Site::demo().await, Site::demo().await.odd()] {
+        let mut screen = site.screen(sub_tab);
+        for width in [1, 9, 24, 80, 185] {
+            for height in 1..=60 {
+                let backend = TestBackend::new(width, height);
+                let mut terminal = Terminal::new(backend).expect("test terminal");
+                for keys in &steps {
+                    for key in keys {
+                        press(&mut screen, *key);
+                    }
+                    terminal
+                        .draw(|frame| screen.render(frame, frame.area()))
+                        .expect("draw");
+                }
+                assert!(screen.form.is_none(), "every form was closed");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_networks_draw_at_every_size() {
+    draw_at_every_size(NetworksSubTab::Networks).await;
+}
+
+#[tokio::test]
+async fn the_dns_records_draw_at_every_size() {
+    draw_at_every_size(NetworksSubTab::Dns).await;
+}
+
+#[tokio::test]
+async fn the_vpns_draw_at_every_size() {
+    draw_at_every_size(NetworksSubTab::Vpn).await;
+}
+
+#[tokio::test]
+async fn the_vouchers_draw_at_every_size() {
+    draw_at_every_size(NetworksSubTab::Vouchers).await;
 }
