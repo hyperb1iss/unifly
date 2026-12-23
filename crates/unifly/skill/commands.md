@@ -12,11 +12,12 @@ from `unifly skill examples`. Put the whole request in the file or in inline
 flags: a request flag beside `-F` exits 2. `--dry-run` and `--after-system` still
 work with a file.
 
-Unknown keys are rejected by name, so a misspelled one never passes. VPN payloads
-are the exception: they send extra keys on to the controller, because its VPN
-records differ by type. Read a VPN record back after a write. An update file
-holds only what changes, and a create-only key such as `record_type` on
-`dns update` is rejected there.
+Unknown keys are rejected by name, so a misspelled one never passes. VPN
+payloads are the exception: they send extra keys on to the controller, because
+its VPN records differ by type. Read a VPN record back after a write. An update
+file holds only what changes, except that a VPN one always needs `name` and
+`vpn_type`, or `name`, `interface_ip`, and `public_key` for a peer. A
+create-only key such as `record_type` on `dns update` is rejected there.
 
 These prompt, and exit 2 without a terminal unless you pass `--yes`:
 
@@ -33,9 +34,9 @@ Everything else runs at once, including `clients block` and `kick`,
 writes.
 
 Most get commands, device commands, and network `update`, `delete`, and `refs`
-accept names. Other `update` and `delete` commands take the ID, and so do
-`vpn servers get`, `vpn tunnels get`, `mc-lag-domains get`, and the VPN records
-that need Session.
+accept names. Other `update` and `delete` commands take the ID, and so do `vpn
+servers get`, `vpn tunnels get`, `lags get`, `mc-lag-domains get`,
+`switch-stacks get`, and the VPN records that need Session.
 
 Creates print the new record, and `-o json | jq -r .id` captures its ID. The
 exceptions: VPN records call it `_id`, vouchers come as an array, and
@@ -86,7 +87,8 @@ Integration-only access can act only on clients that are connected now, and
 Network 11 documents no such action there, so expect a refusal. Those three,
 `forget`, `set-ip`, and `remove-ip` take a MAC, while `authorize` and
 `unauthorize` take the client's ID. `-o plain` prints IDs, so read `mac` from
-JSON.
+JSON. A VPN client has no MAC: its `mac` holds a stand-in made from its ID, and
+these commands refuse it.
 
 `roams`, `wifi`, reservations, `forget`, and guest authorization need Session
 HTTP. `diagnose` also answers without it, from the current connection alone, and
@@ -290,11 +292,11 @@ exists; read `update_available`. `unifly --version` stays offline.
 
 `--demo-fleet` (or `UNIFI_DEMO_FLEET=true`) reads no configuration or
 credentials and never opens a connection. It answers reads of devices, clients,
-networks, WiFi, firewall, NAT, ACL, events, alarms, WANs, health, topology, and
-`stats site|gateway|dpi`, plus `--dry-run` for `devices port-set` and
-`firewall policies create`. The refusal message
-lists the rest. The fleet has faults to find: an offline AP, one waiting for
-firmware, a dark camera port, and an unplugged second WAN.
+networks, WiFi, firewall, NAT, ACL, DNS records, vouchers, sites, events,
+alarms, WANs, health, topology, and `stats site|gateway|dpi`, plus `--dry-run`
+for `devices port-set` and `firewall policies create`. The refusal message lists
+the rest. The fleet has faults to find: an offline AP, one waiting for firmware,
+a dark camera port, and an unplugged second WAN.
 
 `--demo-seed N` selects another fleet, and the same seed always gives the same
 names and IDs. Times follow the launch time. `stats` rows ignore `--attrs`.

@@ -353,10 +353,12 @@ crates/unifly/src/tui/
     palette.rs, palette/     #  the Ctrl+k palette and its index
     clipboard.rs             #  y / Y copies
     notify.rs                #  toasts and the notification history
-    commands.rs              #  confirm, run_command, spawn_op
+    commands.rs              #  run_command, spawn_op
     dispatch.rs              #  App-level action handling
     <area>.rs                #  per-area command and fetch handling
   render_caps.rs, graphics.rs # terminal image protocol detection and charts
+  effects.rs, render_scheduler.rs # animations, and when a frame is drawn
+  table.rs, table/           # list tables, and where a detail opens
   screens/                   # 11 screens (Dashboard, Devices, Clients,
                              #  Networks, Firewall, Topology, Events, Stats,
                              #  Wifi, Onboarding, Settings)
@@ -433,7 +435,7 @@ Each screen implements `Component` (`component.rs`):
 **One footer.** A screen does not draw a hint row. The status bar
 (`render_status_bar` in `app/render.rs`) draws the active screen's
 `hints()` after the connection state, as many as fit, and keeps the
-app-wide buttons from `status_hints` (`/ search`, `^r retry`, `? help`)
+app-wide buttons from `status_hints` (`/ search`, `^r retry`, `^k jump`, `? help`)
 against the right edge. A hint with a key is a button that sends
 `Action::PressKey`, so a tap goes through the same key path. Navigation
 keys every list shares (`j/k`, `h/l`, `g/G`, paging) belong in `help()`
@@ -458,8 +460,8 @@ and then draws only the visible rows of: build a new one whenever the rows
 or anything their cells read changes. A column
 without a rank always shows, a ranked one comes in once every lower rank
 fits, and `number()` aligns values on the right. `table::place_detail`
-puts an open detail beside the list from 140 columns and under it below
-that. Do not place a detail by hand.
+puts an open detail beside the list when the area it is given is 140 columns
+or wider (a 142-column terminal, less the border) and under it below that. Do not place a detail by hand.
 
 **Dialogs** draw through `widgets/modal.rs`, which owns the frame, the
 size, and the key line, so a new one looks and closes like the rest.
@@ -515,8 +517,17 @@ use them to explain an empty panel (waiting, nothing there, or not
 readable with this profile) and to skip fetches the controller would
 refuse. A demo fleet session reports full access.
 
-The Settings screen embeds opaline's `ThemeSelector` widget as an overlay.
-`Esc` rolls back to the theme that was active when it opened.
+The theme picker is `ThemePicker` in `widgets/theme_picker.rs`, around
+opaline's `ThemeSelector`. Settings embeds it, and the palette opens it over
+any screen as `Overlay::Theme`. `Esc` rolls back to the theme that was active
+when it opened.
+
+Take every color from `theme.rs`, never a literal. A frame is drawn over
+`theme::base_style()`: the terminal's own background where the theme can be
+read on it, the theme's anywhere else. An effect must skip kitty image cells
+(`outside_images()` in `effects.rs`), because their foreground color holds the
+image ID. Charts take their cell size from `graphics::cell_size()`, which
+follows a font zoom, not from the picker, which keeps the size from launch.
 
 ---
 
@@ -1078,7 +1089,7 @@ Check them by hand only when bumping the version outside `release.yml`.
   in a question (`Action::NetworkDeleteChecked`, the SSID visibility read)
   asks only if the user is still on that row with nothing open.
 - **Refuse locally, with the reason.** A key the row or the profile's
-  access cannot serve returns an info toast from the screen (`refusal`,
+  access cannot serve returns a toast from the screen (`refusal`,
   `not_ours`, `NEEDS_SESSION`, `NEEDS_INTEGRATION`) and is left out of
   `hints()` and `help()`. Do not confirm first and fail afterwards.
 - **An unknown setting is not `false`.** The WiFi list is a summary, so

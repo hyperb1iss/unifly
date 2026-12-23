@@ -87,7 +87,7 @@ UniFi controllers expose multiple APIs with different capabilities. unifly unifi
 | Capability                    | What You Get                                                                                                                                                                                                        |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 🔮 **Triple-Path API Engine** | Integration API + Session API via a single API key on UniFi OS, plus Site Manager cloud fleet and connector support. Hybrid mode adds WebSocket for live event streaming                                            |
-| ⚡ **Real-Time TUI**          | 11-screen dashboard and network client: SilkCircuit octant traffic charts, zoomable topology, graphics-protocol charts (Kitty/Sixel/iTerm2), plus device, client, network, firewall, and SSID management            |
+| ⚡ **Real-Time TUI**          | 11-screen dashboard and network client: live traffic charts in real pixels (Kitty/Sixel/iTerm2), zoomable topology, 39 themes, plus device, client, network, firewall, and SSID management                          |
 | 🦋 **31 Top-Level Commands**  | Devices and switch port config-as-code, clients, networks, WiFi, firewall policies/zones/groups, ACLs, NAT, DNS, full VPN surface, DPI, RADIUS, site settings, topology, cloud fleet, raw API passthrough, `tui`... |
 | 📡 **Wi-Fi Observability**    | Neighboring APs, regulatory channels, per-client Wi-Fi experience scores, roam timelines                                                                                                                            |
 | 💎 **Flexible Output**        | Table, JSON, compact JSON, YAML, and plain text. Pipe-friendly for scripting                                                                                                                                        |
@@ -141,7 +141,7 @@ unifly --demo-fleet devices get ap-dock
 unifly --demo-fleet --demo-seed 42 clients diagnose handheld-02 --since 7d
 ```
 
-Look for the offline access point. Open the same network with `unifly tui --demo-fleet` and press `q` to quit. Keep `--demo-fleet` on every offline command. The shorter `--demo` hides names and addresses on a **real** connection.
+Look for the offline access point. Open the same network with `unifly tui --demo-fleet` and press `q` to quit. Keep `--demo-fleet` on every offline command. The shorter `--demo` connects to your **real** network and hides its SSIDs, MACs, and public IPs, plus the names you list.
 
 ### Connect your network
 
@@ -270,7 +270,7 @@ Every command takes `--help`. The [Configuration guide](https://hyperb1iss.githu
 
 ## 🖥️ TUI
 
-`unifly tui` launches an 11-screen terminal client for monitoring and managing your network. The status bar on the last row shows the actions that work for the selected row right now, `Ctrl+k` jumps to any screen, device, client, network, or rule by name, and `?` lists every key.
+`unifly tui` launches an 11-screen terminal client for monitoring and managing your network. The status bar on the last row shows the actions that work for the selected row right now, `Ctrl+k` jumps to any screen or record by name, and `?` lists every key.
 
 ```bash
 unifly tui                   # Launch with default profile
@@ -447,7 +447,7 @@ npx skills add hyperb1iss/unifly -a claude-code     # Target a specific agent
 
 `unifly skill --install` works offline, prints the installed path, and is safe to rerun. It upgrades a skill from `npx skills add` or an earlier release in place, and leaves any other `SKILL.md` alone unless you pass `--force`. Use `--dir <path>` for any other skills directory. `npx skills add` installs the same skill without the binary, but an agent still needs the binary to load the guide.
 
-The skill loads the guide from your installed binary. Try `unifly skill workflows` offline. For the Network Manager agent and status and audit shortcuts, install the full plugin inside Claude Code.
+The skill loads the guide from your installed binary. Try `unifly skill workflows` offline. For the Network Manager agent and the status, diagnose, and audit commands, install the full plugin inside Claude Code.
 
 ```text
 /plugin marketplace add hyperb1iss/unifly

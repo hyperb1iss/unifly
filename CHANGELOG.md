@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Needs attention** on the TUI dashboard lists what is wrong on the site,
   worst first: devices that are down, failing links, active alarms, weak WiFi,
   waiting firmware. `Enter` or a tap opens the problem.
-- `Ctrl+k` in the TUI jumps to any screen, device, client, network, SSID or
-  firewall rule by name, IP or MAC.
+- `Ctrl+k` in the TUI jumps to any screen, device, client, network, SSID,
+  firewall rule, DNS record or VPN by name, IP or MAC.
 - `y` and `Y` copy the selected row's address and its MAC or ID through the
   terminal, over SSH too.
 - The Networks screen has tabs for local DNS records, VPNs and hotspot
@@ -53,8 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and `stats gateway` no longer accept `--macs`, which had no effect.
 - **Breaking for scripts.** More failures exit 1 instead of 0:
   `firewall policies create --after-system` when the new policy could not be
-  moved, `acl reorder` when the controller kept another order, and reads whose
-  output cannot be written. A write that went through still exits 0 and warns.
+  moved, `firewall policies reorder` and `acl reorder` when the controller kept
+  another order, and reads whose output cannot be written. A write that went
+  through but could not be printed still exits 0 and warns.
 - **Breaking for request files and Rust callers.** Create and update requests
   for networks, WiFi, DNS, NAT, traffic lists, zones and groups refuse unknown
   keys. A misspelled key used to be dropped.
@@ -150,8 +151,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `purpose`. They used to send the write for any network's ID, a LAN's included.
 - `vpn connections`, `peers` and `magic-site-to-site` fail when the controller
   lists rows unifly cannot read, instead of showing none.
-- `firewall policies reorder`, `create --after-system` and `acl reorder` fail
-  when the controller answers with an order other than the one asked for.
+- `hotspot create` prints the new codes. It used to report a failure although
+  the vouchers were made.
+- A `--theme` that does not exist is reported when the TUI opens. It used to
+  show the default without a word.
 - `dns update` refuses a field the record's type does not have, such as a TTL
   on an MX record. It used to report the update as made.
 - `dns create` accepts a CNAME TTL of up to 604800 seconds, as the controller
@@ -181,6 +184,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and name the field.
 - A VPN update keeps the secrets its file leaves out. Leaving out a WireGuard
   peer's preshared key used to remove it.
+- `--demo` hides SSIDs, MAC addresses and the ISP's name from the start. They
+  stayed on screen unless `[demo]` in the config file asked for each. Names are
+  still found by the words in `redact_names`, and the TUI now warns at launch
+  when that list is empty. If you shared a recording made with `--demo`, check
+  what it shows.
 - `--demo` masks what it used to miss: public addresses in a network's gateway,
   DHCP and DNS settings, a client's fixed IP and a VPN server's subnet, device
   serial numbers, and addresses joined to a name, as in `WAN_8.8.4.1`.

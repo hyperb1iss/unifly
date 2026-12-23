@@ -70,7 +70,7 @@ Most tools speak one dialect, maybe two. The web dashboard is slow and can't be 
 | **Events & Alarms**       | Stream live events, acknowledge and archive alarms                                                |
 | **Statistics**            | Query bandwidth, client counts, and DPI data over time                                            |
 | **Raw API Access**        | Hit any controller endpoint directly with `unifly api`                                            |
-| **Real-Time Dashboard**   | Monitor everything with live octant charts and status bars                                        |
+| **Real-Time Dashboard**   | Monitor everything with live charts and status bars                                               |
 
 ## Architecture at a Glance
 

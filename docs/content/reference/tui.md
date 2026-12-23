@@ -75,7 +75,7 @@ While a form is open (on the Networks screen, in Setup, or in Settings), the sta
 
 ### Jump to Anything
 
-`Ctrl+k` opens a palette over any screen that has no field open. Type part of a name, an IP, or a MAC, and `Enter` opens the match on its own screen with its detail showing. It finds screens and their sub-tabs, devices, clients, networks, SSIDs, firewall policies and zones, and ACL and NAT rules. Names also match by scattered letters (`apgal` finds `ap-gallery`). Addresses match as written, and a MAC matches with or without its separators.
+`Ctrl+k` opens a palette over any screen that has no field open. Type part of a name, an IP, or a MAC, and `Enter` opens the match on its own screen with its detail showing. It finds screens and their sub-tabs, devices, clients, networks, DNS records, VPNs, SSIDs, firewall policies and zones, ACL and NAT rules, and commands. Voucher codes are left out. Names also match by scattered letters (`apgal` finds `ap-gallery`). Addresses match as written, and a MAC matches with or without its separators.
 
 With nothing typed, the palette lists your last four jumps, the screens, and the commands that work everywhere, including **Change the theme**.
 
@@ -91,15 +91,17 @@ With nothing typed, the palette lists your last four jumps, the screens, and the
 
 `y` copies what the selected row is reached by and `Y` copies its identifier. A toast shows the text that was copied, except for a voucher's code, which would otherwise stay in the notification history.
 
-| Selected row                   | `y`     | `Y`                  |
-| ------------------------------ | ------- | -------------------- |
-| Device or client               | IP      | MAC                  |
-| Network                        | Subnet  | ID                   |
-| DNS record                     | Name    | What it answers with |
-| VPN                            | Address | ID                   |
-| Voucher                        | Code    | ID                   |
-| Firewall policy, zone, or rule | Name    | ID                   |
-| SSID                           | Name    | ID                   |
+| Selected row                   | `y`                             | `Y`                     |
+| ------------------------------ | ------------------------------- | ----------------------- |
+| Device or client               | IP                              | MAC                     |
+| Network                        | Subnet, or its name without one | ID                      |
+| DNS record                     | Name                            | What it answers with    |
+| VPN                            | Address                         | ID                      |
+| Voucher                        | Code                            | ID                      |
+| Firewall policy, zone, or rule | Name                            | ID                      |
+| SSID                           | Name                            | ID                      |
+| WiFi neighbor                  | Name                            | BSSID                   |
+| Event or alarm                 | Message                         | MAC, where it names one |
 
 The copy goes through your terminal (OSC 52), so it lands on the machine you sit at, over SSH too. The terminal has to allow it. In tmux, set `set-clipboard on` or `allow-passthrough on`. The terminal never confirms a copy, so a refused one cannot be reported.
 
@@ -107,7 +109,7 @@ In a `--demo` session the copied text is the stand-in on screen, and IDs are not
 
 ### Status Bar and Toolbar
 
-The status bar is the last row of the screen and the one place a screen's key hints are drawn. From the left it shows the connection state, then `│`, then the actions the selected row or the screen can take right now, such as `Enter detail  b block  x kick  I fixed IP  F forget` on Clients, with `Esc close` last while a detail is open. As many actions as fit are shown, most important first. Against the right edge sit `/ search` on screens that search, `^r retry` while disconnected, and `? help`, and after them the sponsor button on terminals 100 columns or wider.
+The status bar is the last row of the screen and the one place a screen's key hints are drawn. From the left it shows the connection state, then `│`, then the actions the selected row or the screen can take right now, such as `Enter detail  D diagnose  b block  I fixed IP  F forget  y copy` on Clients. While a detail is open, `Esc close` takes the place of `Enter detail`. As many actions as fit are shown, most important first. Against the right edge sit `/ search` on screens that search, `^r retry` while disconnected, `^k jump` from 80 columns, and `? help`, and after them the sponsor button on terminals 100 columns or wider.
 
 Navigation that every list shares (`j`/`k`, `h`/`l`, `g`/`G`, paging) is not in the status bar, and neither are `Ctrl+r` to refresh, `,` for Settings, and `q` to quit. The help overlay lists them all.
 
@@ -117,18 +119,18 @@ The first row inside a list screen is its toolbar. Sub-tabs and filters sit on t
 
 Tabs, list rows, key hints, dialogs, and dashboard panels take a click, so the TUI runs on a touchscreen kiosk without a keyboard. On a touchscreen, taps work wherever the terminal reports them as mouse clicks.
 
-| Target               | Click or tap                                                                                                                                                                                                                                                              |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Tabs**             | Switches to the tab: the screen tabs along the bottom, the Devices and Clients filters, the Devices detail tabs, the Networks, Firewall, and WiFi sub-tabs, the Stats periods, and the Events categories                                                                  |
-| **Table rows**       | The first tap selects a row, and a second tap does what `Enter` does there: opens a device, client, or event, or toggles the detail on Networks, Firewall, and WiFi                                                                                                       |
-| **Open details**     | A tap on another row moves an open device or client detail to it. The device detail keeps its tab, so stepping from switch to switch stays on their ports. A tap on a port or client row moves its cursor                                                                 |
-| **Key hints**        | Every hint with a key is a button that presses it: `R restart`, `Esc close`, and the status bar's `/ search`, `^r retry`, and `? help`. Toolbar chips that show a key are buttons too: `s sort`, `Space ● live`, `v alarms`. A form hint such as `←/→ pick` is plain text |
-| **Dialogs**          | A confirmation takes `y` and `n` taps, and a tap outside it answers no. A prompt cancels on a tap outside it. Help, About, and the notification history close on a tap outside them                                                                                       |
-| **Notifications**    | A tap dismisses the toast                                                                                                                                                                                                                                                 |
-| **Dashboard panels** | A tap focuses the panel and opens its screen: WAN Traffic opens Stats, Gateway opens the gateway, Health opens Devices, and Networks, WiFi, Top Clients, and Recent Events open their screens. A tapped problem, access point, or client row opens what it names instead  |
-| **Topology**         | A tap selects the device under it, and a second tap opens it on the Devices screen                                                                                                                                                                                        |
-| **Form fields**      | In the forms on the Networks screen a tap focuses a field and flips an on/off field. Settings and Setup fields take taps too                                                                                                                                              |
-| **WiFi AP focus**    | The `focus ap-atrium ✕` chip on the toolbar clears the focus                                                                                                                                                                                                              |
+| Target               | Click or tap                                                                                                                                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Tabs**             | Switches to the tab: the screen tabs along the bottom, the Devices and Clients filters, the Devices detail tabs, the Networks, Firewall, and WiFi sub-tabs, the Stats periods, and the Events categories                                                                             |
+| **Table rows**       | The first tap selects a row, and a second tap does what `Enter` does there: opens a device, client, or event, or toggles the detail on Networks, Firewall, and WiFi                                                                                                                  |
+| **Open details**     | A tap on another row moves an open device or client detail to it. The device detail keeps its tab, so stepping from switch to switch stays on their ports. A tap on a port or client row moves its cursor                                                                            |
+| **Key hints**        | Every hint with a key is a button that presses it: `R restart`, `Esc close`, and the status bar's `/ search`, `^r retry`, `^k jump`, and `? help`. Toolbar chips that show a key are buttons too: `s sort`, `Space ● live`, `v alarms`. A form hint such as `←/→ pick` is plain text |
+| **Dialogs**          | A confirmation takes `y` and `n` taps, and a tap outside it answers no. A prompt cancels on a tap outside it. Help, About, and the notification history close on a tap outside them                                                                                                  |
+| **Notifications**    | A tap dismisses the toast                                                                                                                                                                                                                                                            |
+| **Dashboard panels** | A tap focuses the panel and opens its screen: WAN Traffic opens Stats, Gateway opens the gateway, Health opens Devices, and Networks, WiFi, Top Clients, and Recent Events open their screens. A tapped problem, access point, or client row opens what it names instead             |
+| **Topology**         | A tap selects the device under it, and a second tap opens it on the Devices screen                                                                                                                                                                                                   |
+| **Form fields**      | In the forms on the Networks screen a tap focuses a field and flips an on/off field. Settings and Setup fields take taps too                                                                                                                                                         |
+| **WiFi AP focus**    | The `focus ap-atrium ✕` chip on the toolbar clears the focus                                                                                                                                                                                                                         |
 
 The wheel moves the selection in lists, and an open device or client detail follows it; over a device's Ports or Clients tab it moves that list instead. On the Dashboard it steps through the problems while the pointer is on them. On Events it moves through the feed, pausing a live feed first when you scroll back. On Topology the wheel scrolls the map, `Ctrl` with the wheel zooms at the pointer, and a drag pans. In the Networks form it steps through the fields. In Settings it scrolls the form, and walks the theme picker when that is open, previewing each theme; a tap outside the picker cancels it.
 
@@ -254,7 +256,7 @@ Press `D` in Clients, in WiFi's Clients tab or on a paused event with a client M
 - **Not known**: what the records leave open, including any history the controller would not give.
 - **The last 7 days**: roams, connects, and disconnects, newest first, grouped by day in local time.
 
-A terminal 130 columns or wider keeps the facts beside the history while it scrolls.
+A terminal 134 columns or wider keeps the facts beside the history while it scrolls.
 
 | Key                 | Action                     |
 | ------------------- | -------------------------- |
@@ -478,7 +480,7 @@ Every list screen orders its rows the way the CLI does: devices by name, clients
 
 `/` opens a search bar on the Devices, Clients, Networks, Events, and WiFi screens that filters the list as you type. On Topology it marks the matches on the map instead. `Enter` closes the bar and keeps the filter, which stays on show above the list; `/` reopens the bar on that filter to refine it, and `Esc` clears it. `Up`, `Down`, and the page keys still move the filtered list while the bar is open. The other screens (and the Alarms view and the WiFi Roaming sub-tab) have nothing to filter, so `/` there only says where search works, and their status bar and help overlay leave it out.
 
-`Enter` opens a detail in the same place on every screen: beside the list from 140 columns, and right under it on a narrower terminal. The open row stays in view either way.
+`Enter` opens a detail in the same place on every screen: beside the list from 142 columns, and right under it on a narrower terminal. The open row stays in view either way.
 
 Columns size themselves to their content. Numbers line up on the right, and a wider terminal adds columns in this order as they fit:
 
@@ -494,13 +496,13 @@ Columns size themselves to their content. Numbers line up on the right, and a wi
 | **Firewall** ACL rules | Name, Type, Action, Source, Destination            | Scope                                                     |
 | **Firewall** NAT rules | Name, Type, Protocol, Destination, Translation     | Source                                                    |
 
-An arrow after a device's name means a firmware update is waiting.
+On Devices an arrow means a firmware update is waiting. It follows the firmware version where that column shows, and the name on a narrower terminal.
 
 Where even the first set does not fit, names shrink and end in an ellipsis. An empty table says why: still waiting for the controller, nothing on the site, or not readable with this profile's access.
 
 ## Charts
 
-The WAN and Stats charts draw as pixel images on terminals with a graphics protocol (kitty, Ghostty, WezTerm, iTerm2, and Sixel terminals) and as Braille or block glyphs elsewhere. The newest value sits in a rail at the chart's right edge. unifly deletes each kitty chart image once it is no longer shown and clears the rest when the TUI exits, so a long session does not fill the terminal's image memory. Set `UNIFLY_DISABLE_GRAPHICS=1` to force the glyph renderer, or `UNIFLY_GRAPHICS_PROTOCOL` to pick a protocol when detection guesses wrong.
+The WAN and Stats charts draw as pixel images on terminals with a graphics protocol (kitty, Ghostty, WezTerm, iTerm2, and Sixel terminals) and as text glyphs elsewhere (octants where the terminal draws those itself, Braille on the rest). The newest value sits in a rail at the chart's right edge. unifly deletes each kitty chart image once it is no longer shown and clears the rest when the TUI exits, so a long session does not fill the terminal's image memory. Set `UNIFLY_DISABLE_GRAPHICS=1` to force text glyphs, or `UNIFLY_GRAPHICS_PROTOCOL` to `kitty`, `sixel`, `iterm2`, or `none` when detection guesses wrong. `UNIFLY_CHART_QUALITY`, or `chart_quality` under `[defaults]`, picks the glyphs: `octant`, `braille`, or `block`.
 
 ## Data Refresh
 
@@ -518,7 +520,7 @@ DS -->|"watch channels"| TUI["TUI Screens"]
 - **Devices and clients**: polled every 10 seconds from both APIs (every 60 seconds through the cloud connector)
 - **Health and system info**: polled on the same cycle
 - **Events**: pushed via WebSocket in real time with a cookie session, and picked up by the poll otherwise
-- **Bandwidth**: sampled from device stats on each refresh cycle
+- **Bandwidth and device load**: pushed over the WebSocket and applied once a second with a session login. Otherwise read on each refresh, or every 30 seconds through the cloud connector
 - **After a command**: fetched again as soon as the command lands
 - **On demand**: `Ctrl+r` refreshes now, and on the Stats screen reloads the period too
 - **One at a time**: refreshes never overlap, so data fetched before a change cannot land on top of data fetched after it
@@ -549,9 +551,9 @@ On a cloud profile's Devices screen, `R` restart, `L` locate, `A` adopt, `F` rem
 
 Two flags make the TUI safe to show on screen.
 
-`--demo` (or `UNIFI_DEMO=1`, or `[demo] enabled = true` in config) connects to your real controller and swaps names, MACs, IPs, and SSIDs for deterministic fakes before anything is drawn. Switch port labels are swapped with their device, and an error toast shows `controller.example` where it would name the controller's address. The setup wizard is redacted too when it opens in such a session: every field is masked and `Ctrl+T` is refused, sites read `Site 1`, `Site 2`, and the profile name, the launch error, the controller address, and the config path are not shown.
+`--demo` (or `UNIFI_DEMO=1`, or `[demo] enabled = true` in config) connects to your real controller and swaps SSIDs, MACs, public IPs, and the ISP's name for deterministic fakes before anything is drawn. Device and client names are swapped only when they hold a word you list as `redact_names`, so the TUI warns at launch while that list is empty. [Redact a Recording](@/guide/configuration.md#redact-a-recording) shows the settings. Switch port labels are swapped with their device, and an error toast shows `controller.example` where it would name the controller's address. The setup wizard is redacted too when it opens in such a session: every field is masked and `Ctrl+T` is refused, sites read `Site 1`, `Site 2`, and the profile name, the launch error, the controller address, and the config path are not shown.
 
-`--demo-fleet` (or `UNIFI_DEMO_FLEET=1`) skips the controller entirely and never reads the config file, so the theme comes from `--theme` or `UNIFLY_THEME`. The TUI runs against a synthetic, offline network for a fictional creative studio, Neon Harbor Studios, and a simulation animates it about once a second:
+`--demo-fleet` (or `UNIFI_DEMO_FLEET=1`) skips the controller entirely and never reads the config file, so the theme starts from `--theme` or `UNIFLY_THEME`, and one picked with `Ctrl+k` lasts until you quit. The TUI runs against a synthetic, offline network for a fictional creative studio, Neon Harbor Studios, and a simulation animates it about once a second:
 
 - **The fleet**: a UDM Pro Max gateway, three switches, and nine access points (one offline, one finishing a firmware upgrade, one with an update waiting), about 140 clients on six VLANs and four SSIDs, firewall zones and policies, NAT, ACLs, alarms, and a week of event history.
 - **What moves**: WAN throughput (with render-upload and asset-sync bursts), device CPU, memory, and load, client traffic and signal, roams, arrivals and departures, and security events such as IPS alerts and firewall drops.
@@ -588,7 +590,7 @@ Removing the gateway or a switch is refused with a clear error. Settings (`,`) s
 
 `--demo-fleet` and `--demo-seed` are global flags, so a curated set of read-only CLI commands answers from the same fleet for terminal screenshots; see [Demo Fleet](@/reference/cli.md#demo-fleet) in the CLI reference.
 
-For recordings, `--no-effects` (or `NO_EFFECTS=1`) skips the launch animation.
+The TUI opens with a short reveal, fades between screens, and pulses a chart that sets a new peak. `--no-effects` (or `NO_EFFECTS=1`, or `effects = false` under `[defaults]`) turns all of that off.
 
 ## Setup and Settings
 
@@ -626,15 +628,15 @@ The test signs in with the credentials typed in the form, not a cached session o
 
 ## Theme
 
-The TUI uses the [Opaline](https://crates.io/crates/opaline) theme engine with the SilkCircuit color palette. Press `,` to open Settings and use the theme selector to preview and switch themes. Theme changes take effect immediately and persist to `defaults.theme` in your config file. You can also set the initial theme via the `UNIFLY_THEME` environment variable at launch.
+The TUI uses the [Opaline](https://crates.io/crates/opaline) theme engine with the SilkCircuit color palette. To change it, press `Ctrl+k` and pick **Change the theme**, or use the theme selector in Settings (`,`). Moving through the list previews each theme, `Enter` keeps it, and `Esc` goes back to the one you had. Your pick is saved as `defaults.theme` in the config file. `--theme` or `UNIFLY_THEME` sets the theme for one run, and a name that does not exist is reported at launch.
 
-The TUI asks the terminal for its background color at launch. Where the theme and the terminal are both dark or both light, the terminal's own background stays, transparency included. Otherwise, or when the terminal does not answer, the TUI paints the theme's background so the text can be read.
+The TUI asks the terminal for its background color at launch. Where the theme and the terminal are both dark or both light, the terminal's own background stays, transparency included. Otherwise, or when the terminal does not answer, the TUI paints the theme's background so the text can be read. With `UNIFLY_DISABLE_GRAPHICS` set it does not ask, and always paints. To keep a transparent terminal, use `UNIFLY_GRAPHICS_PROTOCOL=none` instead.
 
 ## Connection Resilience
 
-When a connection attempt fails or the controller drops mid-session, the TUI reconnects automatically. Retries use exponential backoff starting at 2 seconds and doubling up to a 30-second cap, and they continue indefinitely; the status bar shows the current attempt number while reconnecting. Press `Ctrl+r` while disconnected to retry immediately instead of waiting out the backoff.
+When a connection attempt fails or the controller drops mid-session, the TUI reconnects automatically. Retries use exponential backoff starting at 2 seconds and doubling up to a 30-second cap, and they continue indefinitely; until the first data has loaded, the status bar shows the attempt number. Press `Ctrl+r` while disconnected to retry immediately instead of waiting out the backoff.
 
-A link lost after a good connect shows too. One failed refresh is treated as a slow answer: the status stays `connected` and nothing on screen changes. The second failure in a row turns the status bar to `reconnecting`, and any refresh that succeeds (the next poll, a `Ctrl+r`, or the one after a command) turns it back to `connected`. While it reads `reconnecting` the screens keep the data they have, and a network save, a policy move, or any other command is still sent, since the controller may well answer it.
+A link lost after a good connect shows too. One failed refresh is treated as a slow answer: the status stays `connected` and nothing on screen changes. The second failure in a row turns the status bar to `reconnecting` with the age of what is on screen (`data 47s old`), and any refresh that succeeds (the next poll, a `Ctrl+r`, or the one after a command) turns it back to `connected`. While it reads `reconnecting` the screens keep the data they have, and a network save, a policy move, or any other command is still sent, since the controller may well answer it.
 
 Switching to another profile from Settings shows `connecting` at once and does not wait for the controller being left to answer.
 

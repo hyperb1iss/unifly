@@ -48,7 +48,7 @@ unifly vpn health                     # VPN subsystem health
 
 ## Site-to-Site Tunnels
 
-Site-to-site records are payload-driven: `create` and `update` take a JSON file via `--from-file` / `-F` rather than a wall of flags.
+Site-to-site records are payload-driven: `create` and `update` take a JSON file via `--from-file` / `-F` rather than a wall of flags. An update file always needs `name` and `vpn_type`, even when they do not change.
 
 ```bash
 unifly vpn site-to-site list
@@ -79,7 +79,7 @@ unifly skill examples vpn-site-to-site-ipsec.json > ipsec.json
 ```
 
 {% <warning title="Check the ID First"> %}
-Deletes and `connections restart` ask before they run, but with `--yes` they act on whatever ID you give them. Read the record with `get` first.
+Deletes and `connections restart` ask before they run. unifly refuses to update or delete an ID that belongs to a LAN or to another kind of VPN, but with `--yes` it goes ahead on any record of the right kind. Read the record with `get` first.
 {% </warning> %}
 
 ## Remote Access
@@ -126,7 +126,7 @@ A peer payload is small: a name, the client's public key, and its tunnel address
 
 Run `peers subnets` before assigning addresses to avoid colliding with an existing peer.
 
-An update sends the name, address, public key, and allowed IPs you give it. Leave `preshared_key` out to keep the one in use, or set it to an empty string to remove it.
+An update file always needs `name`, `interface_ip`, and `public_key`, even when they do not change. Leave `preshared_key` out to keep the one in use, or set it to an empty string to remove it.
 
 ## Client VPNs and Connections
 

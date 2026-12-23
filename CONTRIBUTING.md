@@ -116,6 +116,7 @@ crates/unifly-api/tests/
 crates/unifly/tests/
   cli_test.rs                    # CLI tests; more cases live in cli/
   cli_switching_test.rs          # LAG, MC-LAG, and stack commands
+  command_surface_test.rs        # every documented command parses
   config_resolution_test.rs      # flags, environment, profiles, defaults
   skill_test.rs, skill_examples_test.rs  # the embedded agent guide and payloads
   e2e_test.rs                    # feature-gated suite, dockerized controller

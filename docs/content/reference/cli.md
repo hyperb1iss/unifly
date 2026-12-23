@@ -141,7 +141,7 @@ unifly clients roams <CLIENT>                   # Roaming history (last 50 event
 unifly clients wifi <CLIENT>                    # WiFi experience details for a client
 ```
 
-`<CLIENT>` is a name, hostname, ID, IP (IPv4 or any of the client's IPv6 addresses), or MAC in any common spelling. Most other `get` commands take an ID or the record's name, compared case-insensitively (DNS policies by domain, vouchers by code). VPN records and MC-LAG domains take only the ID.
+`<CLIENT>` is a name, hostname, ID, IP (IPv4 or any of the client's IPv6 addresses), or MAC in any common spelling. Most other `get` commands take an ID or the record's name, compared case-insensitively (DNS policies by domain, vouchers by code). VPN records, LAGs, MC-LAG domains, and switch stacks take only the ID.
 
 When Session HTTP is available, `list` adds traffic, hostname, wireless, and VLAN details. Guest authorization takes the client ID from `clients list -o plain`, and can cap usage with `--data-limit-mb`, `--rx-limit-kbps`, and `--tx-limit-kbps`. Guest authorization, `forget`, and DHCP reservations need Session HTTP. Without a session, `block`, `unblock`, and `kick` try the Integration API, which documents no such action on Network 11.
 
@@ -257,6 +257,11 @@ Gotchas: `patch` changes `--enabled`, `--logging`, or `--report-flow`, and nothi
 Order matters because the first match wins. `reorder --get` shows the current order for a zone pair. `--set` replaces the policies that run before the system-defined rules, or the ones after them with `--after-system`. `policies` commands and `firewall audit` take zones by name or ID. `firewall zones create` and `update` need network IDs.
 
 The `--report-flow true|false` flag also works on create and update.
+
+Without `--protocol`, a new policy matches every protocol and an update keeps
+the one it has. `any` removes the limit. `icmp` needs `--ip-version IPV4`, and
+`icmpv6` needs `IPV6`. `policies get` shows a policy's protocol and schedule;
+the list and audit tables do not.
 
 On update, a port flag keeps the existing address restrictions. An address
 flag keeps the ports. File shorthands such as `dst_port` work the same way.
@@ -393,6 +398,8 @@ unifly dns update <ID> --value "10.0.10.6" --ttl 300
 unifly dns update <ID> -F change.json
 unifly dns delete <ID>
 ```
+
+`--ttl` goes up to 86400 seconds, or 604800 for a CNAME record.
 
 Use lowercase record types (`a`, `aaaa`, `cname`, `mx`, `txt`, `srv`, `forward`). The table displays uppercase names. To create an SRV record, use `--from-file`. The file must specify the domain, server domain, service, protocol, port, priority, and weight. An update changes only what you name, with flags or in a file such as `{"value": "10.0.10.6"}`, and a field that the record's type does not have is refused. Traffic list updates require a file. The kind of a record is fixed when it is created: an update file that names `policy_type` (or `list_type` for a traffic list) is refused.
 
@@ -594,7 +601,7 @@ unifly vpn settings set teleport --enabled true # Toggle a VPN setting
 unifly vpn settings patch peer-to-peer -F peer.json   # Apply a JSON payload
 ```
 
-Gotchas: `servers` and `tunnels` are read-only Integration API inventory; everything else is Session-backed and works with an API key on UniFi OS. Create and update for `site-to-site`, `remote-access`, `clients`, and `peers` are payload-driven: build the JSON with `--from-file` (see the [examples/](https://github.com/hyperb1iss/unifly/tree/main/crates/unifly/skill/examples) templates). Sensitive material such as WireGuard private keys and IPsec pre-shared keys is **redacted** in both `get` and `create` output. An update that leaves a secret or `enabled` out keeps the current value, except that a new `vpn_type` drops the old secrets and a peer's new `public_key` drops its old private key. An ID that belongs to a LAN or to another kind of VPN is refused by `update` and `delete`. VPN deletes and `connections restart` ask for confirmation. The full walkthrough lives on the [VPN page](@/guide/vpn.md).
+Gotchas: `servers` and `tunnels` are read-only Integration API inventory; everything else is Session-backed and works with an API key on UniFi OS. Create and update for `site-to-site`, `remote-access`, `clients`, and `peers` are payload-driven: build the JSON with `--from-file` (see the [examples/](https://github.com/hyperb1iss/unifly/tree/main/crates/unifly/skill/examples) templates). Sensitive material such as WireGuard private keys and IPsec pre-shared keys is **redacted** in both `get` and `create` output. An update file needs `name` and `vpn_type`, or `name`, `interface_ip`, and `public_key` for a peer, even when they do not change. One that leaves a secret or `enabled` out keeps the current value, except that a new `vpn_type` drops the old secrets and a peer's new `public_key` drops its old private key. An ID that belongs to a LAN or to another kind of VPN is refused by `update` and `delete`, and so is a create file whose `purpose` belongs to another kind. VPN deletes and `connections restart` ask for confirmation. The full walkthrough lives on the [VPN page](@/guide/vpn.md).
 
 ## Settings
 
@@ -718,7 +725,7 @@ NET_ID=$(unifly networks create --name "IoT" --vlan 30 \
 ZONE_ID=$(unifly firewall zones create --name "IoT Zone" -o plain)
 ```
 
-`sites create` is the exception: the controller returns no record to print. VPN create output has sensitive fields (private keys, PSKs) redacted, same as `get`.
+`sites create` and `system backup create` have no record to print. VPN records name the ID `_id`, and `hotspot create` prints an array. If the controller accepts a create but unifly cannot read its answer, the command warns on stderr, prints no record, and exits 0, so look for the record before you create it again. VPN create output has sensitive fields (private keys, PSKs) redacted, same as `get`.
 
 ## Offline Agent Guide
 
@@ -769,14 +776,14 @@ writes through a symlinked skill directory or file.
     --api-key <KEY>      Local or Site Manager API key (one-shot override)
     --host-id <ID>       Site Manager console to reach (env UNIFI_HOST_ID)
     --totp <CODE>        One-time MFA code for this login (env UNIFI_TOTP)
-    --demo               Sanitize PII in the TUI (env UNIFI_DEMO)
+    --demo               Hide SSIDs, MACs, public IPs, and listed names in the TUI (env UNIFI_DEMO)
     --demo-fleet         Use the synthetic offline demo fleet (env UNIFI_DEMO_FLEET)
     --demo-seed <SEED>   Demo fleet seed (env UNIFI_DEMO_SEED)
 ```
 
 The [environment variable table](@/guide/configuration.md#environment-variables) lists the variable behind each flag.
 
-`--demo` sanitizes names, addresses, and SSIDs only in the TUI. Controller and cloud commands cannot sanitize their output, so in demo mode (`--demo`, `UNIFI_DEMO=1`, or `enabled = true` under `[demo]` in the config file) without `--demo-fleet` they exit with code 5 before they connect or read credentials, rather than print real data. The error names the switch that is on; no `config set` key covers the file switch, so set `enabled = false` under `[demo]` in the file to turn it off. Combined with `--demo-fleet`, the synthetic fleet answers as usual, and `config`, `skill`, and `completions` run in demo mode too.
+`--demo` hides private details only in the TUI, as [`[demo]` in the config file](@/guide/configuration.md#redact-a-recording) sets. Controller and cloud commands cannot sanitize their output, so in demo mode (`--demo`, `UNIFI_DEMO=1`, or `enabled = true` under `[demo]` in the config file) without `--demo-fleet` they exit with code 5 before they connect or read credentials, rather than print real data. The error names the switch that is on; no `config set` key covers the file switch, so set `enabled = false` under `[demo]` in the file to turn it off. `config`, `skill`, and `completions` still run with `--demo`. With `--demo-fleet` added, the synthetic fleet answers as usual and `config` is refused.
 
 `--insecure` is tri-state: absent defers to the profile and `[defaults]`, `-k` / `--insecure` accepts self-signed certificates, and `--insecure=false` forces verification no matter what the config says. The explicit value requires the equals form (`--insecure false` does not parse). `--timeout` has no baked-in flag default; when the flag and `UNIFI_TIMEOUT` are absent, the profile's `timeout` wins, then `[defaults]`, then the built-in 30 seconds.
 
@@ -796,7 +803,7 @@ The [environment variable table](@/guide/configuration.md#environment-variables)
 | Events, stats | `events list`, `stats site`, `stats gateway`, `stats dpi`                                                                                                     |
 | Other         | `topology`, `sites list`                                                                                                                                      |
 
-Any other command exits with code 5 and a "not available in demo mode" error before it reads config or touches the network. Each run generates the fleet fresh from the seed, so names, MACs, IPs, and IDs match from one run to the next. When `UNIFI_DEMO_FLEET` turns it on rather than the flag, a note on stderr says the data is synthetic. Timestamps follow the launch time, except the `// last-seen` markers of `devices ports-export --with-clients`, which carry a fixed `2026-03-18T15:30Z` so a seed exports the same bytes on every run.
+`tui`, `skill`, and `completions` run as usual. Any other command exits with code 5 and a "not available in demo mode" error before it reads config or touches the network. Each run generates the fleet fresh from the seed, so names, MACs, IPs, and IDs match from one run to the next. When `UNIFI_DEMO_FLEET` turns it on rather than the flag, a note on stderr says the data is synthetic. Timestamps follow the launch time, except the `// last-seen` markers of `devices ports-export --with-clients`, which carry a fixed `2026-03-18T15:30Z` so a seed exports the same bytes on every run.
 
 The fleet comes with problems to diagnose: an offline access point, one with a firmware update waiting, a camera whose switch port went dark, and an unplugged second WAN. Alarms, the WAN list, events, device details, and switch ports all tell the same story, and site health flags the offline access point as a `wlan` warning. `devices ports` and `devices ports-export` (with or without `--with-clients`) show each port's VLANs, PoE, and link state in the same shape a real controller produces, and `devices port-set --dry-run` previews changes. The demo refuses writes.
 
@@ -830,17 +837,17 @@ unifly clients list -o plain | xargs -n1 unifly clients get
 
 ## Exit Codes
 
-| Code | Meaning                                                                                                                                                                                                                                                                             |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | Success. `doctor` also exits 0 with a `partial` status.                                                                                                                                                                                                                             |
-| 1    | Everything else, such as a request the controller refused (HTTP 403 included), a file that cannot be read, or an undefined profile. A read whose output cannot be written also exits 1. After a create or another write that went through, that is a warning and the exit code is 0 |
-| 2    | Usage: a bad flag or value, an ambiguous name, a config file that does not parse, or a confirmation with no terminal to ask                                                                                                                                                         |
-| 3    | Authentication: credentials are missing or were rejected                                                                                                                                                                                                                            |
-| 4    | Not found: no such record or site                                                                                                                                                                                                                                                   |
-| 5    | Unsupported: the profile's auth mode cannot run this command, or demo mode refuses it                                                                                                                                                                                               |
-| 6    | Conflict: `skill --install` will not replace a file it does not recognize                                                                                                                                                                                                           |
-| 7    | Connection failed, TLS certificate errors included                                                                                                                                                                                                                                  |
-| 8    | Timeout                                                                                                                                                                                                                                                                             |
+| Code | Meaning                                                                                                                                                                                                                                                                                                       |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | Success. `doctor` also exits 0 with a `partial` status.                                                                                                                                                                                                                                                       |
+| 1    | Everything else, such as a request the controller refused (HTTP 403 included), a file that cannot be read or lacks a required field, or an undefined profile. A read whose output cannot be written also exits 1. After a create or another write that went through, that is a warning and the exit code is 0 |
+| 2    | Usage: a bad flag or value, an ambiguous name, a config file or request file that does not parse, an unknown key in a request file, or a confirmation with no terminal to ask                                                                                                                                 |
+| 3    | Authentication: credentials are missing or were rejected                                                                                                                                                                                                                                                      |
+| 4    | Not found: no such record or site                                                                                                                                                                                                                                                                             |
+| 5    | Unsupported: the profile's auth mode cannot run this command, or demo mode refuses it                                                                                                                                                                                                                         |
+| 6    | Conflict: `skill --install` will not replace a file it does not recognize                                                                                                                                                                                                                                     |
+| 7    | Connection failed, TLS certificate errors included                                                                                                                                                                                                                                                            |
+| 8    | Timeout                                                                                                                                                                                                                                                                                                       |
 
 Errors go to stderr, so check the exit code before you trust an empty stdout. `doctor` still prints its report on stdout when it fails.
 

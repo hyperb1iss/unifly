@@ -224,7 +224,7 @@ These flags work with every command:
     --totp <CODE>        One-time MFA code
     --theme <NAME>       Color theme for this run
     --no-effects         Turn off TUI animations
-    --demo               Hide names and addresses in the TUI on a real connection
+    --demo               Hide SSIDs, MACs, public IPs, and listed names in the TUI
     --demo-fleet         Use the offline demo network instead of a controller
     --demo-seed <SEED>   Pick a different demo network
 ```
@@ -248,6 +248,20 @@ unifly config set insecure true
 {% <warning> %}
 Only use `--insecure` with controllers you trust. It disables TLS certificate verification entirely. For production, prefer a custom CA certificate.
 {% </warning> %}
+
+## Redact a Recording
+
+`unifly tui --demo` shows your real network with the private parts swapped for stand-ins. Public IPs, SSIDs, MACs, and the ISP's name are hidden from the start. Device and client names are not, because unifly cannot tell which ones say something about you. List words from them:
+
+```toml
+[demo]
+redact_names = ["alice", "smith"]  # hide every name that holds one of these words
+keep_names = ["printer"]           # but keep a name that holds one of these
+```
+
+While `redact_names` is empty, the TUI says at launch that names still show. To show something that is hidden, set `redact_ssids`, `redact_macs`, `redact_isp`, or `redact_wan_ips` to `false`. `enabled = true` redacts every session without the flag, and CLI commands that would print real data then refuse to run.
+
+To record without a real network at all, use `--demo-fleet`.
 
 ## Session Cache
 

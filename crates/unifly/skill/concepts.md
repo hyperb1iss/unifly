@@ -55,7 +55,7 @@ Keep TLS verification on and set `ca_cert` for a private CA. A profile's
 `ca_cert` overrides an inherited `defaults.insecure = true`, and
 `--insecure=false` overrides both.
 
-`unifly config set-password PROFILE` stores a password in the OS keyring. For
+`unifly config set-password PROFILE` stores the profile's API key or password in the OS keyring. For
 MFA, set the profile's `totp_command` to an argv array that prints a code, such
 as `["op", "item", "get", "UniFi", "--otp"]`; it runs at every login, without a
 shell and with a 10-second limit. A code from `UNIFI_TOTP` or `totp_env` works

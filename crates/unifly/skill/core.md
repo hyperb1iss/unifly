@@ -116,7 +116,7 @@ network: id name enabled management vlan_id subnet gateway_ip dhcp
 wifi: id name enabled security broadcast_type network_id frequencies_ghz
 zone: id name network_ids origin
 policy: id name enabled index action source destination source_summary
-  destination_summary protocol_summary connection_states ip_version
+  destination_summary protocol_summary schedule connection_states ip_version
   logging_enabled origin
 audit: source_zone destination_zone findings policy
 nat: id name enabled nat_type protocol src_address src_port dst_address

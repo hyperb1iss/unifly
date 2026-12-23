@@ -54,7 +54,7 @@ A dashboard built with `ratatui`:
 - **11 screens**: Dashboard, Devices, Clients, Networks, Firewall, Topology, Events, Stats, and WiFi in the tab bar, plus Settings and the setup wizard
 - **Data bridge**: turns `Controller` streams into TUI actions
 - **Themes**: `opaline`, with SilkCircuit as the default palette
-- **Charts**: octant characters everywhere, pixels where the terminal supports them
+- **Charts**: pixels on terminals with a graphics protocol, otherwise octant or Braille characters, whichever the terminal can draw
 - **Rendering**: a frame is drawn when something changed or an effect is running, not on a fixed rate
 
 ### Configuration

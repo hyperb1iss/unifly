@@ -15,7 +15,7 @@ unifly --demo-fleet devices get ap-dock
 
 Look for `ap-dock` in the first table. The second command shows details for that offline access point. To explore the same network in the dashboard, run `unifly tui --demo-fleet`. Press `q` to quit.
 
-Keep `--demo-fleet` on every command you want to run offline. The shorter `--demo` hides identifying information in the dashboard and **can still connect to your real network**.
+Keep `--demo-fleet` on every command you want to run offline. The shorter `--demo` is something else: it opens the dashboard on **your real network** and [hides private details](@/guide/configuration.md#redact-a-recording).
 
 ## Interactive Setup
 
