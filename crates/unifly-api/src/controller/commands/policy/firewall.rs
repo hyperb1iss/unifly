@@ -4,10 +4,31 @@ use crate::command::{
 };
 use crate::controller::{Controller, integration_site_context};
 use crate::core_error::CoreError;
-use crate::integration_types::{FirewallPolicyCreateUpdate, FirewallPolicyResponse};
+use crate::integration_types::{
+    FirewallPolicyCreateUpdate, FirewallPolicyOrdering, FirewallPolicyResponse,
+};
 use crate::model::{EntityId, FirewallAction};
 
 use super::super::{CommandContext, build_endpoint_json, require_integration, require_uuid};
+
+/// Refuse to call a reorder done when the controller answers it with the
+/// policies somewhere else. It may list policies the request did not name.
+fn ensure_ordered(
+    asked: &FirewallPolicyOrdering,
+    kept: &FirewallPolicyOrdering,
+) -> Result<(), CoreError> {
+    let same = |asked: &[uuid::Uuid], kept: &[uuid::Uuid]| {
+        kept.iter().filter(|id| asked.contains(id)).eq(asked)
+    };
+    if same(&asked.before_system_defined, &kept.before_system_defined)
+        && same(&asked.after_system_defined, &kept.after_system_defined)
+    {
+        return Ok(());
+    }
+    Err(CoreError::Rejected {
+        message: "the controller accepted the new policy order but did not apply it".into(),
+    })
+}
 
 #[allow(clippy::too_many_lines)]
 pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandResult, CoreError> {
@@ -78,12 +99,19 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
                 before_system_ids.iter().map(require_uuid).collect();
             let after: Result<Vec<uuid::Uuid>, _> =
                 after_system_ids.iter().map(require_uuid).collect();
-            let body = crate::integration_types::FirewallPolicyOrdering {
+            let body = FirewallPolicyOrdering {
                 before_system_defined: before?,
                 after_system_defined: after?,
             };
-            ic.set_firewall_policy_ordering(&sid, &source_zone_uuid, &destination_zone_uuid, &body)
+            let kept = ic
+                .set_firewall_policy_ordering(
+                    &sid,
+                    &source_zone_uuid,
+                    &destination_zone_uuid,
+                    &body,
+                )
                 .await?;
+            ensure_ordered(&body, &kept)?;
             Ok(CommandResult::Ok)
         }
         Command::CreateFirewallZone(req) => {
