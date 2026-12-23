@@ -11,18 +11,8 @@ use super::attention::Alarms;
 use super::subsystems::Health;
 use super::{
     BANDWIDTH_SCALE_PERCENTILE, BANDWIDTH_SCALE_WINDOW_SAMPLES, BANDWIDTH_TICK_COUNT,
-    BandwidthSample, DashboardScreen, LIVE_CHART_SAMPLE_INTERVAL, LIVE_CHART_WINDOW_SAMPLES,
-    MIN_BANDWIDTH_SCALE,
+    DashboardScreen, LIVE_CHART_SAMPLE_INTERVAL, LIVE_CHART_WINDOW_SAMPLES, MIN_BANDWIDTH_SCALE,
 };
-
-/// Arrivals closer together than this are one refresh reporting twice.
-const SAME_REFRESH: Duration = Duration::from_millis(500);
-/// How long a rate stays live before two refreshes have set the pace.
-const STALE_DEFAULT: Duration = Duration::from_secs(45);
-/// A rate is live for at least this long, however fast refreshes come.
-const STALE_FLOOR: Duration = Duration::from_secs(15);
-/// A rate is stale after this long, however slowly refreshes come.
-const STALE_CEILING: Duration = Duration::from_mins(3);
 
 impl DashboardScreen {
     /// Format the data age as a human-readable string for the title bar.
@@ -87,7 +77,7 @@ impl DashboardScreen {
 
     /// The pulse for a rate that just arrived and tops the ones before it.
     fn pulse_on_new_peak(&mut self) -> Option<Action> {
-        let (tx_bps, rx_bps) = self.current_bandwidth()?;
+        let (tx_bps, rx_bps) = self.wan_rate.latest()?;
         let peak = self.update_peaks(tx_bps, rx_bps);
         (peak && self.focused).then_some(Action::ChartPeak)
     }
@@ -114,46 +104,12 @@ impl DashboardScreen {
         percentile_value.max(current_value)
     }
 
-    pub(super) fn current_bandwidth(&self) -> Option<(u64, u64)> {
-        match (self.device_bandwidth, self.health_bandwidth) {
-            (Some(device), Some(health)) => {
-                if health.captured_at >= device.captured_at {
-                    Some((health.tx_bps, health.rx_bps))
-                } else {
-                    Some((device.tx_bps, device.rx_bps))
-                }
-            }
-            (Some(device), None) => Some((device.tx_bps, device.rx_bps)),
-            (None, Some(health)) => Some((health.tx_bps, health.rx_bps)),
-            (None, None) => None,
+    /// How long ago the WAN rate was last measured, when there is none now.
+    pub(super) fn bandwidth_missing_for(&self, now: Instant) -> Option<Duration> {
+        if self.live_bandwidth(now).is_some() {
+            return None;
         }
-    }
-
-    /// Record that a WAN rate was measured at `at`. Two sources report in
-    /// the same refresh, so readings a moment apart count as one, and one
-    /// seen before is no news however often its device reports.
-    fn note_bandwidth(&mut self, at: Instant) {
-        if let Some(seen) = self.bandwidth_seen_at {
-            let gap = at.saturating_duration_since(seen);
-            if gap < SAME_REFRESH {
-                return;
-            }
-            self.bandwidth_gap = Some(gap);
-        }
-        self.bandwidth_seen_at = Some(at);
-    }
-
-    /// How long ago the WAN rate was last measured, once that is long enough
-    /// that it no longer describes the link: three refreshes at the pace
-    /// they have been arriving, or at once when the controller is gone.
-    /// One failed refresh is neither: the rate it would have brought is
-    /// simply late, and the age limit catches it if more follow.
-    pub(super) fn bandwidth_stale_for(&self, now: Instant) -> Option<Duration> {
-        let age = now.duration_since(self.bandwidth_seen_at?);
-        let limit = self.bandwidth_gap.map_or(STALE_DEFAULT, |gap| {
-            (gap * 3).clamp(STALE_FLOOR, STALE_CEILING)
-        });
-        (!self.link.reachable() || age > limit).then_some(age)
+        self.wan_rate.age(now)
     }
 
     /// What the chart's title says in place of a stale rate: that the
@@ -171,12 +127,10 @@ impl DashboardScreen {
         }
     }
 
-    /// The WAN rate right now, or `None` when the last one is stale.
+    /// The WAN rate right now. One that stopped updating is not, and none
+    /// is once the controller is gone.
     pub(super) fn live_bandwidth(&self, now: Instant) -> Option<(u64, u64)> {
-        if self.bandwidth_stale_for(now).is_some() {
-            return None;
-        }
-        self.current_bandwidth()
+        self.wan_rate.live(now).filter(|_| self.link.reachable())
     }
 
     #[allow(clippy::cast_precision_loss, clippy::as_conversions)]
@@ -271,22 +225,16 @@ impl DashboardScreen {
                 self.devices_loaded = true;
                 let now = Instant::now();
                 self.last_data_update = Some(now);
-                self.device_bandwidth = self
+                let gateway = self
                     .devices
                     .iter()
-                    .find(|d| d.device_type == DeviceType::Gateway)
-                    .and_then(|gw| {
-                        let rate = gw.stats.uplink_bandwidth?;
-                        let measured = gw.stats.uplink_measured_at;
-                        Some(BandwidthSample {
-                            tx_bps: rate.tx_bytes_per_sec,
-                            rx_bps: rate.rx_bytes_per_sec,
-                            captured_at: measured.map_or(now, |at| instant_of(at, now)),
-                        })
-                    });
-                if let Some(sample) = self.device_bandwidth {
-                    self.note_bandwidth(sample.captured_at);
-                }
+                    .find(|device| device.device_type == DeviceType::Gateway);
+                self.wan_rate.take_gateway(gateway.and_then(|gateway| {
+                    let rate = gateway.stats.uplink_bandwidth?;
+                    let measured = gateway.stats.uplink_measured_at;
+                    let measured = measured.map_or(now, |at| instant_of(at, now));
+                    Some(((rate.tx_bytes_per_sec, rate.rx_bytes_per_sec), measured))
+                }));
                 return self.pulse_on_new_peak();
             }
             Action::ClientsUpdated(clients) => {
@@ -328,18 +276,9 @@ impl DashboardScreen {
                 };
                 let now = Instant::now();
                 self.last_data_update = Some(now);
-                self.health_bandwidth = health
-                    .iter()
-                    .find(|health| health.subsystem == "wan")
-                    .and_then(|wan| wan.tx_bytes_r.zip(wan.rx_bytes_r))
-                    .map(|(tx_bps, rx_bps)| BandwidthSample {
-                        tx_bps,
-                        rx_bps,
-                        captured_at: now,
-                    });
-                if self.health_bandwidth.is_some() {
-                    self.note_bandwidth(now);
-                }
+                let wan = health.iter().find(|health| health.subsystem == "wan");
+                let rate = wan.and_then(|wan| wan.tx_bytes_r.zip(wan.rx_bytes_r));
+                self.wan_rate.take_health(rate.map(|rate| (rate, now)));
                 return self.pulse_on_new_peak();
             }
             // The old report still stands: a failed read clears no problem.
@@ -360,8 +299,6 @@ fn instant_of(at: Timestamp, now: Instant) -> Instant {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     #[test]
@@ -397,36 +334,14 @@ mod tests {
         screen.focused = true;
         screen.apply_action(&Action::EventReceived(event(1)));
         screen.push_bandwidth_sample(10_000, 20_000);
-        screen.health_bandwidth = Some(BandwidthSample {
-            tx_bps: 1,
-            rx_bps: 2,
-            captured_at: Instant::now(),
-        });
+        screen.wan_rate.take_health(Some(((1, 2), Instant::now())));
 
         screen.apply_action(&Action::ControllerChanged);
 
         assert!(screen.events.is_empty());
-        assert!(screen.bandwidth_tx.is_empty() && screen.health_bandwidth.is_none());
+        assert!(screen.bandwidth_tx.is_empty() && screen.wan_rate.latest().is_none());
         assert_eq!(screen.peak_rx, 0);
         assert!(screen.focused, "focus is the app's, not the controller's");
-    }
-
-    #[test]
-    fn current_bandwidth_prefers_most_recent_sample() {
-        let mut screen = DashboardScreen::new();
-        let base = Instant::now();
-        screen.device_bandwidth = Some(BandwidthSample {
-            tx_bps: 10,
-            rx_bps: 20,
-            captured_at: base,
-        });
-        screen.health_bandwidth = Some(BandwidthSample {
-            tx_bps: 30,
-            rx_bps: 40,
-            captured_at: base + Duration::from_secs(1),
-        });
-
-        assert_eq!(screen.current_bandwidth(), Some((30, 40)));
     }
 
     #[test]
@@ -458,13 +373,10 @@ mod tests {
     #[test]
     fn focused_tick_pulses_on_new_peak_after_sampling() {
         let mut screen = DashboardScreen::new();
+        screen.apply_action(&Action::Connected);
         screen.focused = true;
         let now = Instant::now();
-        screen.device_bandwidth = Some(BandwidthSample {
-            tx_bps: 10_000,
-            rx_bps: 40_000,
-            captured_at: now,
-        });
+        screen.wan_rate.take_gateway(Some(((10_000, 40_000), now)));
 
         let action = screen.apply_action(&Action::Tick);
 
@@ -476,12 +388,9 @@ mod tests {
     #[test]
     fn chart_x_max_advances_between_samples() {
         let mut screen = DashboardScreen::new();
+        screen.apply_action(&Action::Connected);
         let now = Instant::now();
-        screen.device_bandwidth = Some(BandwidthSample {
-            tx_bps: 1,
-            rx_bps: 1,
-            captured_at: now,
-        });
+        screen.wan_rate.take_gateway(Some(((1, 1), now)));
         assert_eq!(screen.sample_bandwidth_if_due(now), Some(true));
         assert!((screen.chart_x_max(now) - 1.0).abs() < f64::EPSILON);
         let half = now + LIVE_CHART_SAMPLE_INTERVAL / 2;
@@ -508,15 +417,12 @@ mod tests {
     #[test]
     fn focused_tick_invalidates_without_new_peak() {
         let mut screen = DashboardScreen::new();
+        screen.apply_action(&Action::Connected);
         screen.focused = true;
         let now = Instant::now();
         screen.peak_tx = 100_000;
         screen.peak_rx = 100_000;
-        screen.device_bandwidth = Some(BandwidthSample {
-            tx_bps: 10_000,
-            rx_bps: 40_000,
-            captured_at: now,
-        });
+        screen.wan_rate.take_gateway(Some(((10_000, 40_000), now)));
 
         let action = screen.apply_action(&Action::Tick);
 

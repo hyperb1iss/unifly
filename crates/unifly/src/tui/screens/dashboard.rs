@@ -30,8 +30,10 @@ mod state;
 mod subsystems;
 #[cfg(test)]
 mod tests;
+mod wan_rate;
 
 use focus::Panel;
+use wan_rate::WanRate;
 
 /// How often the live traffic chart records a real sample. The controller
 /// refreshes gateway throughput about once a second (WebSocket `device:sync`)
@@ -55,13 +57,6 @@ pub(super) const MIN_BANDWIDTH_SCALE: f64 = 10_000.0;
 pub(super) const BANDWIDTH_SCALE_WINDOW_SAMPLES: usize = LIVE_CHART_WINDOW_SAMPLES;
 pub(super) const BANDWIDTH_SCALE_PERCENTILE: usize = 85;
 
-#[derive(Clone, Copy)]
-pub(super) struct BandwidthSample {
-    tx_bps: u64,
-    rx_bps: u64,
-    captured_at: Instant,
-}
-
 /// Dashboard screen state.
 pub struct DashboardScreen {
     focused: bool,
@@ -77,8 +72,7 @@ pub struct DashboardScreen {
     /// Track peak rates for chart title.
     peak_tx: u64,
     peak_rx: u64,
-    device_bandwidth: Option<BandwidthSample>,
-    health_bandwidth: Option<BandwidthSample>,
+    wan_rate: WanRate,
     /// Monotonic sample counter - x-axis value.
     sample_counter: f64,
     chart_tx_y_max: f64,
@@ -86,10 +80,6 @@ pub struct DashboardScreen {
     last_chart_sample_at: Option<Instant>,
     /// Tracks when we last received a data update (for refresh indicator).
     last_data_update: Option<Instant>,
-    /// When a WAN rate last arrived, and the gap between the two before
-    /// it: together they tell a live rate from one that stopped updating.
-    bandwidth_seen_at: Option<Instant>,
-    bandwidth_gap: Option<Duration>,
     /// The chart stopped sampling because the rate went stale.
     chart_stalled: bool,
     link: Link,
@@ -134,15 +124,12 @@ impl DashboardScreen {
             bandwidth_rx: Vec::new(),
             peak_tx: 0,
             peak_rx: 0,
-            device_bandwidth: None,
-            health_bandwidth: None,
+            wan_rate: WanRate::default(),
             sample_counter: 0.0,
             chart_tx_y_max: 0.0,
             chart_rx_y_max: 0.0,
             last_chart_sample_at: None,
             last_data_update: None,
-            bandwidth_seen_at: None,
-            bandwidth_gap: None,
             chart_stalled: false,
             link: Link::default(),
             access: None,

@@ -41,7 +41,7 @@ impl DashboardScreen {
             self.panel_title(Panel::Traffic, "WAN Traffic"),
             Span::styled("── ", dim),
         ];
-        match (self.live_bandwidth(now), self.bandwidth_stale_for(now)) {
+        match (self.live_bandwidth(now), self.bandwidth_missing_for(now)) {
             (Some((tx, rx)), _) => {
                 title.push(Span::styled(
                     format!("TX {} ↑", bytes_fmt::fmt_rate(tx)),
@@ -146,7 +146,7 @@ impl DashboardScreen {
     fn traffic_empty_text(&self) -> &'static str {
         if let Some(waiting) = self.link.waiting() {
             waiting
-        } else if self.last_data_update.is_some() && self.current_bandwidth().is_none() {
+        } else if self.last_data_update.is_some() && self.wan_rate.latest().is_none() {
             "This controller reports no WAN rate"
         } else {
             "Waiting for the first sample\u{2026}"

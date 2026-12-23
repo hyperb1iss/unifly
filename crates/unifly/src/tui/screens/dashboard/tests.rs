@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use unifly_api::{Device, DeviceState, HealthSummary};
 
+use super::DashboardScreen;
 use super::focus::tests::{client, device};
-use super::{BandwidthSample, DashboardScreen};
 use crate::tui::action::{Access, Action};
 use crate::tui::component::Component;
 use crate::tui::table::render_lines;
@@ -192,14 +192,13 @@ fn the_client_total_is_the_sum_of_its_parts() {
 #[test]
 fn a_wan_rate_that_stopped_updating_is_not_sampled_or_shown_as_live() {
     let mut screen = connected();
-    let start = Instant::now();
-    screen.device_bandwidth = Some(BandwidthSample {
-        tx_bps: 10_000,
-        rx_bps: 40_000,
-        captured_at: start,
-    });
-    screen.bandwidth_seen_at = Some(start);
-    screen.bandwidth_gap = Some(Duration::from_secs(10));
+    let first = Instant::now();
+    let start = first + Duration::from_secs(10);
+    let measure = |screen: &mut DashboardScreen, at| {
+        screen.wan_rate.take_gateway(Some(((10_000, 40_000), at)));
+    };
+    measure(&mut screen, first);
+    measure(&mut screen, start);
 
     // Within three refreshes the rate is live and sampled.
     assert!(
@@ -214,10 +213,10 @@ fn a_wan_rate_that_stopped_updating_is_not_sampled_or_shown_as_live() {
     assert!(screen.sample_bandwidth_if_due(late).is_none());
     assert_eq!(screen.bandwidth_tx.len(), 1, "no flat line is invented");
     assert_eq!(screen.live_bandwidth(late), None);
-    assert!(screen.bandwidth_stale_for(late).is_some());
+    assert!(screen.bandwidth_missing_for(late).is_some());
 
     // When rates resume the chart starts over instead of bridging the gap.
-    screen.bandwidth_seen_at = Some(late);
+    measure(&mut screen, late);
     assert!(
         screen
             .sample_bandwidth_if_due(late + Duration::from_secs(1))
@@ -246,7 +245,7 @@ fn a_gateway_that_stopped_measuring_goes_stale_while_its_record_keeps_coming() {
     );
 
     // The record is new, the rate on it two minutes old.
-    screen.bandwidth_seen_at = None;
+    let mut screen = connected();
     screen
         .update(&gateway(Some(125_000), 120))
         .expect("devices");
@@ -393,7 +392,7 @@ fn health_without_a_wan_rate_reports_none_instead_of_zero() {
         )])))
         .expect("health");
 
-    assert_eq!(screen.current_bandwidth(), None);
+    assert_eq!(screen.wan_rate.latest(), None);
     let text = draw(&screen, 120, 40);
     assert!(
         text.contains("This controller reports no WAN rate"),
