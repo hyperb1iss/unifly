@@ -72,6 +72,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   list on wide terminals and under it on narrow ones. Numbers line up.
 - Long TUI lists draw only the rows on screen, so they stay quick with
   thousands of clients or events.
+- The TUI opens on your network: it waits up to a quarter second for the first
+  data, then reveals the finished screen at 60 frames a second. It used to
+  sweep over a dim copy of it while the traffic chart popped in.
 - A key press shows on the next frame instead of up to 33 ms later.
 - The agent guide answers most questions from one page. `unifly skill` maps
   questions to commands and lists JSON field names and exit codes.
@@ -90,6 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   kitty graphics, such as Ghostty and kitty, every chart went out as megabytes
   of raw pixels. It is compressed now, about 1% of the size, which SSH feels
   most.
+- The fade between TUI screens plays every time. It used to be skipped when the
+  screen had stood still for a moment.
 - Closing the terminal window while the TUI runs no longer crashes it.
 - A TUI confirmation takes `y` only once all of it has been on screen, and
   never from a key held down since before. A long one scrolls.

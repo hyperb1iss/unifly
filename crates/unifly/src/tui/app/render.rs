@@ -50,7 +50,6 @@ impl App {
 
     fn render_layers(&mut self, frame: &mut Frame) {
         let now = Instant::now();
-        let delta = now.duration_since(self.last_frame);
         self.last_frame = now;
 
         let area = frame.area();
@@ -65,7 +64,7 @@ impl App {
                 screen.render(frame, area);
             }
             if self.effects_enabled && self.effects.is_active() {
-                self.effects.process(delta, frame.buffer_mut(), area);
+                self.effects.process(now, frame.buffer_mut(), area);
             }
             self.render_toasts(frame, area);
             self.render_overlays(frame, area, area);
@@ -103,7 +102,7 @@ impl App {
         }
 
         if self.effects_enabled && self.effects.is_active() {
-            self.effects.process(delta, frame.buffer_mut(), area);
+            self.effects.process(now, frame.buffer_mut(), area);
         }
 
         self.render_toasts(frame, content_area);

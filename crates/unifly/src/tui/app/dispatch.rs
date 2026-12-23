@@ -25,10 +25,10 @@ impl App {
 
     /// Take in what came since the last frame, and everything it leads to,
     /// right before the next one is drawn.
-    pub(super) fn take_arrivals(&mut self) -> Result<()> {
+    pub(super) fn take_arrivals(&mut self) -> Result<bool> {
         self.run_queued()?;
         if self.arrivals.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         let aim = self.aim();
         for action in std::mem::take(&mut self.arrivals) {
@@ -36,7 +36,7 @@ impl App {
         }
         self.run_queued()?;
         self.note_moved(&aim);
-        Ok(())
+        Ok(true)
     }
 
     /// Process a single action — update app state and propagate to components.

@@ -48,6 +48,9 @@ use crate::tui::terminal::Tui;
 use crate::tui::widgets::click::{Click, HitMap};
 use crate::tui::widgets::line_input::LineInput;
 
+/// Longest the launch waits for data before it draws the first frame.
+const OPENING_WAIT: Duration = Duration::from_millis(250);
+
 /// Connection status as seen by the TUI.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ConnectionStatus {
@@ -153,9 +156,11 @@ pub struct App {
     effects: EffectStack,
     /// Whether effects are enabled this session (flag + env + config).
     effects_enabled: bool,
-    /// Timestamp of the previous rendered frame, used to compute per-frame
-    /// delta time for the effect stack.
+    /// When the previous frame was drawn.
     last_frame: Instant,
+    /// Set from launch until the first frame: when to stop waiting for data
+    /// to open on.
+    opening: Option<Instant>,
     /// Whether the next render tick should draw a frame.
     needs_redraw: bool,
     /// Set while a firewall policy move is in flight.
@@ -241,6 +246,7 @@ impl App {
             effects: EffectStack::new(),
             effects_enabled,
             last_frame: Instant::now(),
+            opening: None,
             needs_redraw: true,
             policy_move: Arc::default(),
             monitor: monitor::MonitorState::default(),
@@ -313,8 +319,7 @@ impl App {
         }
 
         if self.effects_enabled {
-            self.last_frame = Instant::now();
-            self.effects.start_intro();
+            self.opening = Some(Instant::now() + OPENING_WAIT);
         }
 
         let mut events = EventReader::new(Duration::from_millis(250));
@@ -386,13 +391,13 @@ impl App {
         if crate::tui::graphics::poll_ready_charts() {
             self.needs_redraw = true;
         }
-        self.take_arrivals()?;
+        let arriving = self.take_arrivals()?;
         if let Some(notice) = self.take_update_notice() {
             self.notices.pending_release = Some(notice.message());
             *acknowledgement = Some(notice);
             self.needs_redraw = true;
         }
-        if !self.should_draw() {
+        if !self.opened(Instant::now(), arriving) || !self.should_draw() {
             return Ok(());
         }
         self.draw(tui)?;
@@ -402,6 +407,24 @@ impl App {
             pending.shown();
         }
         Ok(())
+    }
+
+    /// Whether the first frame can be drawn. The launch waits a moment for a
+    /// nearby controller, so that what it reveals is the network and not
+    /// empty panels that fill in halfway through. The first data comes in
+    /// pieces, so it is all there once nothing more is `arriving`.
+    fn opened(&mut self, now: Instant, arriving: bool) -> bool {
+        let Some(until) = self.opening else {
+            return true;
+        };
+        let loading = self.controller.is_some()
+            && (arriving || self.connection_status != ConnectionStatus::Connected);
+        if loading && now < until {
+            return false;
+        }
+        self.opening = None;
+        self.effects.start_intro();
+        true
     }
 
     fn draw(&mut self, tui: &mut Tui) -> Result<()> {
@@ -501,5 +524,34 @@ mod tests {
 
         assert!(!app.effects.is_active());
         assert!(app.should_draw());
+    }
+
+    #[test]
+    fn the_launch_waits_a_moment_for_the_network_it_opens_on() {
+        let start = Instant::now();
+        let waiting = |controller: Option<Controller>| {
+            let mut app = App::new(controller, None, true, true);
+            app.opening = Some(start + OPENING_WAIT);
+            app
+        };
+
+        let mut app = waiting(Some(Controller::new(
+            unifly_api::ControllerConfig::default(),
+        )));
+        assert!(!app.opened(start, false), "not connected yet");
+        app.connection_status = ConnectionStatus::Connected;
+        assert!(!app.opened(start, true), "the first data is still coming");
+        assert!(app.opened(start, false));
+        assert!(app.effects.is_active(), "it opens with the reveal");
+        assert!(app.opened(start, true), "it opens once");
+
+        // A controller that takes longer does not keep the screen empty.
+        let mut app = waiting(Some(Controller::new(
+            unifly_api::ControllerConfig::default(),
+        )));
+        assert!(app.opened(start + OPENING_WAIT, false));
+
+        // The setup wizard has nothing to wait for.
+        assert!(waiting(None).opened(start, false));
     }
 }
