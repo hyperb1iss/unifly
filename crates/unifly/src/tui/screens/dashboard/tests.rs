@@ -227,6 +227,51 @@ fn a_wan_rate_that_stopped_updating_is_not_sampled_or_shown_as_live() {
 }
 
 #[test]
+fn a_gateway_that_stopped_measuring_goes_stale_while_its_record_keeps_coming() {
+    let gateway = |rate: Option<u64>, secs_ago: i64| {
+        let mut gateway = Arc::unwrap_or_clone(device("gw", "00:00:00:00:00:01", "Gateway"));
+        gateway.stats.uplink_bandwidth = rate.map(|rate| unifly_api::model::Bandwidth {
+            tx_bytes_per_sec: rate,
+            rx_bytes_per_sec: rate,
+        });
+        gateway.stats.uplink_measured_at =
+            Some(jiff::Timestamp::now() - jiff::SignedDuration::from_secs(secs_ago));
+        Action::DevicesUpdated(Arc::new(vec![Arc::new(gateway)]))
+    };
+    let mut screen = connected();
+    screen.update(&gateway(Some(125_000), 0)).expect("devices");
+    assert_eq!(
+        screen.live_bandwidth(Instant::now()),
+        Some((125_000, 125_000))
+    );
+
+    // The record is new, the rate on it two minutes old.
+    screen.bandwidth_seen_at = None;
+    screen
+        .update(&gateway(Some(125_000), 120))
+        .expect("devices");
+    assert_eq!(screen.live_bandwidth(Instant::now()), None);
+    let text = draw(&screen, 120, 40);
+    assert!(text.contains("no rate for 2m"), "{text}");
+
+    // An older reading never hides that a newer one came.
+    screen.update(&gateway(Some(0), 0)).expect("devices");
+    assert_eq!(screen.live_bandwidth(Instant::now()), Some((0, 0)));
+}
+
+#[test]
+fn half_a_wan_rate_is_not_drawn_with_a_zero() {
+    let mut screen = connected();
+    screen
+        .update(&Action::HealthUpdated(Arc::new(vec![health(
+            "wan",
+            &json!({"tx_bytes_r": 125_000}),
+        )])))
+        .expect("health");
+    assert_eq!(screen.live_bandwidth(Instant::now()), None);
+}
+
+#[test]
 fn a_lost_link_marks_the_wan_rate_stale_at_once() {
     let mut screen = connected();
     screen

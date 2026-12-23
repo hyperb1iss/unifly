@@ -229,6 +229,12 @@ pub struct DeviceStats {
     pub load_average_5m: Option<f64>,
     pub load_average_15m: Option<f64>,
     pub uplink_bandwidth: Option<Bandwidth>,
+    /// When `uplink_bandwidth` was measured. Live updates can change the
+    /// rest of a device without bringing a new rate, so the rate can be
+    /// older than what stands beside it. `None` where the source does not
+    /// say.
+    #[serde(skip)]
+    pub uplink_measured_at: Option<Timestamp>,
     #[serde(serialize_with = "super::timestamp::optional")]
     pub last_heartbeat: Option<Timestamp>,
     #[serde(serialize_with = "super::timestamp::optional")]

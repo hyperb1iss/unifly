@@ -6,7 +6,9 @@ use crate::model::device::{Device, DeviceState, DeviceStats, DeviceType, UplinkM
 use crate::model::entity_id::{EntityId, MacAddress};
 use crate::session::models::{SessionDevice, SessionUplink};
 
-use super::helpers::{epoch_to_datetime, parse_ip, parse_ipv6_list, parse_iso, parse_wan_ipv6};
+use super::helpers::{
+    epoch_to_datetime, parse_ip, parse_ipv6_list, parse_iso, parse_wan_ipv6, whole_rate,
+};
 use super::interface::{
     parse_integration_ports, parse_integration_radios, parse_session_ports, parse_session_radios,
 };
@@ -301,6 +303,19 @@ pub(crate) fn pending_device_from_integration(
 pub(crate) fn device_stats_from_integration(
     resp: &integration_types::DeviceStatisticsResponse,
 ) -> DeviceStats {
+    let rate = |keys: [&str; 3]| {
+        let uplink = resp.uplink.as_ref()?;
+        keys.iter()
+            .find_map(|key| uplink.get(key))
+            .and_then(serde_json::Value::as_f64)
+            .and_then(whole_rate)
+    };
+    let tx = rate(["txRateBps", "txBytesPerSecond", "tx_bytes-r"]);
+    let rx = rate(["rxRateBps", "rxBytesPerSecond", "rx_bytes-r"]);
+    let uplink_bandwidth = tx.zip(rx).map(|(tx, rx)| Bandwidth {
+        tx_bytes_per_sec: tx,
+        rx_bytes_per_sec: rx,
+    });
     DeviceStats {
         uptime_secs: resp.uptime_sec.and_then(|u| u.try_into().ok()),
         cpu_utilization_pct: resp.cpu_utilization_pct,
@@ -310,28 +325,8 @@ pub(crate) fn device_stats_from_integration(
         load_average_15m: resp.load_average_15_min,
         last_heartbeat: resp.last_heartbeat_at.as_deref().and_then(parse_iso),
         next_heartbeat: resp.next_heartbeat_at.as_deref().and_then(parse_iso),
-        uplink_bandwidth: resp.uplink.as_ref().and_then(|u| {
-            let tx = u
-                .get("txRateBps")
-                .or_else(|| u.get("txBytesPerSecond"))
-                .or_else(|| u.get("tx_bytes-r"))
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0);
-            let rx = u
-                .get("rxRateBps")
-                .or_else(|| u.get("rxBytesPerSecond"))
-                .or_else(|| u.get("rx_bytes-r"))
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0);
-            if tx == 0 && rx == 0 {
-                None
-            } else {
-                Some(Bandwidth {
-                    tx_bytes_per_sec: tx,
-                    rx_bytes_per_sec: rx,
-                })
-            }
-        }),
+        uplink_bandwidth,
+        uplink_measured_at: uplink_bandwidth.map(|_| Timestamp::now()),
     }
 }
 

@@ -1,6 +1,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use jiff::Timestamp;
+
 use crate::tui::action::Action;
 use crate::tui::widgets::hyperchart::axis;
 use unifly_api::DeviceType;
@@ -127,19 +129,21 @@ impl DashboardScreen {
         }
     }
 
-    /// Record that a WAN rate arrived at `now`. Two sources report in the
-    /// same refresh, so arrivals a moment apart count as one.
-    fn note_bandwidth(&mut self, now: Instant) {
+    /// Record that a WAN rate was measured at `at`. Two sources report in
+    /// the same refresh, so readings a moment apart count as one, and one
+    /// seen before is no news however often its device reports.
+    fn note_bandwidth(&mut self, at: Instant) {
         if let Some(seen) = self.bandwidth_seen_at {
-            let gap = now.duration_since(seen);
-            if gap >= SAME_REFRESH {
-                self.bandwidth_gap = Some(gap);
+            let gap = at.saturating_duration_since(seen);
+            if gap < SAME_REFRESH {
+                return;
             }
+            self.bandwidth_gap = Some(gap);
         }
-        self.bandwidth_seen_at = Some(now);
+        self.bandwidth_seen_at = Some(at);
     }
 
-    /// How long ago the WAN rate last arrived, once that is long enough
+    /// How long ago the WAN rate was last measured, once that is long enough
     /// that it no longer describes the link: three refreshes at the pace
     /// they have been arriving, or at once when the controller is gone.
     /// One failed refresh is neither: the rate it would have brought is
@@ -272,17 +276,16 @@ impl DashboardScreen {
                     .iter()
                     .find(|d| d.device_type == DeviceType::Gateway)
                     .and_then(|gw| {
-                        gw.stats
-                            .uplink_bandwidth
-                            .as_ref()
-                            .map(|bw| BandwidthSample {
-                                tx_bps: bw.tx_bytes_per_sec,
-                                rx_bps: bw.rx_bytes_per_sec,
-                                captured_at: now,
-                            })
+                        let rate = gw.stats.uplink_bandwidth?;
+                        let measured = gw.stats.uplink_measured_at;
+                        Some(BandwidthSample {
+                            tx_bps: rate.tx_bytes_per_sec,
+                            rx_bps: rate.rx_bytes_per_sec,
+                            captured_at: measured.map_or(now, |at| instant_of(at, now)),
+                        })
                     });
-                if self.device_bandwidth.is_some() {
-                    self.note_bandwidth(now);
+                if let Some(sample) = self.device_bandwidth {
+                    self.note_bandwidth(sample.captured_at);
                 }
                 return self.pulse_on_new_peak();
             }
@@ -328,10 +331,10 @@ impl DashboardScreen {
                 self.health_bandwidth = health
                     .iter()
                     .find(|health| health.subsystem == "wan")
-                    .filter(|wan| wan.tx_bytes_r.is_some() || wan.rx_bytes_r.is_some())
-                    .map(|wan| BandwidthSample {
-                        tx_bps: wan.tx_bytes_r.unwrap_or(0),
-                        rx_bps: wan.rx_bytes_r.unwrap_or(0),
+                    .and_then(|wan| wan.tx_bytes_r.zip(wan.rx_bytes_r))
+                    .map(|(tx_bps, rx_bps)| BandwidthSample {
+                        tx_bps,
+                        rx_bps,
                         captured_at: now,
                     });
                 if self.health_bandwidth.is_some() {
@@ -346,6 +349,13 @@ impl DashboardScreen {
 
         None
     }
+}
+
+/// When `at` was on the clock that `now` reads, which cannot go back past
+/// the start of the machine.
+fn instant_of(at: Timestamp, now: Instant) -> Instant {
+    let age = Timestamp::now().duration_since(at).unsigned_abs();
+    now.checked_sub(age).unwrap_or(now)
 }
 
 #[cfg(test)]
