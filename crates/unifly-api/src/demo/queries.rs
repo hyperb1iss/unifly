@@ -15,7 +15,7 @@ use super::fleet::history::activity;
 use super::rng::{DemoRng, from_u64, from_usize, hash_str, hash_unit, mix, to_u64};
 use super::sim::Simulation;
 use crate::core_error::CoreError;
-use crate::model::{ClientType, Device, DpiApplication, DpiCategory, MacAddress};
+use crate::model::{Device, DpiApplication, DpiCategory, MacAddress};
 use crate::session::models::{ChannelAvailability, RogueAp};
 
 /// Total bytes behind the DPI breakdown (about a month of studio traffic).
@@ -321,95 +321,28 @@ impl Simulation {
         }]
     }
 
-    /// `system-log/client-connection` rows for one client: a stable day of
-    /// connects, roams, and disconnects, plus any roams seen live.
+    /// `system-log/client-connection` rows for one client: its history up
+    /// to launch, plus any roams seen live.
     pub(crate) fn client_roams(
         &self,
         mac: &str,
         limit: Option<u32>,
     ) -> Result<Vec<Value>, CoreError> {
         let mac = MacAddress::new(mac);
-        let client = self
-            .fleet
+        self.fleet
             .clients
             .iter()
             .chain(self.fleet.away.iter())
-            .map(|demo| &demo.client)
-            .find(|client| client.mac == mac)
+            .find(|demo| demo.client.mac == mac)
             .ok_or_else(|| CoreError::ClientNotFound {
                 identifier: mac.to_string(),
             })?;
-        if client.client_type != ClientType::Wireless {
-            return Ok(Vec::new());
-        }
-
-        // History is the past, so it draws on the whole AP inventory, not
-        // whichever APs happen to be online right now.
-        let inventory: Vec<String> = self
-            .fleet
-            .aps()
-            .iter()
-            .filter_map(|ap| ap.name.clone())
-            .collect();
-        let ssid = client
-            .wireless
-            .as_ref()
-            .and_then(|wireless| wireless.ssid.clone())
-            .unwrap_or_default();
-        let mut rng = DemoRng::new(self.fleet.seed ^ hash_str(mac.as_str()));
-        let mut at = self.fleet.anchor - SignedDuration::from_hours(22);
-        let Some(mut current) = rng.pick(&inventory).cloned() else {
-            return Ok(Vec::new());
-        };
-        let mut rows = vec![roam_row(
-            "CLIENT_CONNECTED_WIRELESS",
-            at,
-            ("", &current),
-            &mut rng,
-            &ssid,
-        )];
-        for _ in 0..rng.range(6, 14) {
-            at += SignedDuration::from_mins(i64::try_from(rng.range(20, 110)).unwrap_or(45));
-            if at >= self.fleet.anchor {
-                break;
-            }
-            let next = rng.pick(&inventory).cloned().unwrap_or_default();
-            if rng.chance(0.15) {
-                rows.push(roam_row(
-                    "CLIENT_DISCONNECTED_WIRELESS",
-                    at,
-                    (&current, ""),
-                    &mut rng,
-                    &ssid,
-                ));
-                at += SignedDuration::from_mins(i64::try_from(rng.range(5, 40)).unwrap_or(10));
-                rows.push(roam_row(
-                    "CLIENT_CONNECTED_WIRELESS",
-                    at,
-                    ("", &next),
-                    &mut rng,
-                    &ssid,
-                ));
-            } else if next != current {
-                rows.push(roam_row(
-                    "CLIENT_ROAMED",
-                    at,
-                    (&current, &next),
-                    &mut rng,
-                    &ssid,
-                ));
-            }
-            current = next;
-        }
-        rows.extend(
-            self.live_roams
-                .iter()
-                .filter(|(roamer, _)| roamer == &mac)
-                .map(|(_, row)| row.clone()),
-        );
+        let past = self.fleet.connection_logs.get(&mac).into_iter().flatten();
+        let live = self.live_roams.iter().filter(|(roamer, _)| roamer == &mac);
+        let rows: Vec<&Value> = past.chain(live.map(|(_, row)| row)).collect();
         let limit = usize::try_from(limit.unwrap_or(100)).unwrap_or(100);
         let skip = rows.len().saturating_sub(limit);
-        Ok(rows.into_iter().skip(skip).collect())
+        Ok(rows.into_iter().skip(skip).cloned().collect())
     }
 
     /// `wifiman/<ip>` live experience for a wireless client.
@@ -539,38 +472,4 @@ impl Simulation {
         }
         uplinks
     }
-}
-
-fn roam_row(
-    key: &str,
-    at: Timestamp,
-    (from, to): (&str, &str),
-    rng: &mut DemoRng,
-    ssid: &str,
-) -> Value {
-    let band = rng.choose(&["5g", "5g", "6g", "2.4g"]);
-    let channel = match band {
-        "6g" => rng.choose(&[37, 69, 101, 133]),
-        "2.4g" => rng.choose(&[1, 6, 11]),
-        _ => rng.choose(&[36, 52, 100, 149]),
-    };
-    let signal = -i64::try_from(rng.range(44, 74)).unwrap_or(60);
-    let label = match key {
-        "CLIENT_ROAMED" => "Roamed",
-        "CLIENT_DISCONNECTED_WIRELESS" => "Disconnected",
-        _ => "Connected",
-    };
-    json!({
-        "key": key,
-        "event_type": label,
-        "timestamp": at.as_millisecond(),
-        "parameters": {
-            "DEVICE_FROM": { "name": from },
-            "DEVICE_TO": { "name": to },
-            "SIGNAL_STRENGTH": { "name": signal.to_string() },
-            "RADIO_BAND": { "name": band },
-            "CHANNEL": { "name": channel.to_string() },
-            "WLAN": { "name": ssid },
-        }
-    })
 }

@@ -2,7 +2,8 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-use super::{AP_BASE, Fleet, SWITCH_BASE, ssid_for_network};
+use super::connections::{self, Moments};
+use super::{AP_BASE, Fleet, SWITCH_BASE};
 use crate::demo::catalog::{
     self, AP_FIRMWARE, APS, HOSTILE_IPS, IPS_SIGNATURES, NEIGHBOR_SSIDS, OFFLINE_AP,
     STALE_FIRMWARE_AP, UPGRADING_AP,
@@ -12,21 +13,33 @@ use crate::model::common::DataSource;
 use crate::model::{Client, ClientType, EntityId, Event, EventCategory, EventSeverity, MacAddress};
 use crate::session::models::RogueAp;
 
-/// Past events seeded into the store at connect.
+/// Past events seeded into the store at connect, besides the one with
+/// which each roaming client's current session began.
 const HISTORY_EVENTS: usize = 320;
 const WEEK_SECS: u64 = 7 * 86_400;
 
 pub(super) fn build(fleet: &mut Fleet, rng: &mut DemoRng) {
-    let mut events = Vec::with_capacity(HISTORY_EVENTS + 4);
-    while events.len() < HISTORY_EVENTS {
-        let ago = rng.range(300, WEEK_SECS);
-        let at = fleet.anchor - SignedDuration::from_secs(i64::try_from(ago).unwrap_or(600));
-        if !rng.chance(activity(at, fleet.anchor)) {
-            continue;
+    let roamers: Vec<usize> = (0..fleet.clients.len())
+        .filter(|index| fleet.clients[*index].mobile)
+        .collect();
+    let mut events = notable_events(fleet, rng);
+    let mut moments = Moments::new();
+    for _ in 0..HISTORY_EVENTS {
+        let at = loop {
+            let ago = rng.range(300, WEEK_SECS);
+            let at = fleet.anchor - SignedDuration::from_secs(i64::try_from(ago).unwrap_or(600));
+            if rng.chance(activity(at, fleet.anchor)) {
+                break at;
+            }
+        };
+        // Wi-Fi comings and goings dominate; wired links only flap now and
+        // then.
+        match rng.pick(&roamers) {
+            Some(client) if rng.chance(0.7) => moments.entry(*client).or_default().push(at),
+            _ => events.push(site_event(fleet, rng, at)),
         }
-        events.push(random_event(fleet, rng, at));
     }
-    events.extend(notable_events(fleet, rng));
+    events.extend(connections::build(fleet, rng, moments));
     events.sort_by_key(|event| event.timestamp);
     fleet.events = events;
     fleet.neighbors = neighbors(fleet, rng);
@@ -79,60 +92,19 @@ fn device_name(fleet: &Fleet, index: usize) -> String {
     fleet.devices[index].name.clone().unwrap_or_default()
 }
 
-fn random_event(fleet: &Fleet, rng: &mut DemoRng, at: Timestamp) -> Event {
-    let info = (EventCategory::Client, EventSeverity::Info);
+fn site_event(fleet: &Fleet, rng: &mut DemoRng, at: Timestamp) -> Event {
     let roll = rng.unit();
-    // Wi-Fi comings and goings dominate; wired links only flap now and then.
-    let wireless = roll < 0.70;
-    let pool: Vec<&Client> = fleet
-        .clients
-        .iter()
-        .filter(|demo| {
-            if wireless {
-                demo.mobile && demo.client.client_type == ClientType::Wireless
-            } else {
-                demo.client.client_type == ClientType::Wired
-            }
-        })
-        .map(|demo| &demo.client)
-        .collect();
-    let Some(&client) = rng.pick(&pool) else {
-        return security_event(fleet, rng, at);
-    };
-    let label = client
-        .name
-        .clone()
-        .or_else(|| client.hostname.clone())
-        .unwrap_or_else(|| client.mac.to_string());
-    let online_aps: Vec<usize> = (AP_BASE..fleet.devices.len())
-        .filter(|index| *index - AP_BASE != OFFLINE_AP)
-        .collect();
-    let (Some(&ap), Some(&other_ap)) = (rng.pick(&online_aps), rng.pick(&online_aps)) else {
-        return security_event(fleet, rng, at);
-    };
-
-    let mut event = if roll < 0.28 {
-        let ssid = client
-            .wireless
-            .as_ref()
-            .and_then(|wireless| wireless.ssid.clone())
-            .unwrap_or_else(|| ssid_for_network("studio").into());
-        let message = format!(
-            "{label} connected to \"{ssid}\" on {}",
-            device_name(fleet, ap)
-        );
-        event(rng, fleet, at, info, "EVT_WU_Connected", message)
-    } else if roll < 0.50 || (roll < 0.70 && ap == other_ap) {
-        let message = format!("{label} disconnected from {}", device_name(fleet, ap));
-        event(rng, fleet, at, info, "EVT_WU_Disconnected", message)
-    } else if roll < 0.70 {
-        let message = format!(
-            "{label} roamed from {} to {}",
-            device_name(fleet, ap),
-            device_name(fleet, other_ap)
-        );
-        event(rng, fleet, at, info, "EVT_WU_Roam", message)
-    } else if roll < 0.76 {
+    if roll < 0.20 {
+        let wired: Vec<&Client> = fleet
+            .clients
+            .iter()
+            .map(|demo| &demo.client)
+            .filter(|client| client.client_type == ClientType::Wired)
+            .collect();
+        let Some(&client) = rng.pick(&wired) else {
+            return security_event(fleet, rng, at);
+        };
+        let label = client.name.as_deref().unwrap_or(client.mac.as_str());
         let switch = client
             .uplink_device_mac
             .as_ref()
@@ -141,13 +113,15 @@ fn random_event(fleet: &Fleet, rng: &mut DemoRng, at: Timestamp) -> Event {
             .unwrap_or_default();
         let port = client.switch_port.unwrap_or(1);
         let message = format!("{label} connected to {switch} port {port}");
+        let info = (EventCategory::Client, EventSeverity::Info);
         let mut event = event(rng, fleet, at, info, "EVT_LU_Connected", message);
         event.client_mac = Some(client.mac.clone());
         event.device_mac.clone_from(&client.uplink_device_mac);
-        return event;
-    } else if roll < 0.84 {
-        return security_event(fleet, rng, at);
-    } else if roll < 0.88 {
+        event
+    } else if roll < 0.47 {
+        security_event(fleet, rng, at)
+    } else if roll < 0.60 {
+        let ap = AP_BASE + rng.index(APS.len());
         let channel = fleet.devices[ap]
             .radios
             .get(1)
@@ -160,26 +134,23 @@ fn random_event(fleet: &Fleet, rng: &mut DemoRng, at: Timestamp) -> Event {
         let kind = (EventCategory::Device, EventSeverity::Info);
         let mut event = event(rng, fleet, at, kind, "EVT_AP_ChannelChanged", message);
         event.device_mac = Some(fleet.devices[ap].mac.clone());
-        return event;
-    } else if roll < 0.91 {
+        event
+    } else if roll < 0.70 {
         let host = rng.range(50, 250);
         let message = format!("Admin crew-lead@neonharbor.example logged in from 10.40.10.{host}");
         let kind = (EventCategory::Admin, EventSeverity::Info);
-        return event(rng, fleet, at, kind, "EVT_AD_Login", message);
-    } else if roll < 0.95 {
+        event(rng, fleet, at, kind, "EVT_AD_Login", message)
+    } else if roll < 0.83 {
         let peer = rng.range(1, 4);
         let message = format!("WireGuard peer crew-laptop-0{peer} connected to Crew VPN");
         let kind = (EventCategory::Vpn, EventSeverity::Info);
-        return event(rng, fleet, at, kind, "EVT_VPN_PeerConnected", message);
+        event(rng, fleet, at, kind, "EVT_VPN_PeerConnected", message)
     } else {
         let latency = rng.range(38, 95);
         let message = format!("WAN latency rose to {latency} ms on {}", catalog::ISP_NAME);
         let kind = (EventCategory::Network, EventSeverity::Warning);
-        return event(rng, fleet, at, kind, "EVT_GW_WANLatency", message);
-    };
-    event.client_mac = Some(client.mac.clone());
-    event.device_mac = Some(fleet.devices[ap].mac.clone());
-    event
+        event(rng, fleet, at, kind, "EVT_GW_WANLatency", message)
+    }
 }
 
 /// An IPS alert or firewall drop from a documentation-range address.

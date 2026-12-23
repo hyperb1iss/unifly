@@ -5,6 +5,7 @@
 // the seed; timestamps are offsets from the anchor, so tests can pin it.
 
 pub(crate) mod clients;
+pub(crate) mod connections;
 pub(crate) mod devices;
 pub(crate) mod history;
 mod policy;
@@ -73,6 +74,8 @@ pub(crate) struct Fleet {
     /// Mobile clients that are out of range right now and may come back.
     pub away: Vec<DemoClient>,
     pub events: Vec<Event>,
+    /// What each roaming client's own log held at launch.
+    pub connection_logs: connections::ConnectionLogs,
     pub neighbors: Vec<RogueAp>,
 }
 
@@ -112,6 +115,7 @@ impl Fleet {
             clients: Vec::new(),
             away: Vec::new(),
             events: Vec::new(),
+            connection_logs: connections::ConnectionLogs::new(),
             neighbors: Vec::new(),
         };
 

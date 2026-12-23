@@ -8,7 +8,7 @@ use crate::cli::diagnosis::{Conclusion, Current, Gap, Link, Observation};
 use crate::tui::screen::ScreenId;
 use crate::tui::table::render_lines;
 
-const MAC: &str = "76:39:62:22:97:c5";
+const MAC: &str = "26:9c:cf:9d:58:55";
 
 fn report(timeline: Vec<Observation>) -> Diagnosis {
     let observed_at = Timestamp::from_second(1_800_000_000).expect("fixture timestamp");
@@ -217,7 +217,7 @@ async fn demo() -> Controller {
     controller
 }
 
-/// An app with the diagnosis of the demo's `mbp-edit-13` read and open.
+/// An app with the diagnosis of the demo's `mbp-edit-07` read and open.
 async fn open(controller: &Controller) -> App {
     let mut app = App::new(Some(controller.clone()), None, false, false);
     app.active_screen = ScreenId::Clients;
@@ -241,7 +241,7 @@ async fn redaction_reaches_every_part_of_the_view() {
     let sanitizer = Sanitizer::new(&DemoConfig {
         redact_macs: true,
         redact_ssids: true,
-        redact_names: vec!["mbp-edit-13".into(), "ap-edit".into()],
+        redact_names: vec!["mbp-edit-07".into(), "ap-render".into()],
         ..DemoConfig::default()
     });
     let mac = MacAddress::new(MAC);
@@ -260,7 +260,7 @@ async fn redaction_reaches_every_part_of_the_view() {
     let text = [text(&report, drawn), report.lines()].concat().join("\n");
     assert!(text.contains(shown.as_str()));
     assert!(text.contains("Roamed"));
-    for needle in [MAC, "mbp-edit-13", "ap-edit", "NeonHarbor"] {
+    for needle in [MAC, "mbp-edit-07", "ap-render", "NeonHarbor"] {
         assert!(!text.contains(needle), "exposed {needle} in {text}");
     }
     controller.disconnect().await;
@@ -273,11 +273,10 @@ async fn the_view_reads_in_words_and_keeps_the_app_around_it() {
     for (width, height) in [(185, 52), (118, 36), (80, 24)] {
         let text = draw(&mut app, width, height);
         for needle in [
-            "Diagnosis · mbp-edit-13",
-            "Disconnected once in the last 7 days",
-            "ap-beacon via sw-core",
-            "from ap-lounge to ap-gallery",
-            "Not known",
+            "Diagnosis · mbp-edit-07",
+            "Disconnected twice in the last 7 days",
+            "ap-atrium via sw-core",
+            "from ap-gallery to ap-loft",
             "Esc back",
             "y copy",
             "^k jump",
@@ -320,7 +319,7 @@ async fn copying_takes_the_client_in_view_and_the_palette_opens_over_it() {
 async fn a_wide_screen_keeps_the_facts_in_view_while_the_history_scrolls() {
     let controller = demo().await;
     let mut app = open(&controller).await;
-    let oldest = "from ap-lounge to ap-beacon";
+    let oldest = "from ap-atrium";
     let text = draw(&mut app, 160, 22);
     assert!(text.contains("Access point"), "{text}");
     assert!(!text.contains(oldest), "{text}");

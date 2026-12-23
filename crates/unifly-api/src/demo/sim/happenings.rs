@@ -3,11 +3,11 @@
 use std::net::IpAddr;
 
 use jiff::Timestamp;
-use serde_json::json;
 
 use super::{Delta, Pending, Simulation, client_label};
 use crate::demo::catalog::{self, AP_FIRMWARE};
 use crate::demo::fleet::clients::attach_to_ap;
+use crate::demo::fleet::connections::{self, Reading};
 use crate::demo::fleet::devices::pick_ap;
 use crate::demo::fleet::history::{event, security_event};
 use crate::demo::fleet::{DemoClient, SWITCH_BASE, lan_ip, lan_ipv6, uuid_from};
@@ -185,30 +185,13 @@ impl Simulation {
 
     fn log_roam(&mut self, client: &Client, from: &str, to: &str, now: Timestamp) {
         let wireless = client.wireless.as_ref();
-        let band = wireless
-            .and_then(|wireless| wireless.frequency_ghz)
-            .map_or("5g", |freq| {
-                if freq > 5.5 {
-                    "6g"
-                } else if freq > 4.5 {
-                    "5g"
-                } else {
-                    "2.4g"
-                }
-            });
-        let entry = json!({
-            "key": "CLIENT_ROAMED",
-            "event_type": "Roamed",
-            "timestamp": now.as_millisecond(),
-            "parameters": {
-                "DEVICE_FROM": { "name": from },
-                "DEVICE_TO": { "name": to },
-                "SIGNAL_STRENGTH": { "name": wireless.and_then(|w| w.signal_dbm).unwrap_or(-60).to_string() },
-                "RADIO_BAND": { "name": band },
-                "CHANNEL": { "name": wireless.and_then(|w| w.channel).unwrap_or(36).to_string() },
-                "WLAN": { "name": wireless.and_then(|w| w.ssid.clone()).unwrap_or_default() },
-            }
-        });
+        let reading = Reading {
+            frequency: wireless.and_then(|wireless| wireless.frequency_ghz),
+            channel: wireless.and_then(|wireless| wireless.channel),
+            signal: wireless.and_then(|wireless| wireless.signal_dbm),
+            ssid: wireless.and_then(|wireless| wireless.ssid.as_deref()),
+        };
+        let entry = connections::row(now, (Some(from), Some(to)), &reading);
         self.live_roams.push((client.mac.clone(), entry));
         if self.live_roams.len() > ROAM_LOG_CAP {
             self.live_roams.remove(0);

@@ -778,10 +778,16 @@ mod tests {
     #[tokio::test]
     async fn under_a_sanitizer_roam_history_loads_by_the_real_mac() {
         let demo = demo_fleet().await;
-        let client = wireless_client(demo.store(), None);
-        let real_mac = client.mac.to_string();
+        let store = demo.store();
+        let mobile = store
+            .clients_snapshot()
+            .iter()
+            .find(|client| client.is_guest && client.wireless.is_some())
+            .map(|client| client.mac.clone())
+            .expect("a guest, whose visits the fleet records");
+        let real_mac = mobile.to_string();
         let (mut app, sanitizer) = sanitized_app(demo, &[]);
-        let shown = sanitizer.sanitize_mac(&client.mac).to_string();
+        let shown = sanitizer.sanitize_mac(&mobile).to_string();
         assert_ne!(shown, real_mac);
 
         app.process_action(&Action::RequestWifiRoamHistory {

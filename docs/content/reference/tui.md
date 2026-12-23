@@ -266,7 +266,7 @@ The history follows the MAC on this site, even for an offline client. If a stati
 
 If a device reported an uplink failure within 30 seconds before a disconnect, the view also shows other disconnects on that device in the same interval. The timing alone cannot prove a cause.
 
-Try `unifly --demo-fleet --demo-seed 42 clients diagnose mbp-edit-13 --since 7d` for the same report in the CLI, with UTC times.
+Try `unifly --demo-fleet --demo-seed 42 clients diagnose handheld-02 --since 7d` for the same report in the CLI, with UTC times.
 
 ### Networks
 

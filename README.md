@@ -138,7 +138,7 @@ Run `unifly check-update` to compare your version with the latest stable release
 ```bash
 unifly --demo-fleet devices list
 unifly --demo-fleet devices get ap-dock
-unifly --demo-fleet --demo-seed 42 clients diagnose mbp-edit-13 --since 7d
+unifly --demo-fleet --demo-seed 42 clients diagnose handheld-02 --since 7d
 ```
 
 Look for the offline access point. Open the same network with `unifly tui --demo-fleet` and press `q` to quit. Keep `--demo-fleet` on every offline command. The shorter `--demo` hides names and addresses on a **real** connection.
