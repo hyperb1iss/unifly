@@ -36,6 +36,7 @@ pub mod scene;
 mod subcell;
 mod tiled;
 pub mod time_series;
+mod x_axis;
 
 pub use bars::{Denominator, HyperBars, Row, ValueFormat};
 pub use color::ChartGradient;

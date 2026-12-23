@@ -67,27 +67,11 @@ mod tests {
             }
         }));
 
-        assert_eq!(
-            redacted.get("enabled").and_then(serde_json::Value::as_bool),
-            Some(true)
-        );
-        assert_eq!(
-            redacted
-                .get("public_key")
-                .and_then(serde_json::Value::as_str),
-            Some("keep-me")
-        );
-        assert_eq!(
-            redacted
-                .get("x_private_key")
-                .and_then(serde_json::Value::as_str),
-            Some("***REDACTED***")
-        );
-        assert_eq!(redacted["nested"]["psk"].as_str(), Some("***REDACTED***"));
-        assert_eq!(
-            redacted["nested"]["certificatePem"].as_str(),
-            Some("***REDACTED***")
-        );
+        assert_eq!(redacted["enabled"], true);
+        assert_eq!(redacted["public_key"], "keep-me");
+        assert_eq!(redacted["x_private_key"], "***REDACTED***");
+        assert_eq!(redacted["nested"]["psk"], "***REDACTED***");
+        assert_eq!(redacted["nested"]["certificatePem"], "***REDACTED***");
     }
 
     #[test]

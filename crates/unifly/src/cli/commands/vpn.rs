@@ -1,5 +1,6 @@
 //! VPN command handlers.
 
+mod connections;
 mod render;
 
 use std::path::PathBuf;
@@ -9,9 +10,8 @@ use unifly_api::{Command as CoreCommand, Controller, EntityId};
 use crate::cli::args::{
     GlobalOpts, ListArgs, MagicSiteToSiteVpnArgs, MagicSiteToSiteVpnCommand, OutputFormat,
     RemoteAccessVpnArgs, RemoteAccessVpnCommand, SiteToSiteVpnArgs, SiteToSiteVpnCommand, VpnArgs,
-    VpnClientsArgs, VpnClientsCommand, VpnCommand, VpnConnectionsArgs, VpnConnectionsCommand,
-    VpnPeersArgs, VpnPeersCommand, VpnServersArgs, VpnServersCommand, VpnSettingsArgs,
-    VpnSettingsCommand, VpnTunnelsArgs, VpnTunnelsCommand,
+    VpnClientsArgs, VpnClientsCommand, VpnCommand, VpnPeersArgs, VpnPeersCommand, VpnServersArgs,
+    VpnServersCommand, VpnSettingsArgs, VpnSettingsCommand, VpnTunnelsArgs, VpnTunnelsCommand,
 };
 use crate::cli::error::CliError;
 use crate::cli::output;
@@ -20,10 +20,10 @@ use self::render::{
     ipsec_sa_identity, ipsec_sa_row, magic_site_to_site_vpn_config_detail,
     magic_site_to_site_vpn_config_row, openvpn_port_row, remote_access_vpn_server_detail,
     remote_access_vpn_server_row, server_detail, site_to_site_vpn_detail, site_to_site_vpn_row,
-    tunnel_detail, vpn_client_connection_detail, vpn_client_connection_row,
-    vpn_client_profile_detail, vpn_client_profile_row, vpn_health_detail, vpn_server_row,
-    vpn_setting_detail, vpn_setting_key_name, vpn_setting_patch_body, vpn_setting_row,
-    vpn_tunnel_row, wireguard_peer_detail, wireguard_peer_row, wireguard_peer_subnet_row,
+    tunnel_detail, vpn_client_profile_detail, vpn_client_profile_row, vpn_health_detail,
+    vpn_server_row, vpn_setting_detail, vpn_setting_key_name, vpn_setting_patch_body,
+    vpn_setting_row, vpn_tunnel_row, wireguard_peer_detail, wireguard_peer_row,
+    wireguard_peer_subnet_row,
 };
 
 use super::util;
@@ -93,7 +93,7 @@ pub async fn handle(
         }
         VpnCommand::Clients(clients) => handle_clients(controller, clients, global, &painter).await,
         VpnCommand::Connections(connections) => {
-            handle_connections(controller, connections, global, &painter).await
+            connections::handle(controller, connections, global, &painter).await
         }
         VpnCommand::Peers(peers) => handle_peers(controller, peers, global, &painter).await,
         VpnCommand::MagicSiteToSite(magic_site_to_site) => {
@@ -563,58 +563,6 @@ async fn handle_clients(
                 .await?;
             if !global.quiet {
                 eprintln!("VPN client deleted");
-            }
-            Ok(())
-        }
-    }
-}
-
-async fn handle_connections(
-    controller: &Controller,
-    args: VpnConnectionsArgs,
-    global: &GlobalOpts,
-    painter: &output::Painter,
-) -> Result<(), CliError> {
-    util::ensure_session_access(controller, "vpn connections").await?;
-
-    match args.command {
-        VpnConnectionsCommand::List(list) => {
-            let connections = util::apply_list_args(
-                controller.list_vpn_client_connections().await?,
-                &list,
-                global.quiet,
-            );
-            let out = output::render_list(
-                &global.output,
-                &connections,
-                |connection| vpn_client_connection_row(connection, painter),
-                |connection| connection.id.to_string(),
-            );
-            output::print_output(&out, global.quiet)?;
-            Ok(())
-        }
-        VpnConnectionsCommand::Get { id } => {
-            let connection = controller.get_vpn_client_connection(&id).await?;
-            let out = output::render_single(
-                &global.output,
-                &connection,
-                vpn_client_connection_detail,
-                |connection| connection.id.to_string(),
-            );
-            output::print_output(&out, global.quiet)?;
-            Ok(())
-        }
-        VpnConnectionsCommand::Restart { id } => {
-            if !util::confirm(&format!("Restart VPN connection {id}?"), global.yes)? {
-                return Ok(());
-            }
-            controller
-                .execute(CoreCommand::RestartVpnClientConnection {
-                    id: EntityId::Legacy(id),
-                })
-                .await?;
-            if !global.quiet {
-                eprintln!("VPN client connection restarted");
             }
             Ok(())
         }
