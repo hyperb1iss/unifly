@@ -86,7 +86,7 @@ impl DashboardScreen {
             Some(event) => spans.extend(event_spans(event, width)),
             None => spans.push(Span::styled(
                 self.no_events(),
-                Style::default().fg(theme::border_unfocused()),
+                Style::default().fg(theme::text_muted()),
             )),
         }
         frame.render_widget(Paragraph::new(Line::from(spans)), area);

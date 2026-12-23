@@ -61,7 +61,7 @@ impl StatsScreen {
             ),
             Span::styled(
                 format!("  Peak {} ", bytes_fmt::fmt_rate(peak)),
-                Style::default().fg(theme::border_unfocused()),
+                Style::default().fg(theme::text_muted()),
             ),
         ]);
 

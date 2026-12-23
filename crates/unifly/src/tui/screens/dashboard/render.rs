@@ -38,7 +38,7 @@ impl DashboardScreen {
             Span::styled(" UniFi Dashboard ", theme::title_style()),
             Span::styled(
                 format!(" [{refresh_str}] "),
-                Style::default().fg(theme::border_unfocused()),
+                Style::default().fg(theme::text_muted()),
             ),
         ];
         match self.active_alarms {
@@ -176,7 +176,7 @@ impl DashboardScreen {
 pub(super) fn muted_line(text: &str) -> Line<'static> {
     Line::from(Span::styled(
         format!(" {text}"),
-        Style::default().fg(theme::border_unfocused()),
+        Style::default().fg(theme::text_muted()),
     ))
 }
 

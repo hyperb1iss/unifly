@@ -38,7 +38,7 @@ impl DashboardScreen {
             Some("ok") => ("ok", theme::success()),
             Some("warn" | "warning") => ("warn", theme::warning()),
             Some("error") => ("err", theme::error()),
-            _ => ("─", theme::border_unfocused()),
+            _ => ("─", theme::text_muted()),
         }
     }
 

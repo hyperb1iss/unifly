@@ -349,7 +349,7 @@ fn render_table_row(is_selected: bool, client: &Client, cells: ClientCells) -> R
         .wireless
         .as_ref()
         .and_then(|wireless| wireless.signal_dbm);
-    let (signal, signal_color) = signal_dbm.map_or(("····", theme::border_unfocused()), |dbm| {
+    let (signal, signal_color) = signal_dbm.map_or(("····", theme::text_muted()), |dbm| {
         if dbm >= -50 {
             ("▂▄▆█", theme::success())
         } else if dbm >= -60 {

@@ -120,7 +120,7 @@ impl DashboardScreen {
             .flatten();
 
         let header = Style::default()
-            .fg(theme::border_unfocused())
+            .fg(theme::text_muted())
             .add_modifier(Modifier::BOLD);
         let mut hdr = vec![
             Span::styled(format!(" {:<name_width$}", "AP"), header),
@@ -163,13 +163,13 @@ impl DashboardScreen {
                 }
                 None => spans.push(Span::styled(
                     format!("{:>exp_col$}", "─"),
-                    Style::default().fg(theme::border_unfocused()),
+                    Style::default().fg(theme::text_muted()),
                 )),
             }
             if let Some(form) = form {
                 spans.push(Span::styled(
                     format!(" {}", channels(ap, form)),
-                    Style::default().fg(theme::border_unfocused()),
+                    Style::default().fg(theme::text_muted()),
                 ));
             }
 
