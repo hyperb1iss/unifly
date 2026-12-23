@@ -354,6 +354,56 @@ mod tests {
         bridge.await.expect("bridge task");
     }
 
+    /// A voucher's code is a way onto the network. A redacting session gets
+    /// neither the ones there at the start nor one made later.
+    #[tokio::test]
+    async fn a_redacting_session_never_receives_a_voucher_code() {
+        let controller = Controller::demo(unifly_api::DemoFleetOptions::default());
+        let sanitizer = Arc::new(Sanitizer::new(&crate::config::DemoConfig::default()));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let cancel = CancellationToken::new();
+        let bridge = tokio::spawn(Box::pin(spawn_data_bridge(
+            controller.clone(),
+            tx,
+            cancel.clone(),
+            Some(sanitizer),
+        )));
+        let mut listed = async |count: usize| loop {
+            let action = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+                .await
+                .expect("the vouchers arrive")
+                .expect("the bridge is still running");
+            if let Action::VouchersUpdated(vouchers) = action
+                && vouchers.len() == count
+            {
+                return vouchers;
+            }
+        };
+
+        let first = listed(12).await;
+        let made = unifly_api::Command::CreateVouchers(unifly_api::CreateVouchersRequest {
+            count: 1,
+            name: None,
+            time_limit_minutes: Some(60),
+            data_usage_limit_mb: None,
+            rx_rate_limit_kbps: None,
+            tx_rate_limit_kbps: None,
+            authorized_guest_limit: None,
+        });
+        controller.execute(made).await.expect("create");
+        controller.refresh_vouchers().await.expect("refresh");
+        let later = listed(13).await;
+
+        let real = controller.vouchers_snapshot();
+        assert_eq!(real.len(), 13);
+        for shown in first.iter().chain(later.iter()) {
+            assert!(real.iter().all(|held| held.code != shown.code));
+        }
+
+        cancel.cancel();
+        bridge.await.expect("bridge task");
+    }
+
     #[tokio::test]
     async fn bridge_exits_before_connecting_when_already_cancelled() {
         // Loopback port 1 so a regression fails on a refused local connect
