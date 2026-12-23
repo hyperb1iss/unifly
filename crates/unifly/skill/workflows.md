@@ -54,10 +54,11 @@ jq -r 'map(select(.client_type == "Wireless")) | group_by(.wireless.ssid)[] |
 # Wireless clients per AP, by name
 jq -r --slurpfile d devices.json '($d[0] | map({(.mac): .name}) | add) as $ap |
   map(select(.client_type == "Wireless")) | group_by(.uplink_device_mac)[] |
-  "\(length)\t\($ap[.[0].uplink_device_mac] // "unknown")"' clients.json
+  "\(length)\t\($ap[.[0].uplink_device_mac // ""] // "unknown")"' clients.json
 
 # Weak clients on 2.4 GHz
-jq -r '.[] | select(.wireless.frequency_ghz == 2.4 and .wireless.signal_dbm < -67) |
+jq -r '.[] | select(.wireless.frequency_ghz == 2.4) |
+  select(.wireless.signal_dbm != null and .wireless.signal_dbm < -67) |
   [.name // .hostname // .mac, .wireless.ssid, .wireless.signal_dbm] | @tsv' \
   clients.json
 
@@ -79,7 +80,7 @@ Check `os_name`, `device_class`, and whether the SSID broadcasts 5 GHz.
 ```bash
 # Which zone each network is in
 jq -r --slurpfile z zones.json '($z[0] | map({(.id): .name}) | add) as $zone |
-  .[] | [.name, .vlan_id, .subnet, $zone[.firewall_zone_id] // "none",
+  .[] | [.name, .vlan_id, .subnet, $zone[.firewall_zone_id // ""] // "none",
   .isolation_enabled] | @tsv' networks.json
 
 # Both directions between the two zones, in evaluation order
@@ -105,11 +106,11 @@ jq -r --slurpfile c clients.json '($c[0] | map(select(.ip) |
   {(.ip): (.name // .hostname // .mac)}) | add) as $host | .[] |
   select(.nat_type == "Destination") | [.enabled, .name, .protocol, .dst_port,
   .translated_address, .translated_port,
-  $host[.translated_address] // "not connected"] | @tsv' nat.json
+  $host[.translated_address // ""] // "not connected"] | @tsv' nat.json
 ```
 
 An enabled forward needs a firewall policy that admits it, so report both halves.
-Add `vpn servers list -o json` and `vpn remote-access list -o json`
+Add `vpn servers --all -o json` and `vpn remote-access list --all -o json`
 for VPN endpoints, and check inbound IPv6 for clients with public addresses. State
 what these reads do not cover: UPnP mappings, forwards the NAT list lacks, and
 tunnels that a host opens itself.

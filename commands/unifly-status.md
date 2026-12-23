@@ -23,4 +23,4 @@ configured default. Change nothing.
 Lead with one sentence: healthy, or what is wrong. Then list each fault with its
 start time, evidence, and effect, worst first. Give device counts by state, the
 client count, and WAN state in one line. End with the checks that could not run.
-If the output says demo mode, say the data is fictional.
+If a note on stderr says the data is synthetic, say so.

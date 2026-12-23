@@ -64,14 +64,14 @@ What we know about undocumented routes, for anyone working on the items above. M
 
 ### Classic routes
 
-| Route                          | Status on 10.6.109                                                                            | What unifly does                                                   |
-| ------------------------------ | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `GET stat/event`               | 404, also on 10.2.105 and 10.6.106                                                            | Reads `system-log/all`, and uses this route when that one is a 404 |
-| `GET stat/alarm`               | 404                                                                                           | Reads `system-log/critical`, with the same fallback                |
-| `GET stat/report/*`            | Works. [Reported empty on Network 11](https://github.com/sirkirby/unifi-mcp/issues/926)       | Asks `stats/source`, then reads `stats/series` on Network 11       |
-| `GET stat/device`              | Works. [Reported to lose `stat` on 11.0.81](https://github.com/unpoller/unpoller/issues/1104) | Does not read `stat`                                               |
-| `GET stat/ips/event`           | Reported 404                                                                                  | Does not call it                                                   |
-| `GET stat/sta`, `stat/sysinfo` | Work                                                                                          | Reads them                                                         |
+| Route                          | Status on 10.6.109                                                                            | What unifly does                                                                      |
+| ------------------------------ | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `GET stat/event`               | 404, also on 10.2.105 and 10.6.106                                                            | Reads `system-log/all`, and pages this route by `POST` when that one is a 404         |
+| `GET stat/alarm`               | 404                                                                                           | Reads `system-log/critical`, with the same fallback                                   |
+| `GET stat/report/*`            | Works. [Reported empty on Network 11](https://github.com/sirkirby/unifi-mcp/issues/926)       | Asks `stats/source`, then reads `stats/series` on Network 11, or this route by `POST` |
+| `GET stat/device`              | Works. [Reported to lose `stat` on 11.0.81](https://github.com/unpoller/unpoller/issues/1104) | Does not read `stat`                                                                  |
+| `GET stat/ips/event`           | Reported 404                                                                                  | Does not call it                                                                      |
+| `GET stat/sta`, `stat/sysinfo` | Work                                                                                          | Reads them                                                                            |
 
 ### System log
 

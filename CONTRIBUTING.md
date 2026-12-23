@@ -150,17 +150,16 @@ Connection defaults are overridable via `UNIFLY_E2E_URL`, `UNIFLY_E2E_USERNAME`,
 
 The suite has two lanes. The session lane authenticates with username and password and runs on every e2e invocation against the simulation controller. The Integration lane (tests named `integration_profile_*`) exercises the modern Integration API (REST, `X-API-KEY`). It lists DNS policies, firewall policies and zones, networks (plus one `networks get`), Wi-Fi broadcasts, ACL rules, and traffic lists, and runs create/delete round trips for a DNS A record and a firewall policy with a destination port range. It runs only when `UNIFLY_E2E_API_KEY` carries a key and skips otherwise (the key reaches the CLI through the profile's `api_key_env`, so it never lands on disk).
 
-The simulation image cannot provision an Integration key by script. The controller ships the full Integration surface (`/integration/v1/`), but key authentication resolves through the UniFi OS account subsystem rather than the Network application's local store, and the bare `jacobalberty/unifi` image has no UniFi OS layer. A session login exposes no key-creation endpoint, and seeding the controller's Mongo `api_key` collection directly does not yield a key the Integration filter accepts. To run the Integration lane, mint a key in a real UniFi OS console (Control Plane, Integrations) and run only that lane, since the session tests assert simulation-mode state and toggle site settings:
+The simulation image cannot provision an Integration key by script. The controller ships the full Integration surface (`/integration/v1/`), but key authentication resolves through the UniFi OS account subsystem rather than the Network application's local store, and the bare `jacobalberty/unifi` image has no UniFi OS layer. A session login exposes no key-creation endpoint, and seeding the controller's Mongo `api_key` collection directly does not yield a key the Integration filter accepts. To run the Integration lane, use a disposable UniFi OS console, such as the [validation lab](#network-11-validation-lab) below, never the one your network depends on. The lane writes to the live site: it creates DNS records (`e2e-*.unifly.test`) and an enabled firewall policy (`e2e-fwp-*`) that allows TCP ports 8000 to 9000 between two zones, Internal to External where they exist. It deletes them again, and starts by deleting every record that matches those prefixes. A run that is interrupted leaves its policy in place until the next one. It also accepts any TLS certificate.
+
+Mint a key in the console (Control Plane, Integrations), name the test site, and run only this lane, since the session tests assert simulation-mode state and toggle site settings:
 
 ```bash
-UNIFLY_E2E_URL=https://<console> UNIFLY_E2E_API_KEY=<key> \
+UNIFLY_E2E_URL=https://<console> UNIFLY_E2E_API_KEY=<key> UNIFLY_E2E_INTEGRATION_SITE=<test-site> \
   cargo test -p unifly --features e2e --test e2e_test -- --test-threads=1 integration_profile
 ```
 
-The Integration lane can target a different site with
-`UNIFLY_E2E_INTEGRATION_SITE`; otherwise it uses `UNIFLY_E2E_SITE`.
-
-The round trips create and then delete their own records (DNS domains `e2e-*.unifly.test`, firewall policies `e2e-fwp-*`), and each one sweeps leftovers matching its prefix before creating, so an aborted run is reclaimed on the next one.
+Without `UNIFLY_E2E_INTEGRATION_SITE` the lane uses `UNIFLY_E2E_SITE`, and `default` without that.
 
 ### Network 11 Validation Lab
 

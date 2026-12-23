@@ -132,7 +132,7 @@ Commit the export to git and re-export on a schedule to catch moved cables, swap
 
 ```bash
 mkdir -p ports
-unifly devices ports-export <SWITCH> --with-clients \
+unifly devices ports-export <SWITCH> --all --with-clients \
   | sed -E 's|// last-seen [^ ]+ |// occupant: |' > ports/<SWITCH>.jsonc
 git diff ports/<SWITCH>.jsonc
 ```

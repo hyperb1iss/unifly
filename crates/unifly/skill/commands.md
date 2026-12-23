@@ -12,10 +12,11 @@ from `unifly skill examples`. Put the whole request in the file or in inline
 flags: a request flag beside `-F` exits 2. `--dry-run` and `--after-system` still
 work with a file.
 
-Unknown keys are rejected for switch ports, firewall policies, ACL rules, and
-network updates. Creating a network, zone, WiFi broadcast, NAT rule, DNS record,
-or traffic list ignores them, so a misspelled optional key is lost without an
-error. Read the created record back.
+Unknown keys are rejected by name, so a misspelled one never passes. VPN payloads
+are the exception: they send extra keys on to the controller, because its VPN
+records differ by type. Read a VPN record back after a write. An update file
+holds only what changes, and a create-only key such as `record_type` on
+`dns update` is rejected there.
 
 These prompt, and exit 2 without a terminal unless you pass `--yes`:
 
@@ -31,15 +32,24 @@ Everything else runs at once, including `clients block` and `kick`,
 `networks update`, `wifi update`, `settings set`, every `reorder`, and raw `api`
 writes.
 
-Get commands, device commands, and network `update`, `delete`, and `refs` accept
-names. Other `update` and `delete` commands take the ID.
+Most get commands, device commands, and network `update`, `delete`, and `refs`
+accept names. Other `update` and `delete` commands take the ID, and so do
+`vpn servers get`, `vpn tunnels get`, `mc-lag-domains get`, and the VPN records
+that need Session.
+
+Creates print the new record, and `-o json | jq -r .id` captures its ID. The
+exceptions: VPN records call it `_id`, vouchers come as an array, and
+`sites create` and `system backup create` have no record to print. `-o plain`
+prints the bare ID of all that have one.
 
 ## Devices and switch ports
 
 Transport decides which profiles can run a device command:
 
-- `adopt`, `restart`, and `locate` use the Integration API when the profile has
-  it, otherwise Session. A failure is not retried on the other path.
+- `adopt` and `restart` use the Integration API when the profile has it,
+  otherwise Session. A failure is not retried on the other path.
+- `locate` uses Session when the profile has it. The Integration API documents no
+  locate action, so expect a cloud profile to be refused.
 - `remove` and `port-cycle` need the Integration API.
 - `upgrade`, `provision`, `speedtest`, `ports`, `ports-export`, and `port-set`
   need Session HTTP.
@@ -70,13 +80,14 @@ comparable with `git diff`.
 ## Clients and WiFi diagnostics
 
 `block`, `unblock`, and `kick` go over Session HTTP whenever the profile has it.
-Integration-only access can act only on clients that are connected now. Those
-three, `forget`, `set-ip`, and `remove-ip` take a MAC, while `authorize` and
+Integration-only access can act only on clients that are connected now, and
+Network 11 documents no such action there, so expect a refusal. Those three, `forget`, `set-ip`, and `remove-ip` take a MAC, while `authorize` and
 `unauthorize` take the client's ID. `-o plain` prints IDs, so read `mac` from
 JSON.
 
-`diagnose`, `roams`, `wifi`, reservations, `forget`, and guest authorization
-need Session HTTP. For a client that is offline, pass its MAC to `diagnose` or
+`roams`, `wifi`, reservations, `forget`, and guest authorization need Session
+HTTP. `diagnose` also answers without it, from the current connection alone, and
+lists what it could not read under `unavailable_sources`. For a client that is offline, pass its MAC to `diagnose` or
 `roams`; `wifi` needs an IPv4 address or a connected client. `roams` returns 50
 events by default, and each row nests its details, for example
 `.parameters.DEVICE_FROM.name`, with `timestamp` in epoch milliseconds.
@@ -146,14 +157,18 @@ policy, its default verdict is unknown: say so rather than assume one.
 - Group flags such as `--dst-port-group` take group names, but groups live in the
   Session API, so they need Session access on top of Integration.
 - `--after-system` on create moves the new policy in a second request. If that
-  fails, the policy exists in the wrong half; the error prints its ID.
+  fails, the command exits 1 and names the policy, which now sits ahead of the
+  system rules. Do not create it again: move it with `policies reorder`.
 
 `firewall zones refs` and `traffic-lists refs` accept names and search firewall
 policies only, disabled ones included.
 
 NAT needs Session HTTP. `--name` and `--description` set the same label, so pass
-one. A forward does not prove the traffic is admitted: look for a firewall policy
-that allows it.
+one. `interface_id` ties a rule to a network: the WAN a forward comes in on, or
+the one masqueraded traffic leaves by. Without it the rule names no interface.
+It takes the ID an existing rule on that WAN shows, or a network's `_id` from
+`unifly api api/s/SITE/rest/networkconf` (`purpose` is `wan`). A forward does not
+prove the traffic is admitted: look for a firewall policy that allows it.
 
 In an `acl` rule, an endpoint you omit matches any address. Selectors take
 network UUIDs or IPv4 addresses and CIDRs, never zone IDs, and ports are single
@@ -211,14 +226,15 @@ from `admin list`.
 ## VPN
 
 `vpn servers` and `vpn tunnels` are read-only Integration inventories that list
-when run bare; they have no `list` subcommand. All other VPN commands need
+when run bare or with `list`. All other VPN commands need
 Session HTTP and use Session IDs, so an ID from one group does not work in the
 other. Magic site-to-site is read-only.
 
 Output redacts keys to `***REDACTED***` and nests controller fields under
-`fields`. A write that still holds the placeholder is refused and names the field:
-leave it out or supply the real secret. Peer `get` and writes need the server ID; `peers list` can omit
-it. `remote-access download-config` writes credentials to disk.
+`fields`. A write that still holds the placeholder is refused and names the field.
+Leave a secret out of an update and unifly sends the live one back, so it stays;
+an empty string removes it. Peer `get` and writes need the server ID; `peers list`
+can omit it. `remote-access download-config` writes credentials to disk.
 
 ## Site settings
 

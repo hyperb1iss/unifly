@@ -187,7 +187,7 @@ The [Authentication guide](https://hyperb1iss.github.io/unifly/guide/authenticat
 
 ## 💻 CLI
 
-Tables for people, JSON and plain IDs for scripts, and names that resolve wherever an ID would go:
+Tables for people, JSON and plain IDs for scripts, and names that resolve in place of most IDs:
 
 <p align="center">
   <img src="docs/images/cli-pipeline.png" alt="unifly CLI in a terminal: a devices table, clients per SSID from JSON piped through jq, enabled firewall policies, and a recent events table" width="900">
@@ -248,7 +248,8 @@ depend on the zone or list.
 Most resource groups support `list` and `get`; some also expose `create`, `update`, `delete`, `patch`, or specialized actions. Run `unifly <command> --help` for details.
 
 Cloud note: `unifly cloud ...` talks directly to Site Manager and does not
-require a controller connection. Session-only commands such as `events watch`
+require a controller connection, except `cloud switch`, which looks the site up
+on the console. Session-only commands such as `events watch`
 still need direct Session API access.
 
 ### Everyday Flags
@@ -261,7 +262,7 @@ unifly devices list --all               # Lists stop at 25 rows unless you ask f
 unifly networks delete lab --yes        # Skip the confirmation prompt
 ```
 
-Deletes and commands that interrupt devices ask first. `--yes` (`-y`) skips the question, and scripts need it.
+Deletes, restarts, and firmware upgrades ask first. `--yes` (`-y`) skips the question, and scripts need it. Other writes apply at once, a port or VLAN change included, so preview with `--dry-run` where a command has it. The [full list](https://hyperb1iss.github.io/unifly/reference/cli/#confirmation-prompts) says which is which.
 
 Every command takes `--help`. The [Configuration guide](https://hyperb1iss.github.io/unifly/guide/configuration/) lists all global flags and environment variables, and the [Installation guide](https://hyperb1iss.github.io/unifly/guide/installation/#shell-completions) sets up completions for Bash, Zsh, Fish, and PowerShell.
 

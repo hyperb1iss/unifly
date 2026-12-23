@@ -306,8 +306,7 @@ that borrows from the domain model. Single records call
 connection variables use the `UNIFI_` prefix. Use `UNIFLY_THEME` for the
 TUI theme and `UNIFLY_NO_UPDATE_CHECK=1` to disable automatic release checks.
 
-Hidden/undocumented flag: `--totp` (with `UNIFI_TOTP` env). Not in `--help`
-but functional. Used for MFA controllers and 1Password CLI integration via
+`--totp` (with `UNIFI_TOTP` env) is used for MFA controllers and 1Password CLI integration via
 `totp_env` in config. `totp_env` names an env var read once at startup, so
 both give a single-use code that serves only the first login. The
 profile's `totp_command` (argv array, no shell, 10 s timeout, see
@@ -346,7 +345,11 @@ crates/unifly/src/tui/
   data_bridge.rs             # Controller streams -> Actions
   app.rs / app/              # top-level App state + run loop
     navigation.rs            #  key, paste, and mouse routing
-    render.rs                #  chrome, overlays, GLOBAL_KEYS / FORM_KEYS
+    render.rs                #  chrome: tab bar and status bar
+    overlays.rs              #  help, notifications, dialogs, GLOBAL_KEYS /
+                             #  FORM_KEYS
+    palette.rs, palette/     #  the Ctrl+k palette and its index
+    clipboard.rs             #  y / Y copies
     notify.rs                #  toasts and the notification history
     commands.rs              #  confirm, run_command, spawn_op
     dispatch.rs              #  App-level action handling
@@ -380,7 +383,8 @@ from screens.
 `Ctrl+c` (quit) and `Ctrl+l` (repaint) from every state; the client diagnosis
 panel, which takes every key while open; `F1` help (not over a confirm or a
 prompt); an open confirm dialog; an open prompt; the help and notification
-overlays; Setup and Settings, which take every remaining key; the search bar;
+overlays; the theme picker and the palette; Setup and Settings, which take
+every remaining key; the search bar;
 the About overlay; `Ctrl+r` (not while the screen captures input, since a
 refresh could swap the record a form is editing); the active screen; and last
 the global keys (`handle_global_key_event`). A screen sees a key before the
@@ -831,14 +835,17 @@ Check them by hand only when bumping the version outside `release.yml`.
   `***REDACTED***` (`***` in the settings table).
   `session_queries/unredacted.rs` refuses a write that still holds one; call
   it from any new write that sends a body the user may have copied from a
-  read.
+  read. An update that leaves a secret out keeps the live one
+  (`keep_omitted_secrets` in `controller/commands/vpn.rs`), since the user
+  has no way to send it back.
 - **Request files refuse unknown keys.** Create and update requests carry
   `deny_unknown_fields`, so a typo fails instead of vanishing. The VPN
   requests are the exception: they pass extra fields to the controller.
 - **Create commands print the created entity on stdout** in the selected
   `--output` format: `-o plain` emits the bare ID, `-o json | jq -r .id`
   is the capture idiom. The confirmation message goes to stderr.
-  `sites create` prints nothing (the controller returns no record). VPN
+  `sites create` and `system backup create` have no record to print, VPN
+  records name the ID `_id`, and `hotspot create` prints an array. VPN
   create responses pass through session-query redaction, so generated
   private keys and PSKs stay off stdout. A response that cannot be
   rendered warns on stderr and still exits zero; the create succeeded,
@@ -899,9 +906,9 @@ Check them by hand only when bumping the version outside `release.yml`.
   request breaks creation on Network 11. The CLI accepts `--name` or its
   `--description` alias, not both.
 - **`clients roams` and `clients wifi`** accept any client identifier
-  (name, hostname, IP, or MAC). Resolution uses the in-memory snapshot,
-  so the client must appear in `clients list`. `roams` resolves to MAC;
-  `wifi` resolves to IP.
+  (name, hostname, IP, or MAC). Names resolve against the in-memory
+  snapshot, so that client must appear in `clients list`. For an offline
+  client pass the MAC to `roams`, or the IPv4 address to `wifi`.
 - **`wifi neighbors`** defaults to 25 results. Use `--all` or `--limit N`
   to see more.
 - **`devices ports / ports-export / port-set`** are the switch port

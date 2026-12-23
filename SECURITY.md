@@ -37,8 +37,9 @@ with you once a fix is available.
 unifly is a CLI and TUI that communicates with UniFi Network controllers over HTTPS and manages
 network infrastructure. The primary security considerations include:
 
-- **Credential handling:** API keys and passwords are stored in the OS keyring, or in
-  `config.toml` if you choose plaintext. Session cookies are cached on disk in `~/.cache/unifly/`
+- **Credential handling:** API keys and passwords are stored in the OS keyring. They go into
+  `config.toml` as plaintext if you choose that, or if the TUI cannot reach a keyring, which it
+  reports when it saves. Session cookies are cached on disk in `~/.cache/unifly/`
   (the local app data directory on Windows)
 - **TLS communication:** connections to controllers support custom CA certificates and an
   explicit "accept invalid" mode for self-signed certs

@@ -162,7 +162,9 @@ the credentials in themselves.
 
 1. Read the record and note its ID and current values.
 2. Preview with `--dry-run -o json` where the command has it. Elsewhere, show
-   the user the exact command or payload and what it replaces.
+   the user the exact command or payload and what it replaces. Write
+   `<passphrase>` or the like for a secret, there and in reports, and pass real
+   ones in a file only you and the user can read, not as a flag.
 3. Apply only what the user authorized. `--yes` skips the CLI's prompt; it does
    not grant permission. Complex payloads go in `-F FILE`, and `list` output is
    not a valid write payload.
@@ -170,13 +172,13 @@ the credentials in themselves.
    timeout or an unclear failure, read before retrying, because a second create
    makes a duplicate.
 
-Creates print the new record on stdout, so `-o plain` captures its ID.
+Creates print the new record on stdout, so `-o plain` captures its ID. Backups and
+sites print none: list afterward.
 
 ## Demo fleet
 
 `unifly --demo-fleet COMMAND` answers from a synthetic, offline network: a safe
 place to try a read or a filter. Commands it cannot answer exit 5 with "not
-available in demo mode". If you see that without passing the flag,
-`UNIFI_DEMO_FLEET` is set, and the user needs to hear that the data is
-fictional. The separate `--demo` flag redacts a real network in the TUI; it
+available in demo mode". When `UNIFI_DEMO_FLEET` turns it on, a note on stderr
+says the data is synthetic: tell the user that this is not their network. The separate `--demo` flag redacts a real network in the TUI; it
 does not make a command safe or offline.

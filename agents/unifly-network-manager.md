@@ -26,6 +26,8 @@ the current state, preview it where the command supports `--dry-run`, apply exac
 what was asked, and read the result back. `--yes` skips a prompt; it does not extend
 what you were allowed to do, and many writes never prompt at all. When the task asks
 only for a plan, return the preview and the exact command instead of running it.
+Never repeat a passphrase, key, or token in a command, a payload, or your report:
+name the field and write a placeholder.
 
 Save large lists to a temporary file and query them with jq.
 
@@ -34,5 +36,5 @@ Return:
 1. The answer or outcome, in one or two sentences.
 2. The evidence: values, times, and the commands that produced them.
 3. For a change, the state before and after, and how to undo it.
-4. What you could not check, and why. A failed read means unknown. If the output came
-   from the demo fleet, say that it is not the user's network.
+4. What you could not check, and why. A failed read means unknown. If a note on
+   stderr says the data is synthetic, say that it is not the user's network.

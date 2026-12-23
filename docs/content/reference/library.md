@@ -145,14 +145,13 @@ Send a `Command` through `execute`. It fails with `CoreError::ControllerDisconne
 ```rust
 use unifly_api::{Command, Controller, CoreError, MacAddress};
 
-async fn flash_led(controller: &Controller, mac: &str) -> Result<(), CoreError> {
+async fn block(controller: &Controller, mac: &str) -> Result<(), CoreError> {
     controller
-        .execute(Command::LocateDevice {
+        .execute(Command::BlockClient {
             mac: MacAddress::new(mac),
-            enable: true,
         })
         .await?;
-    // The store shows a change after the next refresh. Ask for one now:
+    // The store shows the client as blocked after the next refresh. Ask for one now:
     controller.full_refresh().await
 }
 ```
@@ -200,7 +199,7 @@ A `Controller` can connect in four ways:
 | `connect_lightweight()` | Nothing               | The same; the store stays empty until the first refresh             |
 | `Controller::oneshot()` | Everything            | Nothing: it runs your closure, then disconnects                     |
 
-Set `refresh_interval_secs: 0` and `websocket_enabled: false` to turn the background work off. Live events need a cookie session (`Credentials` or `Hybrid`). With an API key alone, the controller polls device statistics every `polling_interval_secs` (10 by default) instead.
+Live events need a cookie session (`Credentials` or `Hybrid`). Without them, the controller polls device statistics every `polling_interval_secs` (10 by default) instead. To turn all background work off, set `refresh_interval_secs: 0`, `websocket_enabled: false`, and `polling_interval_secs: 0`.
 
 ## Architecture
 

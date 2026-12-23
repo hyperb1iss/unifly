@@ -65,5 +65,5 @@ body:
     id: logs
     attributes:
       label: Debug Output
-      description: Run the failing command with `-vvv` and paste the output. For a connection problem, add `unifly doctor`. Remove names, addresses, and anything else you would not post in public.
+      description: The output of the failing command, or of a read that fails the same way with `-v`. Do not repeat a write just for this, since the first one may have gone through. For a connection problem, add `unifly doctor`. Logs hold URLs and request data, so remove names, addresses, and anything else you would not post in public.
       render: shell

@@ -84,7 +84,7 @@ unifly devices tags                             # List device tags
 
 `<DEVICE>` is the device name (case-insensitive), ID, IP, or MAC in any common spelling (`aa:bb:cc:dd:ee:ff`, `AA-BB-CC-DD-EE-FF`, `aabb.ccdd.eeff`). A name two devices share is an error that lists both; pass an ID then. `adopt` takes the MAC, since a pending device is not in the adopted inventory yet.
 
-All profiles support `list`, `get`, `adopt`, `restart`, and `locate`. The Integration API handles `port-cycle` and `remove`. The Session API handles `upgrade`, `provision`, and `speedtest`, and adds details such as client counts and uplink MACs.
+All profiles support `list`, `get`, `adopt`, and `restart`. The Integration API handles `port-cycle` and `remove`. The Session API handles `locate`, `upgrade`, `provision`, and `speedtest`, and adds details such as client counts and uplink MACs. On a cloud profile unifly still tries `locate`, but Network 11 documents no such action there, so expect it to be refused.
 
 ### Switch Ports (config-as-code)
 
@@ -93,10 +93,11 @@ unifly devices ports <DEVICE>                   # Current port config
 unifly devices ports <DEVICE> --with-clients    # Annotate with connected clients
 unifly devices ports-export <DEVICE>            # Export overrides as JSONC
 unifly devices ports-export <DEVICE> --all      # Include every port
-unifly devices port-set <DEVICE> 5 --mode access --native-vlan IoT
+unifly devices port-set <DEVICE> 5 --mode access --native-vlan IoT --dry-run
+unifly devices port-set <DEVICE> 5 --mode access --native-vlan IoT  # Applies at once
 unifly devices port-set <DEVICE> -F ports.jsonc --dry-run
-unifly devices port-set <DEVICE> -F ports.jsonc # Apply a JSONC file
-unifly devices port-set <DEVICE> 5 --reset      # Back to controller defaults
+unifly devices port-set <DEVICE> -F ports.jsonc # Shows the changes, then asks
+unifly devices port-set <DEVICE> 5 --reset      # Back to controller defaults; asks
 ```
 
 Port indices are **1-based**, matching the controller's wire format. `port-set -F` accepts a JSONC payload (comments and trailing commas allowed) with splice semantics: ports not listed keep their existing override, and a per-port `"reset": true` removes that port's override entirely. `--with-clients` adds connection annotations, and on `ports-export` it prepends `// last-seen <timestamp>: <mac>` comment lines for git-diff drift detection. `ports-export` always writes JSONC, whatever `-o` says. See [Switch Ports](@/guide/switch-ports.md) for the full workflow and payload schema.
@@ -124,10 +125,11 @@ unifly clients list                             # Connected clients
 unifly clients list --all --filter "client_type.eq('Wireless')"  # All wireless clients
 unifly clients find "ring-doorbell"             # Search by name, IP, or MAC
 unifly clients get <CLIENT>                     # Client details
-unifly clients reservations                     # All DHCP reservations
+unifly clients reservations --all               # DHCP reservations, offline clients included
 unifly clients set-ip <MAC> --ip 10.0.10.50    # Create DHCP reservation
 unifly clients set-ip <MAC> --ip 10.0.10.50 --network <ID|NAME>  # Scoped to network
-unifly clients remove-ip <MAC>                  # Remove DHCP reservation
+unifly clients remove-ip <MAC> --network <ID|NAME>  # Remove it from one network
+unifly clients remove-ip <MAC>                  # Remove it from every network
 unifly clients block <MAC>                      # Block from connecting
 unifly clients unblock <MAC>                    # Unblock
 unifly clients kick <MAC>                       # Force reconnection
@@ -139,9 +141,9 @@ unifly clients roams <CLIENT>                   # Roaming history (last 50 event
 unifly clients wifi <CLIENT>                    # WiFi experience details for a client
 ```
 
-`<CLIENT>` is a name, hostname, ID, IP (IPv4 or any of the client's IPv6 addresses), or MAC in any common spelling. Other `get` commands take an ID or the record's name, compared case-insensitively (DNS policies by domain, vouchers by code).
+`<CLIENT>` is a name, hostname, ID, IP (IPv4 or any of the client's IPv6 addresses), or MAC in any common spelling. Most other `get` commands take an ID or the record's name, compared case-insensitively (DNS policies by domain, vouchers by code). VPN records and MC-LAG domains take only the ID.
 
-When Session HTTP is available, `list` adds traffic, hostname, wireless, and VLAN details. Guest authorization takes the client ID from `clients list -o plain`, and can cap usage with `--data-limit-mb`, `--rx-limit-kbps`, and `--tx-limit-kbps`. Guest authorization, `forget`, and DHCP reservations need Session HTTP. For connected clients, `block`, `unblock`, and `kick` can also use the Integration API.
+When Session HTTP is available, `list` adds traffic, hostname, wireless, and VLAN details. Guest authorization takes the client ID from `clients list -o plain`, and can cap usage with `--data-limit-mb`, `--rx-limit-kbps`, and `--tx-limit-kbps`. Guest authorization, `forget`, and DHCP reservations need Session HTTP. Without a session, `block`, `unblock`, and `kick` try the Integration API, which documents no such action on Network 11.
 
 Client diagnosis defaults to 24 hours. Pass a duration such as `12h` or `7d`. Use a MAC for an offline device. In JSON, check `unavailable_sources` and `gaps` before drawing conclusions from the timeline. A current AP or signal reading cannot explain a past disconnect on its own.
 
@@ -243,11 +245,13 @@ in `after`. The `before` field holds the current settings for updates and
 `null` for creates. Plain output lists changed field names. A preview can
 read the controller to resolve names or load the current policy. It sends
 no changes and cannot predict whether the controller will accept them.
-With `--after-system`, placement happens separately after creation.
+With `--after-system`, placement happens separately after creation. If it
+fails, the command exits 1 and names the policy: it exists, ahead of the
+system rules, so move it with `reorder` rather than create it again.
 
 Gotchas: `patch` changes `--enabled`, `--logging`, or `--report-flow`, and nothing else. `--enabled` reads the policy and writes it back whole, because the controller's own patch takes only logging and flow reporting. `update` flags cover traffic filters, connection states, and IP version; to rename a policy or change its action, use a file.
 
-Order matters because the first match wins. `reorder --get` shows the current order for a zone pair. `--set` replaces the policies that run before the system-defined rules, or the ones after them with `--after-system`. Zone flags on `policies` commands take IDs from `firewall zones list`; `firewall audit` is the exception and also takes zone names.
+Order matters because the first match wins. `reorder --get` shows the current order for a zone pair. `--set` replaces the policies that run before the system-defined rules, or the ones after them with `--after-system`. `policies` commands and `firewall audit` take zones by name or ID. `firewall zones create` and `update` need network IDs.
 
 The `--report-flow true|false` flag also works on create and update.
 
@@ -303,7 +307,13 @@ unifly nat policies delete <ID>
 
 Use `nat policies update <ID>` to modify an existing rule. Pass any
 combination of `--name`, `--type`, `--enabled`, address/port flags, or
-`--from-file`. Only the specified fields are changed.
+`--from-file`. Only the specified fields are changed. A rule has one label,
+which `--name` and `--description` both set, so pass one of them.
+
+`--interface-id` ties a rule to a network: the one traffic arrives on for
+`destination`, the one it leaves by for the others. For a WAN, copy the ID
+from a rule that already uses it, or take the `_id` of the record whose
+`purpose` is `wan` in `unifly api api/s/<SITE>/rest/networkconf`.
 
 NAT types: `masquerade` (outgoing interface address), `source` (explicit rewrite), `destination` (port forwarding/DNAT). NAT routes through the Session v2 API: an API key on UniFi OS is sufficient, and session-only profiles work too (`nat policies list` populates from the session refresh snapshot). Only pure-Integration setups without session HTTP access cannot manage NAT.
 
@@ -369,12 +379,12 @@ IDs refer to different objects.
 unifly dns list
 unifly dns get <ID|NAME>
 unifly dns create --record-type a --domain "nas.home" --value "10.0.10.5"
-unifly dns create -F dns.json
-unifly dns update <ID> -F dns.json
+unifly dns create -F record.json
+unifly dns update <ID> -F change.json
 unifly dns delete <ID>
 ```
 
-Use lowercase record types (`a`, `aaaa`, `cname`, `mx`, `txt`, `srv`, `forward`). The table displays uppercase names. To create an SRV record, use `--from-file`. The file must specify the domain, server domain, service, protocol, port, priority, and weight. DNS and traffic list updates also require a file.
+Use lowercase record types (`a`, `aaaa`, `cname`, `mx`, `txt`, `srv`, `forward`). The table displays uppercase names. To create an SRV record, use `--from-file`. The file must specify the domain, server domain, service, protocol, port, priority, and weight. DNS and traffic list updates also require a file, holding only the fields to change, such as `{"value": "10.0.10.6"}`. The kind of a record is fixed when it is created: an update file that names `policy_type` (or `list_type` for a traffic list) is refused.
 
 ## Traffic Lists
 
@@ -384,7 +394,7 @@ unifly traffic-lists get <ID|NAME>
 unifly traffic-lists refs "Admin ports" -o json
 unifly traffic-lists create --name "Ad servers" --list-type ipv4 --items "1.2.3.4,5.6.7.8"
 unifly traffic-lists create -F list.json
-unifly traffic-lists update <ID> -F list.json
+unifly traffic-lists update <ID> -F change.json
 unifly traffic-lists delete <ID>
 ```
 
@@ -433,8 +443,8 @@ unifly stats site --interval daily              # Long-term trends
 
 Supported intervals: `5m` (high resolution), `hourly` (default), `daily`, `monthly`.
 
-Every report accepts `--start` and `--end` as RFC 3339 or Unix-second
-timestamps. The client selects the controller's legacy or modern engine.
+Every report but `stats dpi` accepts `--start` and `--end` as RFC 3339 or
+Unix-second timestamps. The client selects the controller's legacy or modern engine.
 Network 11 returns native 5-minute, hourly, 8-hour (`daily`), or monthly
 buckets. Modern JSON rows include the actual bucket `duration` in
 milliseconds; byte rates must divide by that duration. Missing metrics
@@ -605,7 +615,7 @@ unifly cloud sdwan status <ID>                  # Deployment status and error co
 unifly cloud switch <SITE>                      # Point the cloud profile at a site
 ```
 
-`cloud` talks directly to the Site Manager fleet API at `api.ui.com` with a Site Manager API key; no controller connection is involved. With `auth_mode = "cloud"`, regular Integration-backed commands (`networks list`, `firewall policies list`, ...) tunnel through the cloud connector to one console. Set up with `unifly config cloud-setup`; the full story is on the [Cloud & Site Manager page](@/guide/cloud.md).
+`cloud` talks directly to the Site Manager fleet API at `api.ui.com` with a Site Manager API key; no controller connection is involved. The exception is `cloud switch`, which asks the console for its sites through the connector. With `auth_mode = "cloud"`, regular Integration-backed commands (`networks list`, `firewall policies list`, ...) tunnel through the cloud connector to one console. Set up with `unifly config cloud-setup`; the full story is on the [Cloud & Site Manager page](@/guide/cloud.md).
 
 ## Other Commands
 
@@ -653,7 +663,7 @@ Valid `config set` keys: `controller`, `site`, `auth_mode`, `api_key`, `api_key_
 
 ## `--from-file` / `-F`
 
-Most create/update commands accept `-F <file.json>` to read the request body from a JSON file. Use it for anything the flags cannot express. Put every field in the file: flags passed next to `-F` are rejected or ignored.
+Most create/update commands accept `-F <file.json>` to read the request body from a JSON file. Use it for anything the flags cannot express. Put every field in the file: a request flag next to `-F` exits 2, and so does a key the command does not know. VPN files are the exception, and send extra keys on to the controller.
 
 Accepted by: `networks`, `wifi`, `firewall policies`, `firewall zones`, `firewall groups`, `nat policies`, `acl`, `dns`, `traffic-lists`, `vpn site-to-site`, `vpn remote-access`, `vpn clients`, `vpn peers`, `vpn settings patch`, and `devices port-set` (JSONC for switch port config-as-code).
 
@@ -748,7 +758,7 @@ writes through a symlinked skill directory or file.
     --demo-seed <SEED>   Demo fleet seed (env UNIFI_DEMO_SEED)
 ```
 
-`--host-id` and `--totp` work on every command but do not appear in `--help`. The [environment variable table](@/guide/configuration.md#environment-variables) lists the variable behind each flag.
+The [environment variable table](@/guide/configuration.md#environment-variables) lists the variable behind each flag.
 
 `--demo` sanitizes names, addresses, and SSIDs only in the TUI. Controller and cloud commands cannot sanitize their output, so in demo mode (`--demo`, `UNIFI_DEMO=1`, or `enabled = true` under `[demo]` in the config file) without `--demo-fleet` they exit with code 5 before they connect or read credentials, rather than print real data. The error names the switch that is on; no `config set` key covers the file switch, so set `enabled = false` under `[demo]` in the file to turn it off. Combined with `--demo-fleet`, the synthetic fleet answers as usual, and `config`, `skill`, and `completions` run in demo mode too.
 
@@ -758,18 +768,18 @@ writes through a symlinked skill directory or file.
 
 `--demo-fleet` (or `UNIFI_DEMO_FLEET=1`) answers a curated set of read-only commands from the synthetic, offline fleet the [TUI demo mode](@/reference/tui.md#demo-mode) uses, so CLI screenshots need no controller, credentials, or config file. Every output format works, except that `devices ports-export` always writes JSONC as it does against a real controller, and `--demo-seed <N>` picks a different fleet that is just as reproducible.
 
-| Area          | Commands                                                                                                                |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Diagnosis     | `system health`, `system info`, `alarms list`, `wans list`                                                              |
-| Devices       | `devices list`, `devices get`, `devices stats`, `devices ports`, `devices ports-export`, `devices port-set --dry-run`   |
-| Clients       | `clients list`, `clients get`, `clients find`, `clients diagnose`, `clients roams`, `clients wifi`                      |
-| Networks      | `networks list`, `networks get`                                                                                         |
-| WiFi          | `wifi list`, `wifi get`, `wifi neighbors`, `wifi channels`                                                              |
-| Firewall      | `firewall audit`, `firewall policies list/get`, `firewall zones list/get/refs`, `nat policies list/get`, `acl list/get` |
-| Events, stats | `events list`, `stats site`, `stats gateway`, `stats dpi`                                                               |
-| Other         | `topology`, `sites list`                                                                                                |
+| Area          | Commands                                                                                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Diagnosis     | `system health`, `system info`, `alarms list`, `wans list`                                                                                                    |
+| Devices       | `devices list`, `devices get`, `devices stats`, `devices ports`, `devices ports-export`, `devices port-set --dry-run`                                         |
+| Clients       | `clients list`, `clients get`, `clients find`, `clients diagnose`, `clients roams`, `clients wifi`                                                            |
+| Networks      | `networks list`, `networks get`                                                                                                                               |
+| WiFi          | `wifi list`, `wifi get`, `wifi neighbors`, `wifi channels`                                                                                                    |
+| Firewall      | `firewall audit`, `firewall policies list/get`, `firewall policies create --dry-run`, `firewall zones list/get/refs`, `nat policies list/get`, `acl list/get` |
+| Events, stats | `events list`, `stats site`, `stats gateway`, `stats dpi`                                                                                                     |
+| Other         | `topology`, `sites list`                                                                                                                                      |
 
-Any other command exits with code 5 and a "not available in demo mode" error before it reads config or touches the network. Each run generates the fleet fresh from the seed, so names, MACs, IPs, and IDs match from one run to the next. Timestamps follow the launch time, except the `// last-seen` markers of `devices ports-export --with-clients`, which carry a fixed `2026-03-18T15:30Z` so a seed exports the same bytes on every run.
+Any other command exits with code 5 and a "not available in demo mode" error before it reads config or touches the network. Each run generates the fleet fresh from the seed, so names, MACs, IPs, and IDs match from one run to the next. When `UNIFI_DEMO_FLEET` turns it on rather than the flag, a note on stderr says the data is synthetic. Timestamps follow the launch time, except the `// last-seen` markers of `devices ports-export --with-clients`, which carry a fixed `2026-03-18T15:30Z` so a seed exports the same bytes on every run.
 
 The fleet comes with problems to diagnose: an offline access point, one with a firmware update waiting, a camera whose switch port went dark, and an unplugged second WAN. Alarms, the WAN list, events, device details, and switch ports all tell the same story, and site health flags the offline access point as a `wlan` warning. `devices ports` and `devices ports-export` (with or without `--with-clients`) show each port's VLANs, PoE, and link state in the same shape a real controller produces, and `devices port-set --dry-run` previews changes. The demo refuses writes.
 
@@ -803,25 +813,30 @@ unifly clients list -o plain | xargs -n1 unifly clients get
 
 ## Exit Codes
 
-| Code | Meaning                                                                                                                     |
-| ---- | --------------------------------------------------------------------------------------------------------------------------- |
-| 0    | Success. `doctor` also exits 0 with a `partial` status.                                                                     |
-| 1    | Everything else, such as a request the controller refused (HTTP 403 included), an unreadable file, or an undefined profile  |
-| 2    | Usage: a bad flag or value, an ambiguous name, a config file that does not parse, or a confirmation with no terminal to ask |
-| 3    | Authentication: credentials are missing or were rejected                                                                    |
-| 4    | Not found: no such record or site                                                                                           |
-| 5    | Unsupported: the profile's auth mode cannot run this command, or demo mode refuses it                                       |
-| 6    | Conflict: `skill --install` will not replace a file it does not recognize                                                   |
-| 7    | Connection failed, TLS certificate errors included                                                                          |
-| 8    | Timeout                                                                                                                     |
+| Code | Meaning                                                                                                                                                           |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | Success. `doctor` also exits 0 with a `partial` status.                                                                                                           |
+| 1    | Everything else, such as a request the controller refused (HTTP 403 included), a file that cannot be read, output that cannot be written, or an undefined profile |
+| 2    | Usage: a bad flag or value, an ambiguous name, a config file that does not parse, or a confirmation with no terminal to ask                                       |
+| 3    | Authentication: credentials are missing or were rejected                                                                                                          |
+| 4    | Not found: no such record or site                                                                                                                                 |
+| 5    | Unsupported: the profile's auth mode cannot run this command, or demo mode refuses it                                                                             |
+| 6    | Conflict: `skill --install` will not replace a file it does not recognize                                                                                         |
+| 7    | Connection failed, TLS certificate errors included                                                                                                                |
+| 8    | Timeout                                                                                                                                                           |
 
 Errors go to stderr, so check the exit code before you trust an empty stdout. `doctor` still prints its report on stdout when it fails.
 
 ## Confirmation Prompts
 
-Deletes and other hard-to-undo commands ask first. In a script or a pipe there is no terminal to ask, so they exit 2 without `--yes` (`-y`).
+These ask first. In a script or a pipe there is no terminal to ask, so they exit 2 without `--yes` (`-y`):
 
-These commands act at once, with no prompt: `clients block`, `unblock`, `forget`, and `unauthorize`, and `settings set`.
+- every `delete`, plus `devices remove`, `clients forget`, `admin revoke`, `hotspot purge`, `alarms archive-all`, and the `hotspot guests` writes
+- `devices restart`, `upgrade`, `provision`, and `port-cycle`, and `vpn connections restart`
+- `devices port-set` when it applies a file, resets a port, or makes a trunk that allows every VLAN
+- `system reboot` and `system poweroff`
+
+Everything else acts at once, even where it cuts a device or a client off: a plain `devices port-set` that changes a VLAN or turns PoE off, `clients block`, `kick`, and `remove-ip`, `networks update`, `wifi update`, `settings set`, every `reorder`, and any `api` request, `DELETE` included. Use `--dry-run` where the command has it.
 
 ## Next Steps
 

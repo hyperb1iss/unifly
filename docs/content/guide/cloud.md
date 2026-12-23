@@ -104,7 +104,8 @@ unifly sends only Integration API requests through the connector. Use a direct p
 - `stats` (historical reports), alarms, and DPI status/control
 - Wi-Fi observability: `wifi neighbors`, `wifi channels`, `clients roams`, and `clients wifi`
 - DHCP reservations, guest authorization by client, and forgetting a client
-- Device firmware upgrades, provisioning, and speed tests (`restart`, `adopt`, `locate`, `remove`, and `port-cycle` go through the connector and do work)
+- Device firmware upgrades, provisioning, and speed tests (`restart`, `adopt`, `remove`, and `port-cycle` go through the connector)
+- Flashing a device's LED, and blocking or kicking a client: unifly tries them through the connector, but Network 11 documents neither there
 - Switch port configuration, firewall groups, NAT, site settings, and the Session-backed VPN surface
 - Admin management and backups
 

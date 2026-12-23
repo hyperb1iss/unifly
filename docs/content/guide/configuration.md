@@ -66,7 +66,8 @@ theme = "silkcircuit-neon"
 controller = "https://192.168.1.1"
 site = "default"
 auth_mode = "hybrid"
-# Credentials stored in OS keyring via: unifly config set-password
+username = "admin"
+# API key and password stored in the OS keyring via: unifly config set-password
 
 [profiles.office]
 controller = "https://10.0.0.1"
@@ -219,8 +220,8 @@ These flags work with every command:
     --color <MODE>       Color: auto, always, never
     --no-cache           Force fresh login (bypass session cache)
     --api-key <KEY>      Integration API key (one-shot override)
-    --host-id <ID>       Site Manager console ID (cloud mode, not listed in --help)
-    --totp <CODE>        One-time MFA code (not listed in --help)
+    --host-id <ID>       Site Manager console ID (cloud mode)
+    --totp <CODE>        One-time MFA code
     --theme <NAME>       Color theme for this run
     --no-effects         Turn off TUI animations
     --demo               Hide names and addresses in the TUI on a real connection

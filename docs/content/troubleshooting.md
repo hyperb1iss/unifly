@@ -146,7 +146,7 @@ unifly networks list --filter "vlan_id.eq('20')"   # vlan_id, not vlan
 
 The stream prints only new events, so a quiet network prints nothing. Use `unifly events list` to see recent history; it also works with a local UniFi OS API key.
 
-- Check the spelling of `--types`. An unknown category is accepted and matches nothing. The valid ones are `Device`, `Client`, `Network`, `System`, `Admin`, `Firewall`, `Vpn`, and `Unknown`.
+- Check what `--types` leaves out. The categories are `Device`, `Client`, `Network`, `System`, `Admin`, `Firewall`, `Vpn`, and `Unknown`.
 - If you see repeated `WebSocket error` warnings, look for a reverse proxy in front of the controller that doesn't pass WebSocket connections.
 
 ### Results are truncated at 25 rows
@@ -284,8 +284,8 @@ UNIFI_TOTP=$(op read "op://Vault/UniFi/one-time password?attribute=otp") unifly 
 - **`networks refs`, `firewall zones refs`, and `traffic-lists refs`** show what depends on a record before you delete it. The other commands have no equivalent
 - **Scripts need `--yes`** for commands that ask for confirmation. Without a terminal they stop with `Destructive operation '...' requires confirmation` and exit code 2
 - **`admin revoke`** takes a positional admin ID, not a `--email` flag
-- **Create commands print the created entity on stdout** in the requested format, so `create -o json | jq -r .id` captures the new ID directly (the human confirmation goes to stderr). `sites create` is the exception: the controller returns no record
-- **The TUI reconnects automatically** after a connection drop, with exponential backoff (2s doubling to a 30s cap). Press `Ctrl+r` while disconnected to retry immediately
+- **Create commands print the created entity on stdout** in the requested format, so `create -o json | jq -r .id` captures the new ID directly (the human confirmation goes to stderr). VPN records name it `_id`, and `hotspot create` prints an array. `sites create` and `system backup create` have no record to print
+- **The TUI reconnects on its own.** A first connection that fails is retried after 2 seconds, then 4, up to every 30. A connection that drops later recovers with the next refresh that succeeds. `Ctrl+r` tries again at once
 
 The [exit code table](@/reference/cli.md#exit-codes) covers what each failure returns to a script.
 

@@ -7,14 +7,10 @@
   "logging_enabled": true,
   "allow_return_traffic": false,
   "description": "New connections from the IoT network to anything in the Internal zone",
-  "connection_states": [
-    "NEW"
-  ],
+  "connection_states": ["NEW"],
   "source_filter": {
     "type": "network",
-    "network_ids": [
-      "REPLACE_WITH_IOT_NETWORK_UUID"
-    ],
+    "network_ids": ["REPLACE_WITH_IOT_NETWORK_UUID"],
     "match_opposite": false
   }
 }
