@@ -59,11 +59,29 @@ pub(crate) fn inventory_from_raw(
         servers: parsed(configured, remote_access_vpn_server_from_raw),
         site_to_site: parsed(configured, site_to_site_vpn_from_raw),
         clients: parsed(configured, vpn_client_profile_from_raw),
-        peers: peers.and_then(|raw| readable(raw, |peer| wireguard_peer_from_raw(peer, None))),
-        connections: connections.and_then(|raw| readable(raw, vpn_client_connection_from_raw)),
+        peers: peers.and_then(|raw| {
+            readable("WireGuard peers", raw, |peer| {
+                wireguard_peer_from_raw(peer, None)
+            })
+            .ok()
+        }),
+        connections: connections.and_then(|raw| {
+            readable(
+                "VPN client connections",
+                raw,
+                vpn_client_connection_from_raw,
+            )
+            .ok()
+        }),
         ipsec_sas,
-        magic_site_to_site: magic
-            .and_then(|raw| readable(raw, magic_site_to_site_vpn_config_from_raw)),
+        magic_site_to_site: magic.and_then(|raw| {
+            readable(
+                "Site Magic tunnels",
+                raw,
+                magic_site_to_site_vpn_config_from_raw,
+            )
+            .ok()
+        }),
     }
 }
 
@@ -73,7 +91,17 @@ fn parsed<T>(raw: &[Value], parse: impl Fn(&Value) -> Option<T>) -> Vec<T> {
 
 /// The same for a live read, where rows that all fail to parse mean the
 /// controller uses a shape this client does not know.
-fn readable<T>(raw: &[Value], parse: impl Fn(&Value) -> Option<T>) -> Option<Vec<T>> {
+pub(super) fn readable<T>(
+    what: &str,
+    raw: &[Value],
+    parse: impl Fn(&Value) -> Option<T>,
+) -> Result<Vec<T>, CoreError> {
     let rows = parsed(raw, parse);
-    (raw.is_empty() || !rows.is_empty()).then_some(rows)
+    if rows.is_empty() && !raw.is_empty() {
+        return Err(CoreError::Internal(format!(
+            "the controller lists {} {what} in a shape unifly does not know",
+            raw.len()
+        )));
+    }
+    Ok(rows)
 }

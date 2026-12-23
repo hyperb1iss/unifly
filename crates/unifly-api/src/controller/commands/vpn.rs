@@ -2,11 +2,14 @@ use crate::command::requests::UpdateWireGuardPeerRequest;
 use crate::command::{Command, CommandResult};
 use crate::controller::session_queries::common::{redact_sensitive_value, should_redact_field};
 use crate::controller::session_queries::unredacted::ensure_unredacted;
+use crate::controller::session_queries::vpn::{
+    is_remote_access_vpn_server, is_site_to_site_vpn, is_vpn_client_profile,
+};
 use crate::core_error::CoreError;
 use crate::model::EntityId;
 use crate::session::SessionClient;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{CommandContext, require_session};
 
@@ -43,6 +46,53 @@ fn created_record_result(records: &[Value]) -> CommandResult {
     })
 }
 
+/// A kind of VPN that is one `networkconf` record: what to call it, and
+/// how its records are told from LANs and other VPNs.
+struct Kind {
+    name: &'static str,
+    holds: fn(&Value) -> bool,
+}
+
+const SITE_TO_SITE: Kind = Kind {
+    name: "site-to-site VPN",
+    holds: is_site_to_site_vpn,
+};
+const REMOTE_ACCESS: Kind = Kind {
+    name: "remote-access VPN server",
+    holds: is_remote_access_vpn_server,
+};
+const CLIENT_PROFILE: Kind = Kind {
+    name: "VPN client profile",
+    holds: is_vpn_client_profile,
+};
+
+fn live_record<'a>(
+    entity: &str,
+    id: &str,
+    records: &'a [Value],
+) -> Result<&'a Map<String, Value>, CoreError> {
+    records
+        .iter()
+        .find(|record| record.get("_id").and_then(Value::as_str) == Some(id))
+        .and_then(Value::as_object)
+        .ok_or_else(|| CoreError::NotFound {
+            entity_type: entity.into(),
+            identifier: id.into(),
+        })
+}
+
+/// Refuse a record of another kind. LANs and every VPN share one
+/// collection, so an ID alone does not say what a write would change.
+fn ensure_kind(kind: &Kind, id: &str, records: &[Value]) -> Result<(), CoreError> {
+    let live = live_record(kind.name, id, records)?;
+    if (kind.holds)(&Value::Object(live.clone())) {
+        return Ok(());
+    }
+    Err(CoreError::ValidationFailed {
+        message: format!("{id} is another kind of network, not a {}", kind.name),
+    })
+}
+
 /// Complete an update with what it leaves out and must not change: whether
 /// the VPN is on, and its secrets, which no read shows.
 fn keep_omitted(
@@ -51,25 +101,16 @@ fn keep_omitted(
     records: &[Value],
     update: &mut Value,
 ) -> Result<(), CoreError> {
-    let live = records
-        .iter()
-        .find(|record| record.get("_id").and_then(Value::as_str) == Some(id))
-        .and_then(Value::as_object)
-        .ok_or_else(|| CoreError::NotFound {
-            entity_type: entity.into(),
-            identifier: id.into(),
-        })?;
-    let changes = |key: &str| {
-        let (held, sent) = (live.get(key), update.get(key));
-        held.is_some() && sent.is_some() && held != sent
-    };
-    if changes("purpose") {
-        return Err(CoreError::ValidationFailed {
-            message: format!("{id} is another kind of VPN, not a {entity}"),
-        });
-    }
+    let live = live_record(entity, id, records)?;
     // A key belongs to its VPN type, and a private key to its public key.
-    let (retyped, rekeyed) = (changes("vpn_type"), changes("public_key"));
+    // Whose private key it is when the record does not say is unknown.
+    let changes = |key: &str| {
+        update
+            .get(key)
+            .is_some_and(|sent| live.get(key) != Some(sent))
+    };
+    let retyped = live.contains_key("vpn_type") && changes("vpn_type");
+    let rekeyed = changes("public_key");
     for (key, held) in live {
         let keep = key == "enabled"
             || (should_redact_field(key) && !retyped && !(rekeyed && key == "private_key"));
@@ -105,13 +146,34 @@ async fn update_vpn_record(
     session: &SessionClient,
     id: &EntityId,
     update: impl Serialize,
-    label: &str,
+    kind: &Kind,
 ) -> Result<CommandResult, CoreError> {
     let id = require_legacy_id(id)?;
-    let mut body = serialize_body(update, label)?;
+    let mut body = serialize_body(update, kind.name)?;
     let records = session.list_network_conf().await?;
-    keep_omitted(label, id, &records, &mut body)?;
+    ensure_kind(kind, id, &records)?;
+    let purpose = live_record(kind.name, id, &records)?.get("purpose");
+    if purpose.is_some_and(|purpose| body.get("purpose") != Some(purpose)) {
+        return Err(CoreError::ValidationFailed {
+            message: format!(
+                "an update cannot turn a {} into another kind of VPN",
+                kind.name
+            ),
+        });
+    }
+    keep_omitted(kind.name, id, &records, &mut body)?;
     session.update_network_conf(id, &body).await?;
+    Ok(CommandResult::Ok)
+}
+
+async fn delete_vpn_record(
+    session: &SessionClient,
+    id: &EntityId,
+    kind: &Kind,
+) -> Result<CommandResult, CoreError> {
+    let id = require_legacy_id(id)?;
+    ensure_kind(kind, id, &session.list_network_conf().await?)?;
+    session.delete_network_conf(id).await?;
     Ok(CommandResult::Ok)
 }
 
@@ -126,7 +188,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             Ok(created_record_result(&created))
         }
         Command::UpdateSiteToSiteVpn { id, update } => {
-            update_vpn_record(require_session(session)?, &id, update, "site-to-site VPN").await
+            update_vpn_record(require_session(session)?, &id, update, &SITE_TO_SITE).await
         }
         Command::CreateRemoteAccessVpnServer(req) => {
             let session = require_session(session)?;
@@ -135,13 +197,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             Ok(created_record_result(&created))
         }
         Command::UpdateRemoteAccessVpnServer { id, update } => {
-            update_vpn_record(
-                require_session(session)?,
-                &id,
-                update,
-                "remote-access VPN server",
-            )
-            .await
+            update_vpn_record(require_session(session)?, &id, update, &REMOTE_ACCESS).await
         }
         Command::CreateVpnClientProfile(req) => {
             let session = require_session(session)?;
@@ -150,7 +206,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             Ok(created_record_result(&created))
         }
         Command::UpdateVpnClientProfile { id, update } => {
-            update_vpn_record(require_session(session)?, &id, update, "VPN client profile").await
+            update_vpn_record(require_session(session)?, &id, update, &CLIENT_PROFILE).await
         }
         Command::CreateWireGuardPeer { server_id, peer } => {
             let session = require_session(session)?;
@@ -179,12 +235,14 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             )
             .await
         }
-        Command::DeleteSiteToSiteVpn { id }
-        | Command::DeleteRemoteAccessVpnServer { id }
-        | Command::DeleteVpnClientProfile { id } => {
-            let session = require_session(session)?;
-            session.delete_network_conf(require_legacy_id(&id)?).await?;
-            Ok(CommandResult::Ok)
+        Command::DeleteSiteToSiteVpn { id } => {
+            delete_vpn_record(require_session(session)?, &id, &SITE_TO_SITE).await
+        }
+        Command::DeleteRemoteAccessVpnServer { id } => {
+            delete_vpn_record(require_session(session)?, &id, &REMOTE_ACCESS).await
+        }
+        Command::DeleteVpnClientProfile { id } => {
+            delete_vpn_record(require_session(session)?, &id, &CLIENT_PROFILE).await
         }
         Command::DeleteWireGuardPeer { server_id, peer_id } => {
             let session = require_session(session)?;

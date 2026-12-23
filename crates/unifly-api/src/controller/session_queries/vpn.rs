@@ -71,10 +71,9 @@ impl Controller {
             Some(server_id) => session.list_wireguard_peers(server_id).await?,
             None => session.list_all_wireguard_peers().await?,
         };
-        let mut peers = raw
-            .iter()
-            .filter_map(|value| wireguard_peer_from_raw(value, server_id))
-            .collect::<Vec<_>>();
+        let mut peers = inventory::readable("WireGuard peers", &raw, |value| {
+            wireguard_peer_from_raw(value, server_id)
+        })?;
         peers.sort_by(|left, right| {
             left.name
                 .cmp(&right.name)
@@ -169,12 +168,12 @@ impl Controller {
     pub async fn list_vpn_client_connections(&self) -> Result<Vec<VpnClientConnection>, CoreError> {
         let session = self.inner.session_client.lock().await.clone();
         let session = require_session(session.as_ref())?;
-        let mut connections = session
-            .list_vpn_client_connections()
-            .await?
-            .iter()
-            .filter_map(vpn_client_connection_from_raw)
-            .collect::<Vec<_>>();
+        let raw = session.list_vpn_client_connections().await?;
+        let mut connections = inventory::readable(
+            "VPN client connections",
+            &raw,
+            vpn_client_connection_from_raw,
+        )?;
         connections.sort_by(|left, right| {
             left.name
                 .cmp(&right.name)
@@ -202,12 +201,12 @@ impl Controller {
     ) -> Result<Vec<MagicSiteToSiteVpnConfig>, CoreError> {
         let session = self.inner.session_client.lock().await.clone();
         let session = require_session(session.as_ref())?;
-        let mut configs = session
-            .list_magic_site_to_site_vpn_configs()
-            .await?
-            .iter()
-            .filter_map(magic_site_to_site_vpn_config_from_raw)
-            .collect::<Vec<_>>();
+        let raw = session.list_magic_site_to_site_vpn_configs().await?;
+        let mut configs = inventory::readable(
+            "Site Magic tunnels",
+            &raw,
+            magic_site_to_site_vpn_config_from_raw,
+        )?;
         configs.sort_by(|left, right| {
             left.name
                 .cmp(&right.name)
@@ -244,6 +243,18 @@ impl Controller {
             .find(|summary| summary.subsystem.eq_ignore_ascii_case("vpn"))
             .cloned()
     }
+}
+
+pub(crate) fn is_site_to_site_vpn(raw: &serde_json::Value) -> bool {
+    site_to_site_vpn_from_raw(raw).is_some()
+}
+
+pub(crate) fn is_remote_access_vpn_server(raw: &serde_json::Value) -> bool {
+    remote_access_vpn_server_from_raw(raw).is_some()
+}
+
+pub(crate) fn is_vpn_client_profile(raw: &serde_json::Value) -> bool {
+    vpn_client_profile_from_raw(raw).is_some()
 }
 
 fn site_to_site_vpn_from_raw(raw: &serde_json::Value) -> Option<SiteToSiteVpn> {

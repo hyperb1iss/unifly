@@ -6,7 +6,7 @@ mod settings;
 mod stats;
 mod system;
 pub(crate) mod unredacted;
-mod vpn;
+pub(crate) mod vpn;
 mod wifi;
 
 #[cfg(feature = "demo")]

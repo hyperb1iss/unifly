@@ -275,17 +275,37 @@ async fn a_masked_live_secret_is_refused_not_written_back() {
 }
 
 #[tokio::test]
-async fn an_update_for_another_kind_of_vpn_is_refused() {
+async fn an_id_of_another_kind_of_network_is_neither_updated_nor_deleted() {
     let (server, controller) = tunnel_that_must_not_be_written(json!({})).await;
-    let error = controller
-        .execute(Command::UpdateVpnClientProfile {
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(empty_legacy_envelope()))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let update = |extra: serde_json::Value| {
+        let mut file = json!({ "name": "Post", "vpn_type": "ipsec-vpn" });
+        if let Some(purpose) = extra.get("purpose") {
+            file["purpose"] = purpose.clone();
+        }
+        Command::UpdateVpnClientProfile {
             id: EntityId::from("branch"),
-            update: serde_json::from_value(json!({ "name": "Post", "vpn_type": "ipsec-vpn" }))
-                .unwrap(),
-        })
-        .await
-        .expect_err("a tunnel is not a client profile");
-    assert!(error.to_string().contains("another kind of VPN"), "{error}");
+            update: serde_json::from_value(file).unwrap(),
+        }
+    };
+    for command in [
+        update(json!({})),
+        // Naming the tunnel's own purpose does not make it a client.
+        update(json!({ "purpose": "site-vpn" })),
+        Command::DeleteVpnClientProfile {
+            id: EntityId::from("branch"),
+        },
+        Command::DeleteRemoteAccessVpnServer {
+            id: EntityId::from("branch"),
+        },
+    ] {
+        let error = controller.execute(command).await.expect_err("refused");
+        assert!(error.to_string().contains("another kind"), "{error}");
+    }
     server.verify().await;
     controller.disconnect().await;
 }
@@ -363,41 +383,48 @@ async fn a_new_vpn_is_on_unless_the_request_turns_it_off() {
 
 #[tokio::test]
 async fn a_rekeyed_peer_does_not_get_its_old_private_key_back() {
-    let server = MockServer::start().await;
-    let controller = connected(&server).await;
-    answer(
-        &server,
-        "v2/api/site/default/wireguard/server1/users",
-        json!([{
+    // The second record does not say whose private key it holds.
+    for old_public in [json!("old-public"), serde_json::Value::Null] {
+        let server = MockServer::start().await;
+        let controller = connected(&server).await;
+        let mut peer = json!({
             "_id": "peer1", "name": "Laptop", "interface_ip": "192.168.42.2",
-            "public_key": "old-public", "private_key": "old-private", "preshared_key": "psk",
-        }]),
-    )
-    .await;
-    Mock::given(method("PUT"))
-        .and(path(
-            "/proxy/network/v2/api/site/default/wireguard/server1/users/batch",
-        ))
-        .and(body_json(json!([{
-            "_id": "peer1", "name": "Laptop", "interface_ip": "192.168.42.2",
-            "public_key": "new-public", "preshared_key": "psk",
-        }])))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-        .expect(1)
-        .mount(&server)
+            "private_key": "old-private", "preshared_key": "psk",
+        });
+        if !old_public.is_null() {
+            peer["public_key"] = old_public;
+        }
+        answer(
+            &server,
+            "v2/api/site/default/wireguard/server1/users",
+            json!([peer]),
+        )
         .await;
-    controller
-        .execute(Command::UpdateWireGuardPeer {
-            server_id: EntityId::from("server1"),
-            peer_id: EntityId::from("peer1"),
-            update: serde_json::from_value(json!({
-                "name": "Laptop", "interface_ip": "192.168.42.2", "public_key": "new-public",
-            }))
-            .unwrap(),
-        })
-        .await
-        .expect("updated");
-    controller.disconnect().await;
+        Mock::given(method("PUT"))
+            .and(path(
+                "/proxy/network/v2/api/site/default/wireguard/server1/users/batch",
+            ))
+            .and(body_json(json!([{
+                "_id": "peer1", "name": "Laptop", "interface_ip": "192.168.42.2",
+                "public_key": "new-public", "preshared_key": "psk",
+            }])))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        controller
+            .execute(Command::UpdateWireGuardPeer {
+                server_id: EntityId::from("server1"),
+                peer_id: EntityId::from("peer1"),
+                update: serde_json::from_value(json!({
+                    "name": "Laptop", "interface_ip": "192.168.42.2", "public_key": "new-public",
+                }))
+                .unwrap(),
+            })
+            .await
+            .expect("updated");
+        controller.disconnect().await;
+    }
 }
 
 #[tokio::test]
@@ -427,6 +454,14 @@ async fn a_live_read_in_an_unknown_shape_is_not_an_empty_list() {
     let inventory = controller.vpn_inventory().await.expect("configured VPNs");
     assert!(inventory.peers.is_none(), "not a list");
     assert!(inventory.connections.is_none(), "no row was readable");
+    let error = controller
+        .list_vpn_client_connections()
+        .await
+        .expect_err("one connection is not none");
+    assert!(
+        error.to_string().contains("1 VPN client connections"),
+        "{error}"
+    );
     assert_eq!(inventory.magic_site_to_site.map(|rows| rows.len()), Some(0));
     controller.disconnect().await;
 }
