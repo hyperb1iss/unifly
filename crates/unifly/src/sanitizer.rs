@@ -12,7 +12,7 @@ use unifly_api::model::{
     TrafficFilter, WifiBroadcast,
 };
 use unifly_api::session::models::RogueAp;
-use unifly_api::{Client, Device, Event, HealthSummary, MacAddress, Network};
+use unifly_api::{Client, Device, Event, HealthSummary, MacAddress, Network, VpnInventory};
 
 use crate::config::DemoConfig;
 
@@ -707,6 +707,96 @@ impl Sanitizer {
         r
     }
 
+    /// The far end of a VPN: an address like any other, or a host name.
+    /// Public DNS turns a name into the address it stands for, so it goes
+    /// with them. Documentation names say nothing and stay.
+    fn sanitize_vpn_host(&self, host: &str) -> String {
+        if !self.redact_wan_ips || host.parse::<IpAddr>().is_ok() || host.ends_with(".example") {
+            return self.sanitize_wan_ip_str(host);
+        }
+        format!(
+            "vpn-{:04x}.example",
+            simple_hash(&host.to_lowercase()) & 0xFFFF
+        )
+    }
+
+    /// A site's VPNs as the screen may show them. The raw records go: they
+    /// hold everything the typed fields were taken from.
+    pub fn sanitize_vpn_inventory(&self, vpn: &VpnInventory) -> VpnInventory {
+        let host = |host: &mut Option<String>| {
+            *host = host.as_deref().map(|host| self.sanitize_vpn_host(host));
+        };
+        // This end is an address, or the controller's word for any of them.
+        let local = |address: &mut Option<String>| {
+            *address = address.as_deref().map(|a| self.sanitize_wan_ip_str(a));
+        };
+        let name = |name: &mut String| *name = self.sanitize_text(&self.sanitize_name(name));
+        let mut v = vpn.clone();
+        for server in &mut v.servers {
+            name(&mut server.name);
+            local(&mut server.local_wan_ip);
+            server.fields.clear();
+        }
+        for tunnel in &mut v.site_to_site {
+            name(&mut tunnel.name);
+            local(&mut tunnel.local_ip);
+            host(&mut tunnel.remote_host);
+            for subnet in &mut tunnel.remote_vpn_subnets {
+                *subnet = self.sanitize_text(subnet);
+            }
+            tunnel.fields.clear();
+        }
+        for client in &mut v.clients {
+            name(&mut client.name);
+            client.username.iter_mut().for_each(name);
+            host(&mut client.server_address);
+            client.local_address = client
+                .local_address
+                .as_deref()
+                .map(|a| self.sanitize_text(a));
+            client.fields.clear();
+        }
+        for peer in v.peers.iter_mut().flatten() {
+            name(&mut peer.name);
+            peer.public_key = None;
+            for address in [&mut peer.interface_ip, &mut peer.interface_ipv6]
+                .into_iter()
+                .flatten()
+                .chain(&mut peer.allowed_ips)
+            {
+                *address = self.sanitize_text(address);
+            }
+            peer.fields.clear();
+        }
+        for connection in v.connections.iter_mut().flatten() {
+            connection.name.iter_mut().for_each(name);
+            connection.username.iter_mut().for_each(name);
+            host(&mut connection.remote_address);
+            connection.local_address = connection
+                .local_address
+                .as_deref()
+                .map(|address| self.sanitize_text(address));
+            connection.fields.clear();
+        }
+        for association in v.ipsec_sas.iter_mut().flatten() {
+            association.name.iter_mut().for_each(name);
+            host(&mut association.remote_ip);
+            local(&mut association.local_ip);
+            association.extra.clear();
+        }
+        for tunnel in v.magic_site_to_site.iter_mut().flatten() {
+            for site in [
+                &mut tunnel.name,
+                &mut tunnel.local_site_name,
+                &mut tunnel.remote_site_name,
+            ] {
+                site.iter_mut().for_each(name);
+            }
+            tunnel.fields.clear();
+        }
+        v
+    }
+
     pub fn sanitize_rogue_ap(&self, ap: &RogueAp) -> RogueAp {
         let mut r = ap.clone();
         if self.redact_ssids {
@@ -1013,6 +1103,54 @@ mod tests {
             redact_isp: false,
             seed: None,
         }
+    }
+
+    #[test]
+    fn a_vpn_shows_no_name_public_end_or_raw_record() {
+        let vpn: unifly_api::VpnInventory = serde_json::from_value(serde_json::json!({
+            "servers": [{
+                "id": "s", "name": "Alice's VPN", "enabled": true,
+                "vpn_type": "wireguard-server", "local_port": 51820, "local_wan_ip": "any",
+                "interface": "wan", "gateway_subnet": "10.9.0.1/24",
+                "radius_profile_id": null, "exposed_to_site_vpn": null,
+                "fields": { "name": "Alice's VPN" },
+            }],
+            "site_to_site": [{
+                "id": "t", "name": "Branch", "enabled": true, "vpn_type": "ipsec-vpn",
+                "remote_site_id": null, "local_ip": "8.8.4.4", "interface": "wan",
+                "remote_host": "branch.ddns.net", "remote_vpn_subnets": ["10.8.0.0/24"],
+            }],
+            "clients": [{
+                "id": "c", "name": "Away", "enabled": true, "vpn_type": "openvpn-client",
+                "server_address": "8.8.8.8", "server_port": 1194, "local_address": null,
+                "username": "bob", "interface": null, "route_distance": null,
+            }],
+            "peers": [{
+                "id": "p", "server_id": "s", "name": "alice-laptop",
+                "interface_ip": "10.9.0.2", "interface_ipv6": null, "public_key": "a-key",
+                "allowed_ips": ["10.9.0.2/32"], "has_private_key": false,
+                "has_preshared_key": false,
+            }],
+            "connections": null,
+            "ipsec_sas": [{
+                "name": null, "remote_ip": "branch.ddns.net", "local_ip": "8.8.4.4",
+                "state": "ESTABLISHED", "tx_bytes": null, "rx_bytes": null,
+                "uptime": null, "ike_version": null,
+            }],
+            "magic_site_to_site": null,
+        }))
+        .expect("VPN fixture");
+        let shown = Sanitizer::new(&test_config()).sanitize_vpn_inventory(&vpn);
+        let text = serde_json::to_string(&shown).expect("JSON").to_lowercase();
+        for real in ["alice", "bob", "8.8.", "ddns", "a-key"] {
+            assert!(!text.contains(real), "{real} in {text}");
+        }
+        for kept in ["any", "10.9.0.1/24", "10.8.0.0/24"] {
+            assert!(text.contains(kept), "{kept} missing from {text}");
+        }
+        // The tunnel still finds its association.
+        let sas = shown.ipsec_sas.expect("associations");
+        assert_eq!(shown.site_to_site[0].remote_host, sas[0].remote_ip);
     }
 
     #[test]

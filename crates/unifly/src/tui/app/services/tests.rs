@@ -46,7 +46,8 @@ fn write(app: &mut App, write: ServiceWrite) {
 
 /// The Networks screen on `sub_tab`, as a connected app shows it.
 fn open(app: &mut App, sub_tab: NetworksSubTab) {
-    app.active_screen = ScreenId::Networks;
+    app.process_action(&Action::SwitchScreen(ScreenId::Networks))
+        .expect("screen");
     app.process_action(&Action::AccessUpdated(Access {
         integration: true,
         session: true,
@@ -257,4 +258,79 @@ async fn a_redacted_record_is_named_by_its_stand_in() {
         "{}",
         notification.message
     );
+}
+
+/// Process actions until the VPN tab has an answer, and draw it.
+async fn read_vpns(app: &mut App) -> String {
+    loop {
+        let action = tokio::time::timeout(Duration::from_secs(10), app.action_rx.recv())
+            .await
+            .expect("the read answers")
+            .expect("open channel");
+        let read = matches!(&action, Action::MonitorFetched { result, .. } if matches!(**result, Action::VpnFetched(_)));
+        app.process_action(&action).expect("action");
+        if read {
+            return drawn(app);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_vpn_connection_restarts_and_the_tab_follows_it() {
+    let mut app = App::new(Some(demo().await), None, false, true);
+    open(&mut app, NetworksSubTab::Vpn);
+    app.process_action(&Action::Tick).expect("tick");
+    let text = read_vpns(&mut app).await;
+    let row = |text: &str| {
+        text.lines()
+            .find(|line| line.contains("Location truck"))
+            .map(ToOwned::to_owned)
+            .unwrap_or_default()
+    };
+    assert!(row(&text).contains("down"), "{text}");
+
+    press(
+        &mut app,
+        [KeyCode::Char('G'), KeyCode::Char('k'), KeyCode::Char('R')],
+    );
+    press(&mut app, [KeyCode::Char('y')]);
+    let text = read_vpns(&mut app).await;
+    assert!(row(&text).contains("connecting"), "{text}");
+    assert!(
+        app.notices
+            .messages()
+            .contains(&"Location truck is reconnecting"),
+        "{:?}",
+        app.notices.messages()
+    );
+}
+
+/// A read that was asked of the controller just left must not fill the tab
+/// of the one that replaced it.
+#[tokio::test]
+async fn a_vpn_read_from_before_a_controller_change_is_dropped() {
+    let mut app = App::new(Some(demo().await), None, false, true);
+    open(&mut app, NetworksSubTab::Vpn);
+    app.process_action(&Action::RequestVpn).expect("request");
+    app.process_action(&Action::ControllerChanged)
+        .expect("change");
+    let text = read_vpns(&mut app).await;
+    assert!(!text.contains("Crew VPN"), "{text}");
+}
+
+#[tokio::test]
+async fn a_redacted_vpn_tab_shows_no_public_end_or_name() {
+    let sanitizer = Arc::new(Sanitizer::new(&DemoConfig {
+        redact_names: vec!["crew".into(), "colorist".into()],
+        redact_wan_ips: true,
+        ..DemoConfig::default()
+    }));
+    let mut app = App::new(Some(demo().await), Some(sanitizer), false, true);
+    open(&mut app, NetworksSubTab::Vpn);
+    app.process_action(&Action::RequestVpn).expect("request");
+    let text = read_vpns(&mut app).await;
+    assert!(text.contains("Soundstage B"), "{text}");
+    for hidden in ["Crew", "crew", "colorist"] {
+        assert!(!text.contains(hidden), "{hidden} in\n{text}");
+    }
 }

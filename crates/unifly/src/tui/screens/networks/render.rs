@@ -2,7 +2,7 @@ mod detail;
 mod form;
 mod table;
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -10,9 +10,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders};
 
 use super::NetworksScreen;
+use super::list::{Cursor, List, Listed};
 use crate::tui::action::NetworksSubTab;
+use crate::tui::table::{Sheet, marker};
 use crate::tui::theme;
-use crate::tui::widgets::click::{ClickLine, Hint};
+use crate::tui::widgets::click::{Click, ClickLine, Hint};
 use crate::tui::widgets::detail_grid::{render_empty, render_panel, split_detail};
 use crate::tui::widgets::{sub_tabs, toolbar};
 
@@ -20,7 +22,43 @@ use crate::tui::widgets::{sub_tabs, toolbar};
 /// entries.
 const MIN_TABLE_ROWS: u16 = 5;
 
+/// A row's first cell: the cursor, then the entry's name.
+pub(super) fn name_cell(is_selected: bool, on: bool, name: impl Into<String>) -> Line<'static> {
+    let name = Line::styled(name.into(), theme::row_name(is_selected));
+    let mut line = stepped_back(on || is_selected, name);
+    line.spans.insert(0, marker(is_selected));
+    line
+}
+
+/// A cell as it is, or muted when its row stands for something that is
+/// switched off.
+pub(super) fn stepped_back(on: bool, cell: impl Into<Line<'static>>) -> Line<'static> {
+    let mut line = cell.into();
+    if !on {
+        line.style = line.style.fg(theme::text_muted());
+        for span in &mut line.spans {
+            span.style = span.style.fg(theme::text_muted());
+        }
+    }
+    line
+}
+
 impl NetworksScreen {
+    /// Draw a list's table where its last frame left it, and note where
+    /// each row is for clicks.
+    pub(super) fn draw_sheet<T: Listed>(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        list: &List<T>,
+        sheet: Sheet<'_>,
+    ) {
+        let table = sheet.lay_out(area.width).into_table();
+        let len = list.len();
+        let state = list.scroll.render(frame, table, area, list.state(), len);
+        self.hits.borrow_mut().push_table_rows(area, &state, len);
+    }
+
     pub(super) fn render_screen(&self, frame: &mut Frame, area: Rect) {
         self.hits.borrow_mut().clear();
         let block = Block::default()
@@ -41,6 +79,10 @@ impl NetworksScreen {
             let name = match tab {
                 NetworksSubTab::Networks => "Networks",
                 NetworksSubTab::Dns => "DNS",
+                // Read only once the tab is opened, so until then there is
+                // no count to give.
+                NetworksSubTab::Vpn if !self.vpn.is_loaded() => return "VPN".to_owned(),
+                NetworksSubTab::Vpn => "VPN",
             };
             format!("{name} ({})", self.list(tab).count_label())
         });
@@ -52,7 +94,7 @@ impl NetworksScreen {
             frame,
             bar,
             sub_tabs::sub_tab_strip(&labels.each_ref().map(String::as_str), active),
-            ClickLine::default(),
+            self.staleness(),
             &mut self.hits.borrow_mut(),
         );
 
@@ -79,6 +121,11 @@ impl NetworksScreen {
                 .dns
                 .detailed()
                 .map(|record| self.dns_detail(record, width)),
+            NetworksSubTab::Vpn => self
+                .vpn
+                .list
+                .detailed()
+                .map(|row| Self::vpn_detail(row, width)),
         };
         let (table, panel) = match &detail {
             Some((_, lines)) => split_detail(area, lines.len(), MIN_TABLE_ROWS),
@@ -87,9 +134,21 @@ impl NetworksScreen {
         match self.sub_tab {
             NetworksSubTab::Networks => self.render_network_table(frame, table),
             NetworksSubTab::Dns => self.render_dns_table(frame, table),
+            NetworksSubTab::Vpn => self.render_vpn_table(frame, table),
         }
         if let Some((title, lines)) = detail {
             render_panel(frame, panel, &title, lines);
+        }
+    }
+
+    /// A note that what the tab shows is older than the last read, which
+    /// failed.
+    fn staleness(&self) -> ClickLine<'static, Click> {
+        if self.sub_tab == NetworksSubTab::Vpn && self.vpn.is_stale() {
+            let refresh = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
+            toolbar::chip(Some(("^r", refresh)), "last read", "failed".into())
+        } else {
+            ClickLine::default()
         }
     }
 
@@ -113,14 +172,15 @@ impl NetworksScreen {
             let what = match self.sub_tab {
                 NetworksSubTab::Networks => "No network matches",
                 NetworksSubTab::Dns => "No DNS record matches",
+                NetworksSubTab::Vpn => "No VPN matches",
             };
             return format!("{what} \"{}\" (/ then Esc clears the search)", list.query());
         }
         match self.sub_tab {
-            NetworksSubTab::Networks => self.networks_empty_reason(),
-            NetworksSubTab::Dns => self.dns_empty_reason(),
+            NetworksSubTab::Networks => self.networks_empty_reason().to_owned(),
+            NetworksSubTab::Dns => self.dns_empty_reason().to_owned(),
+            NetworksSubTab::Vpn => self.vpn_empty_reason(),
         }
-        .to_owned()
     }
 
     /// What the status bar offers: what works on the selected entry,
@@ -138,6 +198,7 @@ impl NetworksScreen {
         hints.extend(match self.sub_tab {
             NetworksSubTab::Networks => self.network_hints(),
             NetworksSubTab::Dns => self.dns_hints(),
+            NetworksSubTab::Vpn => self.vpn_hints(),
         });
         if list.detail_open() {
             hints.push((0, Hint::button("Esc", "close", KeyCode::Esc)));

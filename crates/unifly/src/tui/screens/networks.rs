@@ -9,6 +9,8 @@ mod input;
 mod list;
 mod render;
 mod state;
+mod subnet;
+mod vpn;
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -29,6 +31,7 @@ use crate::tui::widgets::click::{Click, Hint, HitMap};
 
 use self::form::OpenForm;
 use self::list::List;
+use self::vpn::VpnTab;
 
 pub(crate) use self::dns::owner_name as dns_record_name;
 
@@ -39,6 +42,7 @@ pub struct NetworksScreen {
     access: Option<Access>,
     networks: List<Network>,
     dns: List<DnsPolicy>,
+    vpn: VpnTab,
     /// Firewall zones, for a network's zone name.
     zones: Arc<Vec<Arc<FirewallZone>>>,
     /// Clients and devices, for what is at an address.
@@ -83,7 +87,10 @@ impl Component for NetworksScreen {
             return Ok(Some(self.answer_delete_check(id, name, confirm)));
         }
         self.apply_action(action);
-        Ok(None)
+        Ok(match action {
+            Action::Tick => self.vpn_request(),
+            _ => None,
+        })
     }
 
     fn render(&self, frame: &mut Frame, area: Rect) {
@@ -112,6 +119,7 @@ impl Component for NetworksScreen {
                 vec![known_by, Copyable::id(&network.id)]
             }),
             NetworksSubTab::Dns => self.dns.selected().map(|record| dns::copyable(record)),
+            NetworksSubTab::Vpn => self.vpn.list.selected().map(|row| vpn::copyable(row)),
         }
         .unwrap_or_default()
     }
@@ -126,18 +134,20 @@ impl Component for NetworksScreen {
             ("Enter", "Show / hide the detail"),
             ("Esc", "Hide the detail"),
         ]);
-        keys.extend(match self.sub_tab {
-            NetworksSubTab::Networks => [
+        let own: &[_] = match self.sub_tab {
+            NetworksSubTab::Networks => &[
                 ("e", "Edit the network"),
                 ("c", "Create a network"),
                 ("D", "Delete the network"),
             ],
-            NetworksSubTab::Dns => [
+            NetworksSubTab::Dns => &[
                 ("E", "Enable / disable"),
                 ("c", "Add a DNS record"),
                 ("D", "Delete the record"),
             ],
-        });
+            NetworksSubTab::Vpn => &[("R", "Restart a connection")],
+        };
+        keys.extend(own);
         keys
     }
 

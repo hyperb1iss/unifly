@@ -11,7 +11,7 @@ use unifly_api::model::{
 use unifly_api::session_models::{ChannelAvailability, RogueAp};
 use unifly_api::{
     Client, CreateDnsPolicyRequest, CreateNetworkRequest, Device, EntityId, Event,
-    EventHistoryQuery, Network, UpdateNetworkRequest,
+    EventHistoryQuery, Network, UpdateNetworkRequest, VpnInventory,
 };
 
 use crate::tui::screen::ScreenId;
@@ -90,19 +90,29 @@ pub enum NetworksSubTab {
     #[default]
     Networks,
     Dns,
+    Vpn,
 }
 
 impl NetworksSubTab {
-    pub const ALL: [Self; 2] = [Self::Networks, Self::Dns];
+    pub const ALL: [Self; 3] = [Self::Networks, Self::Dns, Self::Vpn];
 }
 
 /// A write to one of the network's services. Each is checked against
 /// what the controller reports afterwards.
 #[derive(Debug, Clone)]
 pub enum ServiceWrite {
-    SetDnsEnabled { id: EntityId, on: bool },
+    SetDnsEnabled {
+        id: EntityId,
+        on: bool,
+    },
     DeleteDns(EntityId),
     CreateDns(Box<CreateDnsPolicyRequest>),
+    /// Dial a VPN client connection again. The name is as the screen shows
+    /// it: the store holds no VPNs to look it up in.
+    RestartVpn {
+        id: EntityId,
+        name: String,
+    },
 }
 
 /// WiFi dashboard sub-tab.
@@ -659,6 +669,9 @@ pub enum Action {
     /// The open create form's request is back: the new entry to select
     /// once the list shows it, or why nothing was created.
     ServiceCreated(Result<Option<EntityId>, String>),
+    /// Read the site's VPNs and their state.
+    RequestVpn,
+    VpnFetched(Result<Arc<VpnInventory>, String>),
 
     // ── WiFi ──────────────────────────────────────────────────────
     /// The neighbor scan could not be read; the WiFi screen shows why.

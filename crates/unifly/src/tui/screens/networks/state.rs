@@ -8,6 +8,7 @@ use super::NetworksScreen;
 use super::edit::FormError;
 use super::form::OpenForm;
 use super::list::{Cursor, List, Listed};
+use super::vpn::VpnTab;
 use crate::cli::commands::util::order;
 use crate::tui::action::{Action, NetworksSubTab, ServiceWrite};
 
@@ -48,6 +49,7 @@ impl NetworksScreen {
             access: None,
             networks: List::default(),
             dns: List::default(),
+            vpn: VpnTab::default(),
             zones: Arc::default(),
             clients: Arc::default(),
             devices: Arc::default(),
@@ -66,6 +68,7 @@ impl NetworksScreen {
         match sub_tab {
             NetworksSubTab::Networks => &self.networks,
             NetworksSubTab::Dns => &self.dns,
+            NetworksSubTab::Vpn => &self.vpn.list,
         }
     }
 
@@ -73,6 +76,7 @@ impl NetworksScreen {
         match self.sub_tab {
             NetworksSubTab::Networks => &mut self.networks,
             NetworksSubTab::Dns => &mut self.dns,
+            NetworksSubTab::Vpn => &mut self.vpn.list,
         }
     }
 
@@ -85,7 +89,16 @@ impl NetworksScreen {
             Action::NetworksUpdated(networks) => self.networks.replace(order::networks(networks)),
             Action::DnsPoliciesUpdated(records) => self.dns.replace(order::dns_policies(records)),
             Action::FirewallZonesUpdated(zones) => self.zones = Arc::clone(zones),
-            Action::ClientsUpdated(clients) => self.clients = Arc::clone(clients),
+            Action::ClientsUpdated(clients) => {
+                self.clients = Arc::clone(clients);
+                self.vpn.rebuild(&self.clients);
+            }
+            Action::HealthUpdated(health) => {
+                self.vpn.follow_health(health, &self.clients);
+            }
+            Action::VpnFetched(result) => self.vpn.settle(result, &self.clients),
+            Action::Refresh | Action::Connected => self.vpn.mark_due(),
+            Action::ServiceWrite(ServiceWrite::RestartVpn { .. }) => self.vpn.watch_restart(),
             Action::DevicesUpdated(devices) => self.devices = Arc::clone(devices),
             Action::AccessUpdated(access) => self.access = Some(*access),
             Action::ShowNetwork(id) => {

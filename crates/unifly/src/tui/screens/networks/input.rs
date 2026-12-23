@@ -38,6 +38,7 @@ impl NetworksScreen {
                 return match self.sub_tab {
                     NetworksSubTab::Networks => self.handle_network_key(code),
                     NetworksSubTab::Dns => self.handle_dns_key(code),
+                    NetworksSubTab::Vpn => self.handle_vpn_key(code),
                 };
             }
         }

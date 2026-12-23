@@ -37,9 +37,16 @@ fn unread(what: &str, error: &unifly_api::CoreError) -> Notification {
 impl App {
     pub(super) fn handle_services_action(&mut self, action: &Action) -> Result<bool> {
         match action {
-            Action::DnsPoliciesUpdated(_) => {
+            Action::DnsPoliciesUpdated(_) | Action::VpnFetched(_) => {
                 self.forward_to_screen(ScreenId::Networks, action)?;
             }
+            // The VPNs are not in the store, so a refresh the user asked
+            // for reads them again, and so does a new connection.
+            Action::Refresh | Action::Connected => {
+                self.forward_to_screen(ScreenId::Networks, action)?;
+                return Ok(false);
+            }
+            Action::RequestVpn => self.fetch_vpns(),
             Action::ServiceWrite(write) => match write {
                 ServiceWrite::SetDnsEnabled { id, on } => self.set_dns_enabled(id, *on),
                 ServiceWrite::DeleteDns(id) => self.delete_dns_record(id),
@@ -47,6 +54,11 @@ impl App {
                     // The form locks while the controller has its draft.
                     self.forward_to_screen(ScreenId::Networks, action)?;
                     self.create_dns_record(request);
+                }
+                ServiceWrite::RestartVpn { id, name } => {
+                    // The screen reads the state often until it settles.
+                    self.forward_to_screen(ScreenId::Networks, action)?;
+                    self.restart_vpn(id, name);
                 }
             },
             // The form draws the failure, so it is sanitized like a toast.
@@ -165,6 +177,52 @@ impl App {
             };
             let _ = tx.send(Action::ServiceCreated(Ok(created)));
             let _ = tx.send(Action::Notify(toast));
+        });
+    }
+
+    /// Read the site's VPNs for the Networks screen. A failure is drawn in
+    /// the tab, never toasted, since the read repeats on a timer.
+    fn fetch_vpns(&self) {
+        let tx = self.action_tx.clone();
+        let Some(controller) = self.controller.clone() else {
+            let _ = tx.send(Action::VpnFetched(Err("not connected".into())));
+            return;
+        };
+        let sanitizer = self.sanitizer.clone();
+        let fenced = self.fenced();
+        tokio::spawn(async move {
+            let read = controller.vpn_inventory().await;
+            let result = match (&read, sanitizer.as_deref()) {
+                (Ok(vpn), Some(sanitizer)) => Ok(Arc::new(sanitizer.sanitize_vpn_inventory(vpn))),
+                (Ok(vpn), None) => Ok(Arc::new(vpn.clone())),
+                (Err(error), sanitizer) => {
+                    warn!(%error, "reading the VPNs failed");
+                    let error = error.to_string();
+                    Err(sanitizer.map_or(error.clone(), |s| s.sanitize_text(&error)))
+                }
+            };
+            let _ = tx.send(fenced(Action::VpnFetched(result)));
+        });
+    }
+
+    /// Dial a VPN client connection again. The controller answers before
+    /// the connection is up, so the toast says it was asked, and the tab
+    /// shows how it goes.
+    fn restart_vpn(&mut self, id: &EntityId, name: &str) {
+        let Some(controller) = self.controller.clone() else {
+            self.show_notification(Notification::error("Not connected"));
+            return;
+        };
+        let command = Command::RestartVpnClientConnection { id: id.clone() };
+        let done = format!("{name} is reconnecting");
+        let tx = self.action_tx.clone();
+        self.spawn_op(&format!("Restarting {name}\u{2026}"), async move {
+            if let Err(error) = controller.execute(command).await {
+                warn!(%error, "restarting a VPN client connection failed");
+                return Notification::error(error.to_string());
+            }
+            let _ = tx.send(Action::RequestVpn);
+            Notification::success(done)
         });
     }
 
