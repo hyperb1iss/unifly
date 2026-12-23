@@ -108,6 +108,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Wired clients show the traffic their switch counts, and clients and SSIDs show
   live rates.
 - 6 GHz clients are no longer listed as 2.4 GHz.
+- `vpn status` keeps an IPsec tunnel in its list when the controller sends one of
+  its fields as text instead of a number, or the other way around.
 - A VPN client shows no MAC address instead of one made from its ID, and block
   and forget refuse it instead of sending that ID.
 - Piping `topology`, `devices ports-export` or `completions` into `head` no

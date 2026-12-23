@@ -172,7 +172,7 @@ fn merge_station_fields(
     .map(MacAddress::new);
     let of_link = is_of_link(uplink, station_uplink.as_ref());
     if client.wireless.is_none() {
-        client.wireless = if of_link {
+        client.wireless = if of_link || station_uplink.is_none() {
             Client::from((*session_client).clone()).wireless
         } else {
             // A client that roams stays on its SSID. All else here was

@@ -251,7 +251,7 @@ fn a_port_is_taken_only_from_the_switch_the_client_is_on() {
 #[test]
 fn radio_readings_are_taken_only_from_the_access_point_the_client_is_on() {
     let devices = two_devices();
-    let merged = |kind: &str, uplink: Option<u128>| {
+    let merged = |kind: &str, uplink: Option<u128>, ap: Option<&str>| {
         let mut clients: Vec<Client> = vec![
             ClientResponse {
                 id: uuid::Uuid::from_u128(1),
@@ -267,7 +267,7 @@ fn radio_readings_are_taken_only_from_the_access_point_the_client_is_on() {
         ];
         let station: SessionClientEntry = serde_json::from_value(serde_json::json!({
             "_id": "abc", "mac": "3e:bf:ec:41:e9:0c", "is_wired": false,
-            "ap_mac": OLD, "bssid": OLD, "essid": "Studio", "channel": 36, "radio": "na",
+            "ap_mac": ap, "bssid": OLD, "essid": "Studio", "channel": 36, "radio": "na",
             "signal": -52, "noise": -95, "satisfaction": 98, "tx_rate": 1000, "rx_rate": 1000
         }))
         .expect("station");
@@ -280,12 +280,12 @@ fn radio_readings_are_taken_only_from_the_access_point_the_client_is_on() {
     // With no uplink from Integration, or one not in its device list,
     // the station's own is all there is.
     for uplink in [Some(10), None, Some(12)] {
-        let (on, radio) = merged("WIRELESS", uplink);
+        let (on, radio) = merged("WIRELESS", uplink, Some(OLD));
         assert_eq!(on.as_deref(), Some(OLD), "{uplink:?}");
         assert_eq!(radio["signal_dbm"], -52, "{uplink:?}");
         assert_eq!(radio["bssid"], OLD, "{uplink:?}");
     }
-    let (on, radio) = merged("WIRELESS", Some(11));
+    let (on, radio) = merged("WIRELESS", Some(11), Some(OLD));
     assert_eq!(on.as_deref(), Some(NEW));
     assert_eq!(
         radio,
@@ -296,9 +296,13 @@ fn radio_readings_are_taken_only_from_the_access_point_the_client_is_on() {
         })
     );
     // A client that went from WiFi to a cable is on no SSID.
-    let (on, radio) = merged("WIRED", Some(11));
+    let (on, radio) = merged("WIRED", Some(11), Some(OLD));
     assert_eq!(on.as_deref(), Some(NEW));
     assert!(radio.is_null(), "{radio}");
+    // A station that names no access point contradicts nothing.
+    let (on, radio) = merged("WIRELESS", Some(11), None);
+    assert_eq!(on.as_deref(), Some(NEW));
+    assert_eq!(radio["signal_dbm"], -52);
 }
 
 #[test]
