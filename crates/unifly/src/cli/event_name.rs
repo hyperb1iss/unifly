@@ -1,5 +1,5 @@
-//! Controller event keys in a person's words, shared by the CLI and the
-//! terminal dashboard.
+//! Controller event keys in a person's words. Only the dashboard reads
+//! them so far, so a CLI-only build leaves the module out.
 
 /// What an event did to a client's connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

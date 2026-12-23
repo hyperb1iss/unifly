@@ -68,10 +68,12 @@ pub(crate) struct Observation {
     pub from_ap: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to_ap: Option<String>,
-    /// The network and signal a roam record carries, which the report's
-    /// JSON holds inside `message`.
+    /// The network and signal a roam record carries, for the dashboard.
+    /// The report's text and JSON hold them inside `message`.
+    #[cfg(feature = "tui")]
     #[serde(skip)]
     pub ssid: Option<String>,
+    #[cfg(feature = "tui")]
     #[serde(skip)]
     pub signal_dbm: Option<i32>,
 }
@@ -416,7 +418,9 @@ impl Diagnosis {
                     message: event.message,
                     from_ap: None,
                     to_ap: None,
+                    #[cfg(feature = "tui")]
                     ssid: event.ssid,
+                    #[cfg(feature = "tui")]
                     signal_dbm: None,
                     client_mac: event.client_mac,
                     device_mac: event.device_mac,
@@ -464,7 +468,9 @@ impl Diagnosis {
                 message: parts.join(" "),
                 from_ap: from,
                 to_ap: to,
+                #[cfg(feature = "tui")]
                 ssid,
+                #[cfg(feature = "tui")]
                 signal_dbm: signal.and_then(|dbm| dbm.parse().ok()),
                 client_mac: Some(self.mac.clone()),
                 device_mac: None,
