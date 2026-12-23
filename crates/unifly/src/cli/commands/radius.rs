@@ -48,7 +48,7 @@ pub async fn handle(
                 |r| radius_profile_row(r, &p),
                 |r| r.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
     }

@@ -53,7 +53,7 @@ pub async fn handle(
                 |a| admin_row(a, &p),
                 |a| a.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 

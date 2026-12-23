@@ -121,7 +121,7 @@ pub(super) async fn handle(
                 |policy| policy_row(policy, painter),
                 |policy| policy.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -131,7 +131,7 @@ pub(super) async fn handle(
             let out = output::render_single(&global.output, policy, policy_detail, |policy| {
                 policy.id.to_string()
             });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -382,7 +382,7 @@ pub(super) async fn handle(
                     }
                     OutputFormat::Yaml => output::render_yaml(&ordering),
                 };
-                output::print_output(&out, global.quiet);
+                output::print_output(&out, global.quiet)?;
             }
 
             Ok(())
@@ -448,7 +448,7 @@ async fn handle_create(
 
     if dry_run {
         let preview = Controller::preview_firewall_policy_create(req)?;
-        output::print_output(&util::render_change_preview(&preview, global), global.quiet);
+        output::print_output(&util::render_change_preview(&preview, global), global.quiet)?;
         if after_system && !global.quiet {
             eprintln!("The new policy would move after system-defined rules.");
         }
@@ -481,7 +481,7 @@ async fn handle_create(
         let out = crate::cli::output::render_single(&global.output, policy, policy_detail, |p| {
             p.id.to_string()
         });
-        crate::cli::output::print_output(&out, global.quiet);
+        crate::cli::output::print_created(&out, global.quiet);
     } else {
         crate::cli::output::warn_unrenderable_create(global.quiet);
     }
@@ -685,7 +685,7 @@ async fn handle_update(
         let preview = controller
             .preview_firewall_policy_update(&id, update)
             .await?;
-        output::print_output(&util::render_change_preview(&preview, global), global.quiet);
+        output::print_output(&util::render_change_preview(&preview, global), global.quiet)?;
         return Ok(());
     }
 

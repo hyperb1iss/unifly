@@ -105,7 +105,7 @@ pub(super) async fn lags(
             )
         }
     };
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }
 
@@ -138,7 +138,7 @@ pub(super) async fn mc_lag_domains(
             )
         }
     };
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }
 
@@ -171,6 +171,6 @@ pub(super) async fn switch_stacks(
             )
         }
     };
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }

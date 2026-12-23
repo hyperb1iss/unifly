@@ -97,7 +97,7 @@ pub async fn handle(
                 |v| voucher_row(v, &p),
                 |v| v.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -105,7 +105,7 @@ pub async fn handle(
             let snap = controller.fetch_vouchers().await?;
             let v = util::lookup::resolve(snap.as_slice(), &id)?;
             let out = output::render_single(&global.output, v, detail, |v| v.id.to_string());
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -137,7 +137,7 @@ pub async fn handle(
                     |v| voucher_row(v, &p),
                     |v| v.id.to_string(),
                 );
-                output::print_output(&out, global.quiet);
+                output::print_created(&out, global.quiet);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }

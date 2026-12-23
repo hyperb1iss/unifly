@@ -61,7 +61,7 @@ pub async fn handle(
                 |config| config_row(config, &painter),
                 |config| config.id.clone(),
             );
-            output::print_output(&rendered, global.quiet);
+            output::print_output(&rendered, global.quiet)?;
             Ok(())
         }
         Some(CloudSdwanCommand::Get { id }) => {
@@ -72,7 +72,7 @@ pub async fn handle(
                 output::render_json_pretty,
                 |config| config.id.clone(),
             );
-            output::print_output(&rendered, global.quiet);
+            output::print_output(&rendered, global.quiet)?;
             Ok(())
         }
         Some(CloudSdwanCommand::Status { id }) => {
@@ -81,7 +81,7 @@ pub async fn handle(
                 output::render_single(&global.output, &status, status_detail, |status| {
                     status.id.clone().unwrap_or_else(|| "sdwan-status".into())
                 });
-            output::print_output(&rendered, global.quiet);
+            output::print_output(&rendered, global.quiet)?;
             Ok(())
         }
     }

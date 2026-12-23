@@ -132,7 +132,7 @@ pub(super) async fn handle(
             return Ok(());
         }
     };
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }
 
@@ -167,6 +167,6 @@ async fn issue(
         },
         |_| key.clone(),
     );
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }

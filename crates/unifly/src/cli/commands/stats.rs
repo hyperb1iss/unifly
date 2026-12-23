@@ -117,7 +117,7 @@ pub async fn handle(
     };
 
     let out = render_stats(&data, &global.output);
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }
 

@@ -210,7 +210,7 @@ pub async fn handle(
                 |w| wifi_row(w, &p),
                 |w| w.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -227,7 +227,7 @@ pub async fn handle(
                 |ap| neighbor_row(ap, &p),
                 |ap| ap.bssid.clone(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             if total > max && !global.quiet {
                 eprintln!(
                     "Showing {max} of {total} results. Use --all or --limit <n> to see more."
@@ -255,7 +255,7 @@ pub async fn handle(
                         output::render_list(&global.output, &rows, ChannelRow::clone, |row| {
                             row.band.clone()
                         });
-                    output::print_output(&out, global.quiet);
+                    output::print_output(&out, global.quiet)?;
                 }
             } else {
                 // Machine formats need a single document, so every country's
@@ -267,7 +267,7 @@ pub async fn handle(
                 let out = output::render_list(&global.output, &rows, ChannelRow::clone, |row| {
                     row.band.clone()
                 });
-                output::print_output(&out, global.quiet);
+                output::print_output(&out, global.quiet)?;
             }
             Ok(())
         }
@@ -315,7 +315,7 @@ pub async fn handle(
                 let wifi = Arc::new(wifi);
                 let out =
                     output::render_single(&global.output, &wifi, detail, |w| w.id.to_string());
-                output::print_output(&out, global.quiet);
+                output::print_created(&out, global.quiet);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }
@@ -423,6 +423,6 @@ async fn handle_get(
         })?;
     let broadcast = Arc::new(broadcast);
     let out = output::render_single(&global.output, &broadcast, detail, |w| w.id.to_string());
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }

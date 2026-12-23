@@ -50,7 +50,7 @@ pub async fn handle(
                 |w| wan_row(w, &p),
                 |w| w.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
     }

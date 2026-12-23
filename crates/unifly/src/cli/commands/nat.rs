@@ -226,7 +226,7 @@ async fn handle_list(
         |policy| nat_row(policy, painter),
         |policy| policy.id.to_string(),
     );
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }
 
@@ -238,7 +238,7 @@ async fn handle_get(
     let snapshot = controller.fetch_nat_policies().await?;
     let policy = util::lookup::resolve(snapshot.as_slice(), id)?;
     let out = output::render_single(&global.output, policy, nat_detail, |p| p.id.to_string());
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }
 
@@ -285,7 +285,7 @@ async fn handle_create(
     if let unifly_api::CommandResult::NatPolicy(policy) = result {
         let policy = Arc::new(policy);
         let out = output::render_single(&global.output, &policy, nat_detail, |p| p.id.to_string());
-        output::print_output(&out, global.quiet);
+        output::print_created(&out, global.quiet);
     } else {
         output::warn_unrenderable_create(global.quiet);
     }

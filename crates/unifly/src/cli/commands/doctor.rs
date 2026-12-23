@@ -188,7 +188,7 @@ pub async fn handle(global: &GlobalOpts) -> Result<(), CliError> {
     let rendered = output::render_single(&global.output, &report, Report::describe, |r| {
         r.status.to_owned()
     });
-    output::print_output(&rendered, global.quiet);
+    output::print_output(&rendered, global.quiet)?;
     if !usable {
         return Err(CliError::DoctorFailed);
     }

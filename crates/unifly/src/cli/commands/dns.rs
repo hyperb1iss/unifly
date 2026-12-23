@@ -89,7 +89,7 @@ pub async fn handle(
                 |d| dns_row(d, &p),
                 |d| d.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -97,7 +97,7 @@ pub async fn handle(
             let snap = controller.fetch_dns_policies().await?;
             let d = util::lookup::resolve(snap.as_slice(), &id)?;
             let out = output::render_single(&global.output, d, detail, |d| d.id.to_string());
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -145,7 +145,7 @@ pub async fn handle(
                 let policy = Arc::new(policy);
                 let out =
                     output::render_single(&global.output, &policy, detail, |d| d.id.to_string());
-                output::print_output(&out, global.quiet);
+                output::print_created(&out, global.quiet);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }

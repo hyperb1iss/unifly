@@ -154,7 +154,7 @@ pub async fn handle(controller: &Controller, global: &GlobalOpts) -> Result<(), 
             |_| String::new(),
             |_| String::new(),
         );
-        output::print_output(&out, global.quiet);
+        output::print_output(&out, global.quiet)?;
         return Ok(());
     }
 
@@ -273,7 +273,7 @@ pub async fn handle(controller: &Controller, global: &GlobalOpts) -> Result<(), 
         }
     }
 
-    output::print_output(out.trim_end(), global.quiet);
+    output::print_output(out.trim_end(), global.quiet)?;
     Ok(())
 }
 

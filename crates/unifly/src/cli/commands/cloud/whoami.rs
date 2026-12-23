@@ -19,7 +19,7 @@ pub async fn handle(client: &SiteManagerClient, global: &GlobalOpts) -> Result<(
         },
     })?;
     let rendered = output::render_single(&global.output, &identity, describe, |i| i.key.id.clone());
-    output::print_output(&rendered, global.quiet);
+    output::print_output(&rendered, global.quiet)?;
     Ok(())
 }
 

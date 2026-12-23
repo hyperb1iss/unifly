@@ -81,7 +81,7 @@ pub async fn handle(
                 |a| dpi_app_row(a, &p),
                 |a| a.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -94,7 +94,7 @@ pub async fn handle(
                 |_| format!("DPI is {state}"),
                 |_| state.to_owned(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -127,7 +127,7 @@ pub async fn handle(
                 |c| dpi_category_row(c, &p),
                 |c| c.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
     }

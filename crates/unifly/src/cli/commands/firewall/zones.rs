@@ -63,7 +63,7 @@ pub(super) async fn handle(
                 |zone| zone_row(zone, painter),
                 |zone| zone.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -73,7 +73,7 @@ pub(super) async fn handle(
             let out = output::render_single(&global.output, zone, zone_detail, |zone| {
                 zone.id.to_string()
             });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -112,7 +112,7 @@ pub(super) async fn handle(
                     crate::cli::output::render_single(&global.output, &zone, zone_detail, |z| {
                         z.id.to_string()
                     });
-                crate::cli::output::print_output(&out, global.quiet);
+                crate::cli::output::print_created(&out, global.quiet);
             } else {
                 crate::cli::output::warn_unrenderable_create(global.quiet);
             }

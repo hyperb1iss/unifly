@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use unifly_api::{Command as CoreCommand, Controller, EntityId};
 
 use crate::cli::args::{
-    GlobalOpts, MagicSiteToSiteVpnArgs, MagicSiteToSiteVpnCommand, OutputFormat,
+    GlobalOpts, ListArgs, MagicSiteToSiteVpnArgs, MagicSiteToSiteVpnCommand, OutputFormat,
     RemoteAccessVpnArgs, RemoteAccessVpnCommand, SiteToSiteVpnArgs, SiteToSiteVpnCommand, VpnArgs,
     VpnClientsArgs, VpnClientsCommand, VpnCommand, VpnConnectionsArgs, VpnConnectionsCommand,
     VpnPeersArgs, VpnPeersCommand, VpnServersArgs, VpnServersCommand, VpnSettingsArgs,
@@ -57,7 +57,7 @@ pub async fn handle(
                 |sa| ipsec_sa_row(sa, &painter),
                 ipsec_sa_identity,
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnCommand::Health => {
@@ -75,7 +75,7 @@ pub async fn handle(
                         |health| vpn_health_detail(health, &painter),
                         |health| health.subsystem.clone(),
                     );
-                    output::print_output(&out, global.quiet);
+                    output::print_output(&out, global.quiet)?;
                     Ok(())
                 }
                 None => Err(CliError::NotFound {
@@ -105,6 +105,24 @@ pub async fn handle(
     }
 }
 
+/// The options of an explicit `list`. The inventory takes the same ones
+/// without it, and any given there would otherwise be dropped.
+fn own_options(inventory: &ListArgs, list: ListArgs) -> Result<ListArgs, CliError> {
+    let ListArgs {
+        limit: 25,
+        offset: 0,
+        all: false,
+        filter: None,
+    } = inventory
+    else {
+        return Err(CliError::Validation {
+            field: "list".into(),
+            reason: "put the list options after `list`, or leave `list` out".into(),
+        });
+    };
+    Ok(list)
+}
+
 async fn handle_servers(
     controller: &Controller,
     args: VpnServersArgs,
@@ -117,7 +135,7 @@ async fn handle_servers(
         Some(VpnServersCommand::Get { id }) => {
             return show_server(controller, id, global, painter).await;
         }
-        Some(VpnServersCommand::List(list)) => list,
+        Some(VpnServersCommand::List(list)) => own_options(&args.list, list)?,
         None => args.list,
     };
     let servers = util::apply_list_args(controller.list_vpn_servers().await?, &list, global.quiet);
@@ -127,7 +145,7 @@ async fn handle_servers(
         |server| vpn_server_row(server, painter),
         |server| server.id.to_string(),
     );
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }
 
@@ -148,7 +166,7 @@ async fn show_server(
                 |server| server_detail(server, painter),
                 |server| server.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         None => Err(CliError::NotFound {
@@ -171,7 +189,7 @@ async fn handle_tunnels(
         Some(VpnTunnelsCommand::Get { id }) => {
             return show_tunnel(controller, id, global, painter).await;
         }
-        Some(VpnTunnelsCommand::List(list)) => list,
+        Some(VpnTunnelsCommand::List(list)) => own_options(&args.list, list)?,
         None => args.list,
     };
     let tunnels = util::apply_list_args(controller.list_vpn_tunnels().await?, &list, global.quiet);
@@ -181,7 +199,7 @@ async fn handle_tunnels(
         |tunnel| vpn_tunnel_row(tunnel, painter),
         |tunnel| tunnel.id.to_string(),
     );
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }
 
@@ -202,7 +220,7 @@ async fn show_tunnel(
                 |tunnel| tunnel_detail(tunnel, painter),
                 |tunnel| tunnel.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         None => Err(CliError::NotFound {
@@ -234,7 +252,7 @@ async fn handle_site_to_site(
                 |vpn| site_to_site_vpn_row(vpn, painter),
                 |vpn| vpn.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         SiteToSiteVpnCommand::Get { id } => {
@@ -242,7 +260,7 @@ async fn handle_site_to_site(
             let out = output::render_single(&global.output, &vpn, site_to_site_vpn_detail, |vpn| {
                 vpn.id.to_string()
             });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         SiteToSiteVpnCommand::Create { from_file } => {
@@ -304,7 +322,7 @@ fn print_created_record(global: &GlobalOpts, value: &serde_json::Value) {
                 .to_owned()
         },
     );
-    output::print_output(&out, global.quiet);
+    output::print_created(&out, global.quiet);
 }
 
 async fn handle_remote_access(
@@ -328,7 +346,7 @@ async fn handle_remote_access(
                 |server| remote_access_vpn_server_row(server, painter),
                 |server| server.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         RemoteAccessVpnCommand::Get { id } => {
@@ -339,7 +357,7 @@ async fn handle_remote_access(
                 remote_access_vpn_server_detail,
                 |server| server.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         RemoteAccessVpnCommand::Create { from_file } => {
@@ -378,7 +396,7 @@ async fn handle_remote_access(
                 |port| openvpn_port_row(*port, painter),
                 ToString::to_string,
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         RemoteAccessVpnCommand::DownloadConfig { id, path } => {
@@ -432,7 +450,7 @@ async fn handle_settings(
                 |setting| vpn_setting_row(setting, painter),
                 |setting| setting.key.clone(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnSettingsCommand::Get { key } => {
@@ -443,7 +461,7 @@ async fn handle_settings(
                 output::render_single(&global.output, &setting, vpn_setting_detail, |setting| {
                     setting.key.clone()
                 });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnSettingsCommand::Set { key, enabled } => {
@@ -492,7 +510,7 @@ async fn handle_clients(
                 |client| vpn_client_profile_row(client, painter),
                 |client| client.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnClientsCommand::Get { id } => {
@@ -503,7 +521,7 @@ async fn handle_clients(
                 vpn_client_profile_detail,
                 |client| client.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnClientsCommand::Create { from_file } => {
@@ -572,7 +590,7 @@ async fn handle_connections(
                 |connection| vpn_client_connection_row(connection, painter),
                 |connection| connection.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnConnectionsCommand::Get { id } => {
@@ -583,7 +601,7 @@ async fn handle_connections(
                 vpn_client_connection_detail,
                 |connection| connection.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnConnectionsCommand::Restart { id } => {
@@ -626,7 +644,7 @@ async fn handle_peers(
                 |peer| wireguard_peer_row(peer, painter),
                 |peer| peer.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnPeersCommand::Get { server_id, id } => {
@@ -634,7 +652,7 @@ async fn handle_peers(
             let out = output::render_single(&global.output, &peer, wireguard_peer_detail, |peer| {
                 peer.id.to_string()
             });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnPeersCommand::Create {
@@ -699,7 +717,7 @@ async fn handle_peers(
                 |subnet| wireguard_peer_subnet_row(subnet, painter),
                 Clone::clone,
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
     }
@@ -726,7 +744,7 @@ async fn handle_magic_site_to_site(
                 |config| magic_site_to_site_vpn_config_row(config, painter),
                 |config| config.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         MagicSiteToSiteVpnCommand::Get { id } => {
@@ -737,7 +755,7 @@ async fn handle_magic_site_to_site(
                 magic_site_to_site_vpn_config_detail,
                 |config| config.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
     }

@@ -197,3 +197,69 @@ fn a_default_output_that_does_not_exist_is_named() {
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("defaults.output"), "{stderr}");
 }
+
+#[tokio::test]
+async fn a_list_option_ahead_of_list_is_refused_not_dropped() {
+    let server = mock_api_key_controller().await;
+    for (inventory, route) in [
+        ("servers", "vpn/servers"),
+        ("tunnels", "vpn/site-to-site-tunnels"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/{route}"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "offset": 0, "limit": 200, "count": 0, "totalCount": 0, "data": [],
+            })))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let (code, stderr) = refused(&server, &["vpn", inventory, "--limit", "1", "list"]);
+        assert_eq!(code, Some(2), "{inventory}: {stderr}");
+        for accepted in [
+            &["--limit", "1"][..],
+            &["list", "--limit", "1"],
+            &["-o", "json", "list"],
+        ] {
+            let mut command = mock_cmd(&server);
+            command.args(["vpn", inventory]).args(accepted);
+            command.assert().success();
+        }
+    }
+}
+
+/// Every write to `/dev/full` fails the way a full disk does.
+#[cfg(target_os = "linux")]
+#[test]
+fn output_that_cannot_be_written_fails_the_command() {
+    for args in [
+        &["devices", "ports-export", "sw-core"][..],
+        &["devices", "list"],
+        &["devices", "list", "-o", "json"],
+    ] {
+        let full = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .expect("/dev/full opens");
+        let output = std::process::Command::new(assert_cmd::cargo::cargo_bin!("unifly"))
+            .env("HOME", "/tmp/unifly-test-nonexistent")
+            .env("XDG_CONFIG_HOME", "/tmp/unifly-test-nonexistent")
+            .args(["--demo-fleet", "--demo-seed", "42"])
+            .args(args)
+            .stdout(full)
+            .output()
+            .expect("unifly runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains("No space left"), "{args:?}: {stderr}");
+    }
+}
+
+#[tokio::test]
+async fn a_request_file_that_is_not_there_is_named() {
+    let server = mock_api_key_controller().await;
+    let (code, stderr) = refused(&server, &["networks", "create", "-F", "no-such-lab.json"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("no-such-lab.json"), "{stderr}");
+}

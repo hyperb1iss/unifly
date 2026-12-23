@@ -103,7 +103,7 @@ pub(super) async fn handle(
                 |group| group_row(group, painter),
                 |group| group.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -113,7 +113,7 @@ pub(super) async fn handle(
             let out = output::render_single(&global.output, group, group_detail, |group| {
                 group.id.to_string()
             });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -174,7 +174,7 @@ async fn handle_create(
         let out = crate::cli::output::render_single(&global.output, &group, group_detail, |g| {
             g.id.to_string()
         });
-        crate::cli::output::print_output(&out, global.quiet);
+        crate::cli::output::print_created(&out, global.quiet);
     } else {
         crate::cli::output::warn_unrenderable_create(global.quiet);
     }

@@ -1,5 +1,7 @@
 //! Port configuration previews share the live port listing's formatting and connections.
 
+use std::io;
+
 use serde::Serialize;
 use tabled::Tabled;
 use unifly_api::controller::PortChange;
@@ -66,10 +68,9 @@ pub(super) fn show_port_preview(
     mac: &MacAddress,
     changes: &[PortChange],
     global: &GlobalOpts,
-) {
+) -> io::Result<()> {
     if changes.is_empty() && matches!(global.output, OutputFormat::Table) {
-        output::print_output("No port changes", global.quiet);
-        return;
+        return output::print_output("No port changes", global.quiet);
     }
     let painter = Painter::new(global);
     let mut connections = group_connections_by_port(
@@ -90,5 +91,5 @@ pub(super) fn show_port_preview(
         |preview| preview_row(preview, &painter),
         |preview| preview.change.before.index.to_string(),
     );
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)
 }

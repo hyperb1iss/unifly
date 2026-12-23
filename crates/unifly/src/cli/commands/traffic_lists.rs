@@ -76,7 +76,7 @@ pub async fn handle(
                 |t| traffic_list_row(t, &p),
                 |t| t.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -84,7 +84,7 @@ pub async fn handle(
             let snap = controller.fetch_traffic_matching_lists().await?;
             let t = util::lookup::resolve(snap.as_slice(), &id)?;
             let out = output::render_single(&global.output, t, detail, |t| t.id.to_string());
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -126,7 +126,7 @@ pub async fn handle(
                 let list = Arc::new(list);
                 let out =
                     output::render_single(&global.output, &list, detail, |t| t.id.to_string());
-                output::print_output(&out, global.quiet);
+                output::print_created(&out, global.quiet);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }

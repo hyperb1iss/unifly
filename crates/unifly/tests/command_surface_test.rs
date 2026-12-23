@@ -176,6 +176,9 @@ fn every_documented_command_parses() {
                 let Some(args) = unifly_args(&words) else {
                     continue;
                 };
+                if !cfg!(feature = "tui") && args.iter().any(|arg| arg == "tui") {
+                    continue;
+                }
                 checked += 1;
                 let Err(error) = Cli::try_parse_from(args) else {
                     continue;

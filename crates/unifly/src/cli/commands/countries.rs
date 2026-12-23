@@ -35,6 +35,6 @@ pub async fn handle(controller: &Controller, global: &GlobalOpts) -> Result<(), 
         |c| country_row(c, &p),
         |c| c.code.clone(),
     );
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }

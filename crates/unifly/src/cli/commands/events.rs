@@ -67,7 +67,7 @@ pub async fn handle(
                 |e| event_row(e, &p),
                 |e| e.id.as_ref().map(ToString::to_string).unwrap_or_default(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -119,8 +119,10 @@ async fn watch_events(
 
                         let line = watch_line(&event, format);
 
-                        if writeln!(stdout, "{line}").is_err() {
-                            break; // Broken pipe
+                        match writeln!(stdout, "{line}") {
+                            // The reader is done.
+                            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => break,
+                            written => written?,
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,

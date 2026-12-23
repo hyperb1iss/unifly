@@ -20,7 +20,7 @@ pub(super) async fn handle(args: ConfigArgs, global: &GlobalOpts) -> Result<(), 
             let out = output::render_single(&global.output, &cfg, format_config_redacted, |_| {
                 "config".into()
             });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -110,7 +110,7 @@ pub(super) async fn handle(args: ConfigArgs, global: &GlobalOpts) -> Result<(), 
             names.sort();
             for name in names {
                 let marker = if name == default { " *" } else { "" };
-                println!("{name}{marker}");
+                output::write_stdout(&format!("{name}{marker}\n"))?;
             }
             Ok(())
         }

@@ -46,6 +46,6 @@ pub async fn handle(
         OutputFormat::Yaml => output::render_yaml(&result),
         _ => output::render_json_pretty(&result),
     };
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }
