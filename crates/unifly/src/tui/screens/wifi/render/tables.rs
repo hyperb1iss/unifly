@@ -305,12 +305,12 @@ impl WifiScreen {
             .number();
         sheet
             .column("Health", |row| {
-                health_cell(self.ssid_health(&ssids[row].name))
+                health_cell(self.stations.on_ssid(&ssids[row].name).health)
             })
             .rank(3)
             .number();
         let rate = |row: usize, side: fn(Bandwidth) -> u64| {
-            let now = self.ssid_bandwidth(&ssids[row].name);
+            let now = self.stations.on_ssid(&ssids[row].name).bandwidth;
             known(now.map(|now| fmt_bits_short(side(now))))
         };
         sheet

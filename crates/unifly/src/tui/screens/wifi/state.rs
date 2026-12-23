@@ -3,10 +3,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use ratatui::widgets::TableState;
-use unifly_api::model::{Bandwidth, WifiBroadcast};
+use unifly_api::model::WifiBroadcast;
 use unifly_api::session_models::RogueAp;
-use unifly_api::{Client, ClientType, Device, DeviceType, EntityId, MacAddress};
+use unifly_api::{Client, Device, DeviceType, EntityId, MacAddress};
 
+use super::stations::{Stations, on_air};
 use super::{FocusedAp, OverviewPanel, RoamTarget, Visit, WifiScreen};
 use crate::cli::commands::util::order;
 use crate::tui::action::{Action, WifiBand, WifiSortField, WifiSubTab};
@@ -33,7 +34,7 @@ impl WifiScreen {
             loaded: super::Loaded::default(),
             network_names: HashMap::new(),
             ap_names: HashMap::new(),
-            ap_clients: super::client_index::ApClients::default(),
+            stations: Stations::default(),
             ap_table_state: TableState::default(),
             client_table_state: TableState::default(),
             ssid_table_state: TableState::default(),
@@ -173,6 +174,7 @@ impl WifiScreen {
                     .iter()
                     .map(|device| (device.mac.clone(), display_device_name(device)))
                     .collect();
+                self.stations = Stations::new(&self.clients, &self.devices);
                 self.refresh_focused_ap();
                 self.follow_rows(&selected);
             }
@@ -183,7 +185,7 @@ impl WifiScreen {
                 let selected = self.selected_rows();
                 self.clients = Arc::new(order::clients(clients));
                 self.loaded.clients = true;
-                self.ap_clients = super::client_index::ApClients::new(&self.clients);
+                self.stations = Stations::new(&self.clients, &self.devices);
                 self.follow_rows(&selected);
             }
             Action::NetworksUpdated(networks) => {
@@ -335,7 +337,7 @@ impl WifiScreen {
         match self.ap_sort {
             WifiSortField::Health => aps.sort_by_cached_key(|ap| Reverse(self.ap_health(ap))),
             WifiSortField::Clients => {
-                aps.sort_by_cached_key(|ap| Reverse(self.ap_clients(ap).len()));
+                aps.sort_by_cached_key(|ap| Reverse(self.ap_client_count(ap)));
             }
             WifiSortField::Channel => aps.sort_by_cached_key(|ap| {
                 let channel = self.ap_channel_profile(ap).map(|(channel, _)| channel);
@@ -355,9 +357,13 @@ impl WifiScreen {
         let mut clients: Vec<_> = self
             .clients
             .iter()
-            .filter(|client| client.client_type == ClientType::Wireless)
-            .filter(|client| client.wireless.is_some())
-            .filter(|client| focus.is_none_or(|mac| client_on_ap(client, mac)))
+            .filter(|client| on_air(client))
+            // Without a session nothing here could be read, and the table
+            // says so in place of a list of blanks.
+            .filter(|client| client.wireless.is_some() || !self.session_missing())
+            .filter(|client| {
+                focus.is_none_or(|mac| self.stations.ap_macs(client).any(|on| on == mac))
+            })
             .filter(|client| query.is_empty() || client_matches(client, &query))
             .collect();
 
@@ -549,7 +555,7 @@ impl WifiScreen {
     }
 
     pub(super) fn ap_clients(&self, ap: &Device) -> &[Arc<Client>] {
-        self.ap_clients.get(&ap.mac)
+        self.stations.on_ap(&ap.mac)
     }
 
     pub(super) fn ap_health(&self, ap: &Device) -> Option<u8> {
@@ -567,59 +573,38 @@ impl WifiScreen {
 
     /// The name of the AP `client` is on, or a dash.
     pub(super) fn client_ap_name(&self, client: &Client) -> String {
-        let bssid = client
-            .wireless
-            .as_ref()
-            .and_then(|wireless| wireless.bssid.as_ref());
-        client
-            .uplink_device_mac
-            .as_ref()
-            .into_iter()
-            .chain(bssid)
+        self.stations
+            .ap_macs(client)
             .find_map(|mac| self.ap_names.get(mac))
             .cloned()
             .unwrap_or_else(|| "─".to_string())
     }
 
     /// How many wireless clients are on the SSID named `name`, or `None`
-    /// without the session that says which SSID a client is on.
+    /// while a client has not said which SSID it is on and could be there.
     pub(super) fn ssid_client_count(&self, name: &str) -> Option<usize> {
-        (!self.session_missing()).then(|| self.ssid_clients(name).count())
-    }
-
-    /// The clients that say they are on the SSID named `name`.
-    fn ssid_clients(&self, name: &str) -> impl Iterator<Item = &Arc<Client>> {
-        self.clients.iter().filter(move |client| {
-            let wireless = client.wireless.as_ref();
-            wireless.and_then(|wireless| wireless.ssid.as_deref()) == Some(name)
-        })
-    }
-
-    /// The mean health of the clients on the SSID named `name`.
-    pub(super) fn ssid_health(&self, name: &str) -> Option<u8> {
-        mean_health(self.ssid_clients(name))
-    }
-
-    /// What the clients on the SSID named `name` move right now, together,
-    /// or `None` when no client reports a rate.
-    pub(super) fn ssid_bandwidth(&self, name: &str) -> Option<Bandwidth> {
-        self.ssid_clients(name)
-            .filter_map(|client| client.bandwidth)
-            .reduce(|sum, client| Bandwidth {
-                tx_bytes_per_sec: sum.tx_bytes_per_sec.saturating_add(client.tx_bytes_per_sec),
-                rx_bytes_per_sec: sum.rx_bytes_per_sec.saturating_add(client.rx_bytes_per_sec),
-            })
-    }
-
-    /// How many clients are on `ap`, or `None` without the session that
-    /// says which AP a client is on.
-    pub(super) fn ap_client_count(&self, ap: &Device) -> Option<usize> {
-        if self.session_missing() {
-            return ap
-                .client_count
-                .and_then(|count| usize::try_from(count).ok());
+        match self.stations.on_ssid(name).count {
+            0 => self.nobody_if(self.stations.all_on_ssids),
+            count => Some(count),
         }
-        Some(self.ap_clients(ap).len())
+    }
+
+    /// How many clients are on `ap`: the ones that name it, else the
+    /// controller's own count. `None` when neither says.
+    pub(super) fn ap_client_count(&self, ap: &Device) -> Option<usize> {
+        match self.ap_clients(ap).len() {
+            0 => self.nobody_if(self.stations.all_on_aps).or_else(|| {
+                let count = ap.client_count?;
+                usize::try_from(count).ok()
+            }),
+            count => Some(count),
+        }
+    }
+
+    /// Zero, where a client that is not listed cannot be missing: the list
+    /// is here, a session could read it, and `all_placed` holds.
+    fn nobody_if(&self, all_placed: bool) -> Option<usize> {
+        (self.loaded.clients && !self.session_missing() && all_placed).then_some(0)
     }
 
     /// Whether `neighbor` was seen by the focused AP, or no AP is focused.
@@ -701,15 +686,6 @@ fn neighbor_key(neighbor: &RogueAp) -> String {
     )
 }
 
-fn client_on_ap(client: &Client, ap: &MacAddress) -> bool {
-    client.uplink_device_mac.as_ref() == Some(ap)
-        || client
-            .wireless
-            .as_ref()
-            .and_then(|wireless| wireless.bssid.as_ref())
-            == Some(ap)
-}
-
 /// Whether an AP matches a lowercased search `query`.
 fn ap_matches(device: &Device, query: &str) -> bool {
     display_device_name(device).to_lowercase().contains(query)
@@ -746,7 +722,7 @@ fn neighbor_matches(neighbor: &RogueAp, query: &str) -> bool {
 }
 
 /// The mean health of `clients`, or `None` when none of them has a score.
-fn mean_health<'a>(clients: impl IntoIterator<Item = &'a Arc<Client>>) -> Option<u8> {
+pub(super) fn mean_health<'a>(clients: impl IntoIterator<Item = &'a Arc<Client>>) -> Option<u8> {
     let (sum, count) = clients
         .into_iter()
         .filter_map(|client| client.wireless.as_ref()?.satisfaction)

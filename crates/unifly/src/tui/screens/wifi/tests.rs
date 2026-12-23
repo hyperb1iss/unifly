@@ -498,20 +498,6 @@ fn the_banner_counts_aps_that_are_not_online() {
 }
 
 #[test]
-fn an_ap_without_clients_has_no_score_in_its_detail() {
-    let mut screen = WifiScreen::new();
-    screen.apply_action(&Action::DevicesUpdated(Arc::new(vec![access_point(
-        "01", "ap-a",
-    )])));
-    screen.handle_key_input(key(KeyCode::Enter));
-
-    let shown = rendered(&screen);
-    assert!(shown.contains("no clients connected"), "{shown}");
-    assert!(!shown.contains("0/100"), "{shown}");
-    assert!(!shown.contains("Retries: High"), "{shown}");
-}
-
-#[test]
 fn the_ap_detail_reports_each_radios_own_numbers() {
     let mut screen = site();
     let radios: Vec<unifly_api::model::Radio> = serde_json::from_value(json!([
@@ -671,6 +657,125 @@ fn without_a_session_nothing_polls_and_each_sub_tab_says_why() {
         color.is_none(),
         "no health claim without client data: {message}"
     );
+}
+
+/// A wireless client as the Integration API alone reports it: on `ap`, and
+/// nothing about its link.
+fn unread_client(id: u128, ap: Option<&str>) -> Arc<Client> {
+    with(&wireless_client(id, AP_A, 80), |client| {
+        client.wireless = None;
+        client.uplink_device_mac = None;
+        client.uplink_device_id = ap.map(EntityId::from);
+    })
+}
+
+#[test]
+fn clients_whose_links_could_not_be_read_are_still_there() {
+    let mut screen = site();
+    screen.apply_action(&ssid_fixture());
+    // A blocked client the controller only remembers is not one of them.
+    let remembered = with(&unread_client(5, None), |client| client.blocked = true);
+    screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![
+        unread_client(1, Some("01")),
+        unread_client(2, Some("01")),
+        unread_client(3, None),
+        remembered,
+    ])));
+
+    let shown = rendered(&screen);
+    assert!(shown.contains("no client signals yet"), "{shown}");
+    let count = |screen: &WifiScreen, name: &str| {
+        let mut aps = screen.ap_devices().into_iter();
+        let ap = aps.find(|ap| ap.name.as_deref() == Some(name));
+        screen.ap_client_count(ap.expect("the AP"))
+    };
+    assert_eq!(count(&screen, "ap-a"), Some(2));
+    assert_eq!(count(&screen, "ap-b"), None, "the third may be on it");
+    assert_eq!(screen.ssid_client_count("Studio"), None);
+
+    screen.apply_action(&Action::WifiSubTab(WifiSubTab::Clients));
+    let shown = rendered(&screen);
+    let row = |name: &str| shown.lines().find(|line| line.contains(name));
+    assert!(
+        row("client-1").is_some_and(|row| row.contains("ap-a")),
+        "{shown}"
+    );
+    assert!(row("client-3").is_some(), "{shown}");
+    assert!(row("client-5").is_none(), "{shown}");
+
+    // The focus finds them by the same uplink.
+    screen.apply_action(&Action::WifiFocusAp(Some(
+        access_point("01", "ap-a").id.clone(),
+    )));
+    let shown = rendered(&screen);
+    assert!(
+        shown.contains("client-2") && !shown.contains("client-3"),
+        "{shown}"
+    );
+
+    // Once the links are read, everything has a place and the note goes.
+    screen.apply_action(&Action::WifiFocusAp(None));
+    screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![wireless_client(
+        1, AP_A, 80,
+    )])));
+    assert_eq!(count(&screen, "ap-b"), Some(0));
+    assert_eq!(screen.ssid_client_count("Guest"), Some(0));
+    assert!(!rendered(&screen).contains("no client signals"));
+}
+
+#[test]
+fn scores_kept_from_an_earlier_refresh_are_marked() {
+    let mut screen = site();
+    screen.apply_action(&ssid_fixture());
+    let kept = with(&wireless_client(1, AP_A, 80), |client| {
+        client.link_last_observed_at = Some("2026-01-02T03:04:05Z".parse().expect("a time"));
+    });
+    for (clients, marked) in [
+        (vec![kept, wireless_client(2, AP_A, 70)], true),
+        (vec![wireless_client(1, AP_A, 80)], false),
+    ] {
+        screen.apply_action(&Action::ClientsUpdated(Arc::new(clients)));
+        for tab in [WifiSubTab::Overview, WifiSubTab::Clients, WifiSubTab::Ssids] {
+            screen.apply_action(&Action::WifiSubTab(tab));
+            let shown = rendered(&screen);
+            assert_eq!(shown.contains("client refresh failed"), marked, "{shown}");
+        }
+    }
+}
+
+#[test]
+fn an_ap_says_which_kind_of_nothing_it_has_to_score() {
+    let mut screen = WifiScreen::new();
+    screen.apply_action(&full_access());
+    screen.apply_action(&Action::DevicesUpdated(Arc::new(vec![access_point(
+        "01", "ap-a",
+    )])));
+    screen.handle_key_input(key(KeyCode::Enter));
+    let shown = rendered(&screen);
+    assert!(
+        !shown.contains("no clients connected"),
+        "not known yet: {shown}"
+    );
+    assert!(!shown.contains("None connected"), "{shown}");
+
+    let unscored = with(&wireless_client(1, AP_A, 80), |client| {
+        if let Some(wireless) = &mut client.wireless {
+            wireless.satisfaction = None;
+        }
+    });
+    screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![unscored])));
+    let shown = rendered(&screen);
+    assert!(shown.contains("its clients have no score yet"), "{shown}");
+    assert!(!shown.contains("no clients connected"), "{shown}");
+
+    screen.apply_action(&Action::ClientsUpdated(Arc::new(Vec::new())));
+    let shown = rendered(&screen);
+    assert!(
+        shown.contains("no clients connected, nothing to score"),
+        "{shown}"
+    );
+    assert!(shown.contains("None connected"), "{shown}");
+    assert!(!shown.contains("0/100"), "{shown}");
 }
 
 #[test]

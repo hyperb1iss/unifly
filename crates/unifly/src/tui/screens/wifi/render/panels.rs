@@ -70,6 +70,7 @@ impl WifiScreen {
     /// The client list is cut to what is left under the rest.
     fn ap_detail_lines(&self, ap: &Device, rows: usize) -> Vec<Line<'static>> {
         let clients = self.ap_clients(ap);
+        let count = self.ap_client_count(ap);
         let mut lines = vec![ap_heading(ap)];
         lines.push(match self.ap_health(ap) {
             Some(health) => {
@@ -87,7 +88,14 @@ impl WifiScreen {
             ]),
             None if ap.state == DeviceState::Online => Line::from(vec![
                 Span::styled(" Health  ", muted()),
-                Span::styled("no clients connected, nothing to score", secondary()),
+                Span::styled(
+                    match count {
+                        Some(0) => "no clients connected, nothing to score",
+                        Some(_) => "its clients have no score yet",
+                        None => "its clients are not known yet",
+                    },
+                    secondary(),
+                ),
             ]),
             None => Line::from(vec![
                 Span::styled(" Health  ", muted()),
@@ -131,7 +139,7 @@ impl WifiScreen {
         let room = rows.saturating_sub(lines.len() + 2);
         if !self.session_missing() && room > 0 {
             lines.push(Line::from(""));
-            lines.extend(client_lines(clients, room));
+            lines.extend(client_lines(clients, count, room));
         }
         lines
     }
@@ -461,14 +469,25 @@ impl WifiScreen {
 }
 
 /// The clients of an AP, as many as fit in `room` rows under a heading,
-/// then how many did not.
-fn client_lines(clients: &[std::sync::Arc<unifly_api::Client>], room: usize) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::from(Span::styled(
-        format!(" Clients ({})", clients.len()),
-        theme::table_header(),
-    ))];
+/// then how many did not. `count` is how many it has, which can be known
+/// without knowing which ones.
+fn client_lines(
+    clients: &[std::sync::Arc<unifly_api::Client>],
+    count: Option<usize>,
+    room: usize,
+) -> Vec<Line<'static>> {
+    let heading = count.map_or_else(
+        || " Clients".to_owned(),
+        |count| format!(" Clients ({count})"),
+    );
+    let mut lines = vec![Line::from(Span::styled(heading, theme::table_header()))];
     if clients.is_empty() {
-        lines.push(Line::from(Span::styled("  None connected", muted())));
+        let note = match count {
+            Some(0) => "  None connected",
+            Some(_) => "  Which ones is not known yet",
+            None => "  Not known yet",
+        };
+        lines.push(Line::from(Span::styled(note, muted())));
         return lines;
     }
     let shown = if clients.len() > room {

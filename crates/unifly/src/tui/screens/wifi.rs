@@ -1,5 +1,4 @@
 mod channels;
-mod client_index;
 mod fetch;
 mod input;
 mod keys;
@@ -8,6 +7,7 @@ mod roam;
 mod ssid_detail;
 mod ssids;
 mod state;
+mod stations;
 #[cfg(test)]
 mod tests;
 
@@ -103,7 +103,7 @@ pub struct WifiScreen {
     network_names: HashMap<EntityId, String>,
     /// AP names by MAC, for the client and neighbor tables.
     ap_names: HashMap<MacAddress, String>,
-    ap_clients: client_index::ApClients,
+    stations: stations::Stations,
     ap_table_state: TableState,
     client_table_state: TableState,
     ssid_table_state: TableState,
