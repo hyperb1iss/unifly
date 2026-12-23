@@ -12,10 +12,9 @@ use crate::tui::render_caps;
 pub(super) fn render_scene(scene: &ChartScene<'_>, area: Rect, buf: &mut Buffer) -> bool {
     use crate::tui::graphics::CachedChart;
 
-    let Some(picker) = crate::tui::graphics::current_picker() else {
+    let Some(font_size) = crate::tui::graphics::cell_size() else {
         return false;
     };
-    let font_size = picker.font_size();
     let target = Size::new(area.width.max(1), area.height.max(1));
     let slot = graphics_chart_slot_key(scene, area, font_size);
     let key = graphics_chart_key(scene, area, font_size);

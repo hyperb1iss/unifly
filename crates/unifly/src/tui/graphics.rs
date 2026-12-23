@@ -14,8 +14,10 @@ use ratatui::widgets::Widget;
 use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use ratatui_image::picker::{Capability, Picker, ProtocolType};
 use ratatui_image::protocol::Protocol;
+use ratatui_image::protocol::iterm2::Iterm2;
 use ratatui_image::protocol::kitty::Kitty;
-use ratatui_image::{Image, Resize};
+use ratatui_image::protocol::sixel::Sixel;
+use ratatui_image::{FontSize, Image};
 
 use crate::tui::render_caps::{self, GraphicsProtocol};
 use crate::tui::theme;
@@ -27,7 +29,64 @@ const CHART_IMAGES_PER_SLOT: usize = 4;
 const CHART_QUEUE_CAPACITY: usize = 8;
 
 static PICKER: OnceLock<RwLock<Option<Picker>>> = OnceLock::new();
+static CELLS: RwLock<Option<Cells>> = RwLock::new(None);
 static CHARTS: OnceLock<ChartManager> = OnceLock::new();
+
+/// The size of a character cell, which changes when the reader zooms.
+#[derive(Debug, Clone, Copy)]
+struct Cells {
+    /// What the terminal answered at launch, in the pixels it draws in.
+    probed: FontSize,
+    /// The same cell by the size of the window then. A terminal may count
+    /// that in another unit, so only its change is used.
+    window: FontSize,
+    now: FontSize,
+}
+
+impl Cells {
+    /// Follow the window's cells to `window`, their size after a resize.
+    fn resized(self, window: FontSize) -> Self {
+        let scale = |probed: u16, before: u16, now: u16| {
+            let scaled = u32::from(probed) * u32::from(now) / u32::from(before.max(1));
+            u16::try_from(scaled).unwrap_or(probed).max(1)
+        };
+        Self {
+            now: FontSize::new(
+                scale(self.probed.width, self.window.width, window.width),
+                scale(self.probed.height, self.window.height, window.height),
+            ),
+            ..self
+        }
+    }
+}
+
+/// A cell by the window's own size. Some terminals leave the pixels at 0.
+fn window_cell() -> Option<FontSize> {
+    let window = crossterm::terminal::window_size().ok()?;
+    let cell = FontSize::new(
+        window.width.checked_div(window.columns)?,
+        window.height.checked_div(window.rows)?,
+    );
+    (cell.width > 0 && cell.height > 0).then_some(cell)
+}
+
+/// The cell size charts are drawn for, where they are drawn as images.
+pub fn cell_size() -> Option<FontSize> {
+    let picker = current_picker()?;
+    let cells = CELLS.read().ok().and_then(|cells| *cells);
+    Some(cells.map_or_else(|| picker.font_size(), |cells| cells.now))
+}
+
+/// Take the cell size again after a resize: zooming the terminal's font
+/// changes it, and an image drawn for the old size no longer fills its cells.
+pub fn follow_cell_size() {
+    let Some(window) = window_cell() else {
+        return;
+    };
+    if let Ok(mut cells) = CELLS.write() {
+        *cells = cells.map(|cells| cells.resized(window));
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ChartImageKey(pub u64);
@@ -330,28 +389,38 @@ fn delete_commands(images: &[KittyImage]) -> Option<String> {
 
 /// Encode a rasterized chart for the terminal.
 ///
-/// Kitty charts are built directly rather than through the picker so the
-/// cache knows each image's id and can delete it later. The raster is
-/// already `target` cells at the picker's font size, which is exactly what
-/// the picker would hand the kitty protocol after fitting.
+/// Charts are built directly rather than through the picker, which holds the
+/// cell size from launch and would fit the image to that. The raster already
+/// covers `target` cells. For kitty it also lets the cache know each image's
+/// id, to delete it later.
 fn encode_chart(
     picker: &Picker,
     image: DynamicImage,
     target: Size,
 ) -> Result<EncodedChart, String> {
-    if picker.protocol_type() != ProtocolType::Kitty {
-        return picker
-            .new_protocol(image, target, Resize::Fit(None))
+    let tmux = picker.tmux_detected();
+    let inline = |protocol: Result<Protocol, ratatui_image::errors::Errors>| {
+        protocol
             .map(|protocol| EncodedChart {
                 protocol,
                 kitty: None,
             })
-            .map_err(|error| error.to_string());
+            .map_err(|error| error.to_string())
+    };
+    match picker.protocol_type() {
+        ProtocolType::Kitty => {}
+        ProtocolType::Sixel => {
+            return inline(Sixel::new(image, target, tmux).map(Protocol::Sixel));
+        }
+        ProtocolType::Iterm2 => {
+            return inline(Iterm2::new(image, target, tmux).map(Protocol::ITerm2));
+        }
+        ProtocolType::Halfblocks => return Err("not a pixel protocol".into()),
     }
 
     let kitty = KittyImage {
         id: next_kitty_image_id(),
-        tmux: picker.tmux_detected(),
+        tmux,
     };
     let compress = picker
         .capabilities()
@@ -383,6 +452,16 @@ fn next_kitty_image_id() -> u32 {
 }
 
 fn store_picker(picker: Option<Picker>) {
+    if let Ok(mut cells) = CELLS.write() {
+        *cells = picker.as_ref().zip(window_cell()).map(|(picker, window)| {
+            let probed = picker.font_size();
+            Cells {
+                probed,
+                window,
+                now: probed,
+            }
+        });
+    }
     let lock = PICKER.get_or_init(|| RwLock::new(picker.clone()));
     if let Ok(mut guard) = lock.write() {
         *guard = picker;
@@ -579,13 +658,14 @@ impl ChartCache {
 #[cfg(test)]
 mod tests {
     use super::{
-        CHART_CACHE_CAPACITY, CHART_IMAGES_PER_SLOT, ChartCache, ChartImageKey, ChartSlotKey,
-        EncodedChart, KittyImage, background_of, delete_commands, picker_protocol_from_graphics,
-        probe_options, protocol_from_picker,
+        CHART_CACHE_CAPACITY, CHART_IMAGES_PER_SLOT, Cells, ChartCache, ChartImageKey,
+        ChartSlotKey, EncodedChart, KittyImage, background_of, delete_commands,
+        picker_protocol_from_graphics, probe_options, protocol_from_picker,
     };
     use crate::tui::render_caps::GraphicsProtocol;
     use image::DynamicImage;
     use ratatui::layout::Size;
+    use ratatui_image::FontSize;
     use ratatui_image::picker::Capability;
     use ratatui_image::protocol::Protocol;
     use ratatui_image::protocol::kitty::Kitty;
@@ -607,6 +687,27 @@ mod tests {
 
     fn retired_ids(cache: &ChartCache) -> Vec<u32> {
         cache.retired.iter().map(|image| image.id).collect()
+    }
+
+    #[test]
+    fn charts_follow_the_cell_size_when_the_font_is_zoomed() {
+        let cells = Cells {
+            probed: FontSize::new(23, 52),
+            window: FontSize::new(23, 52),
+            now: FontSize::new(23, 52),
+        };
+        let size = |cells: Cells| (cells.now.width, cells.now.height);
+        let zoomed = cells.resized(FontSize::new(31, 68));
+        assert_eq!(size(zoomed), (31, 68));
+        assert_eq!(size(zoomed.resized(cells.window)), (23, 52), "zoomed back");
+
+        // A window counted in points on a screen with two pixels to each.
+        let points = Cells {
+            window: FontSize::new(10, 20),
+            probed: FontSize::new(20, 40),
+            now: FontSize::new(20, 40),
+        };
+        assert_eq!(size(points.resized(FontSize::new(15, 30))), (30, 60));
     }
 
     #[test]

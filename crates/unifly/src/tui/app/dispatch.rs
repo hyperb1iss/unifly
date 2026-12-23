@@ -75,6 +75,8 @@ impl App {
             }
             Action::Resize(w, h) => {
                 self.terminal_size = (*w, *h);
+                #[cfg(feature = "tui-graphics")]
+                crate::tui::graphics::follow_cell_size();
             }
             Action::SwitchScreen(target) => self.switch_screen(*target)?,
             Action::GoBack => {
