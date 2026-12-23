@@ -1029,6 +1029,52 @@ mod tests {
     }
 
     #[test]
+    fn the_ports_tab_names_what_is_plugged_in_unless_the_port_names_do() {
+        let on_port = |index, name: &str, port: u32| {
+            let patch = json!({ "uplink_device_mac": "aa:bb:cc:dd:ee:02", "switch_port": port });
+            client(index, name, &patch)
+        };
+        let ap = device(
+            3,
+            "ap-dock",
+            &json!({ "uplink_device_mac": "aa:bb:cc:dd:ee:02", "uplink_port_idx": 5 }),
+        );
+        let mut screen = screen_of(vec![switch(2, "sw-core", 8), ap]);
+        screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![
+            on_port(1, "nas-vault", 3),
+            on_port(2, "cam-a", 4),
+            on_port(3, "cam-b", 4),
+            // Traffic from behind the access point is learned on its port.
+            on_port(4, "phone", 5),
+        ])));
+        screen.show_device(&unifly_api::EntityId::from("device-2"));
+        screen.set_detail_tab(DeviceDetailTab::Ports);
+        let rows = draw(&screen, 120, 40);
+        let port = |port: u32| {
+            let name = format!("Port {port} ");
+            let row = rows.iter().find(|row| row.contains(&name));
+            row.unwrap_or_else(|| panic!("no port {port}: {rows:#?}"))
+        };
+        assert!(port(3).contains("nas-vault"), "{rows:#?}");
+        assert!(port(4).contains("cam-a +1"), "{rows:#?}");
+        assert!(port(5).contains("ap-dock"), "{rows:#?}");
+        assert!(
+            port(6).contains(crate::tui::widgets::detail_grid::NONE),
+            "{rows:#?}"
+        );
+
+        // A port named after its one client says so once.
+        screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![on_port(
+            1, "Port 3", 3,
+        )])));
+        screen.apply_action(&Action::DevicesUpdated(Arc::new(vec![switch(
+            2, "sw-core", 8,
+        )])));
+        let text = draw(&screen, 120, 40).join("\n");
+        assert!(!text.contains("Connected"), "{text}");
+    }
+
+    #[test]
     fn a_48_port_faceplate_is_drawn_whole_or_not_at_all() {
         let mut screen = screen_of(vec![switch(1, "sw-big", 48)]);
         press(&mut screen, KeyCode::Enter);

@@ -8,9 +8,10 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use unifly_api::model::Bandwidth;
 use unifly_api::{Device, DeviceState};
 
-use super::panels::{bands_label, enabled_label, security_label};
+use super::panels::{bands_label, busy_color, enabled_label, security_label};
 use super::{health_color, render_notice, state_color, state_label};
 use crate::tui::action::{WifiBand, WifiSortField};
 use crate::tui::screens::wifi::WifiScreen;
@@ -20,6 +21,7 @@ use crate::tui::screens::wifi::state::{
 };
 use crate::tui::table::{Sheet, known, marker};
 use crate::tui::theme;
+use crate::tui::widgets::bytes_fmt::{fmt_bits_short, fmt_uptime};
 use crate::tui::widgets::signal_bars::signal_reading;
 
 /// Panel width below which the AP table folds its three band columns into
@@ -101,6 +103,10 @@ impl WifiScreen {
             .max(33)
             .shrink_to(10);
         sheet
+            .column("Model", |row| known(aps[row].model.clone()))
+            .max(24)
+            .rank(3);
+        sheet
             .column(
                 sorted_header("Clients", sort, WifiSortField::Clients),
                 |row| known(self.ap_client_count(aps[row]).map(|n| n.to_string())),
@@ -111,6 +117,12 @@ impl WifiScreen {
                 sorted_header("Health", sort, WifiSortField::Health),
                 |row| self.ap_health_cell(aps[row]),
             )
+            .number();
+        sheet
+            .column("Signal", |row| {
+                known(self.ap_signal(aps[row]).map(signal_reading))
+            })
+            .rank(2)
             .number();
         if inner.width < AP_BANDS_TABLE {
             let header = sorted_header("Channels", sort, WifiSortField::Channel);
@@ -127,13 +139,31 @@ impl WifiScreen {
                 } else {
                     band.label().to_owned()
                 };
-                let bands = &bands;
+                let (aps, bands) = (&aps, &bands);
                 sheet
                     .column(header, move |row| known(band_cell(&bands[row][slot])))
                     .max(32)
                     .shrink_to(7);
+                sheet
+                    .column("Busy", move |row| {
+                        let busy = band_busy(aps[row], band);
+                        known(busy.map(|pct| {
+                            let color = busy_color(pct);
+                            let style =
+                                color.map_or_else(Style::default, |c| Style::default().fg(c));
+                            Line::styled(format!("{pct:.0}%"), style)
+                        }))
+                    })
+                    .rank(1)
+                    .number();
             }
         }
+        sheet
+            .column("Uptime", |row| {
+                known(aps[row].stats.uptime_secs.map(fmt_uptime))
+            })
+            .rank(4)
+            .number();
 
         let table = sheet.lay_out(inner.width).into_table();
         let state = self
@@ -270,6 +300,24 @@ impl WifiScreen {
                 let count = self.ssid_client_count(&ssids[row].name);
                 known(count.map(|count| Line::styled(count.to_string(), quiet(row))))
             })
+            .number();
+        sheet
+            .column("Health", |row| {
+                health_cell(self.ssid_health(&ssids[row].name))
+            })
+            .rank(3)
+            .number();
+        let rate = |row: usize, side: fn(Bandwidth) -> u64| {
+            let now = self.ssid_bandwidth(&ssids[row].name);
+            known(now.map(|now| fmt_bits_short(side(now))))
+        };
+        sheet
+            .column("TX bps", move |row| rate(row, |now| now.tx_bytes_per_sec))
+            .rank(4)
+            .number();
+        sheet
+            .column("RX bps", move |row| rate(row, |now| now.rx_bytes_per_sec))
+            .rank(4)
             .number();
         sheet
             .column("Security", |row| {
@@ -458,6 +506,16 @@ fn radio_channels(ap: &Device, profile: Option<(u32, WifiBand)>) -> [Vec<String>
     bands
 }
 
+/// How much of the air `ap` hears in `band` is in use, in percent. An AP
+/// with two radios in a band answers for the busier one.
+fn band_busy(ap: &Device, band: WifiBand) -> Option<f64> {
+    ap.radios
+        .iter()
+        .filter(|radio| band_from_frequency(radio.frequency_ghz) == band)
+        .filter_map(|radio| radio.channel_utilization_pct)
+        .reduce(f64::max)
+}
+
 fn band_slot(band: WifiBand) -> usize {
     match band {
         WifiBand::TwoGhz => 0,
@@ -601,6 +659,26 @@ mod tests {
         ] {
             assert!(text.contains(expected), "missing {expected:?}:\n{text}");
         }
+    }
+
+    #[test]
+    fn a_wide_ap_table_says_how_busy_each_radio_is() {
+        let mut busy = radio(2.4, 6, 20);
+        busy["channel_utilization_pct"] = json!(51.4);
+        let two_band = ap(&json!([busy, radio(5.0, 116, 40)]));
+        let mut screen = WifiScreen::new();
+        screen.apply_action(&Action::DevicesUpdated(Arc::new(vec![Arc::new(two_band)])));
+        let draw =
+            |width| render_lines(width, 3, |frame, area| screen.render_ap_table(frame, area));
+
+        let rows = draw(140);
+        assert_eq!(rows[0].matches("Busy").count(), 3, "{rows:#?}");
+        assert!(rows[1].contains("51%"), "{rows:#?}");
+        assert!(
+            !rows[1].contains(" 0%"),
+            "an unknown load is not zero: {rows:#?}"
+        );
+        assert!(!draw(80)[0].contains("Busy"));
     }
 
     #[test]

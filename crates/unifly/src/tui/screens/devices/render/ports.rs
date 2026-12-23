@@ -8,11 +8,15 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use unifly_api::Device;
-use unifly_api::model::{PoeMode, Port, PortConnector, PortMode, PortProfile, PortState};
+use unifly_api::model::{
+    PoeMode, Port, PortConnector, PortMode, PortProfile, PortState, UplinkMedium,
+};
 
+use super::clients::client_name;
 use super::detail::list_rows;
 use super::grid;
 use crate::tui::screens::devices::DevicesScreen;
+use crate::tui::screens::devices::commands::device_name;
 use crate::tui::screens::devices::detail::{Detail, Profiles, ordered_ports};
 use crate::tui::table::{Sheet, known, marker};
 use crate::tui::theme;
@@ -63,7 +67,11 @@ pub(super) fn render(
             layout[1],
         );
     }
-    render_list(screen, frame, layout[2], &ports, detail);
+    let plugged_in: Vec<Option<String>> = ports
+        .iter()
+        .map(|port| plugged_in(screen, device, port.index))
+        .collect();
+    render_list(screen, frame, layout[2], &ports, &plugged_in, detail);
 }
 
 /// Rows the tab wants at `width`: the faceplate, the note about missing
@@ -198,11 +206,38 @@ fn tagged_label(profile: &PortProfile) -> Option<String> {
     (profile.mode != PortMode::Unknown).then(|| "none".to_owned())
 }
 
+/// What is plugged into port `index` of `device`: the switch or access
+/// point that uplinks through it, else the clients on it.
+fn plugged_in(screen: &DevicesScreen, device: &Device, index: u32) -> Option<String> {
+    let downstream = screen.devices.iter().find(|other| {
+        let through = other.uplink_device_mac.as_ref() == Some(&device.mac)
+            || other.uplink_device_id.as_ref() == Some(&device.id);
+        through
+            && other.uplink_port_idx == Some(index)
+            && other.uplink_medium != Some(UplinkMedium::Wireless)
+    });
+    if let Some(downstream) = downstream {
+        return Some(device_name(downstream).to_owned());
+    }
+    let mut clients = screen.clients.iter().filter(|client| {
+        client.switch_port == Some(index)
+            && screen
+                .attach_device(client)
+                .is_some_and(|at| at.id == device.id)
+    });
+    let first = client_name(clients.next()?).to_owned();
+    Some(match clients.count() {
+        0 => first,
+        more => format!("{first} +{more}"),
+    })
+}
+
 fn render_list(
     screen: &DevicesScreen,
     frame: &mut Frame,
     area: Rect,
     ports: &[&Port],
+    plugged_in: &[Option<String>],
     detail: &Detail,
 ) {
     let profile = |row: usize| detail.profile(ports[row].index);
@@ -220,6 +255,17 @@ fn render_list(
         })
         .max(28)
         .shrink_to(8);
+    // Where every port is named after what is on it, the names say it.
+    let news = |row: usize| {
+        let there = plugged_in[row].as_deref();
+        there.is_some() && port_name(ports[row], profile(row)).as_deref() != there
+    };
+    if (0..len).any(news) {
+        sheet
+            .column("Connected", |row| known(plugged_in[row].clone()))
+            .max(28)
+            .rank(1);
+    }
     sheet
         .column("Link", |row| link_cell(ports[row]))
         .at_least(8)

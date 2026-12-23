@@ -81,7 +81,7 @@ pub(super) fn render(
     register_rows(screen, area, drawn.offset(), len);
 }
 
-fn client_name(client: &Client) -> &str {
+pub(super) fn client_name(client: &Client) -> &str {
     client
         .name
         .as_deref()

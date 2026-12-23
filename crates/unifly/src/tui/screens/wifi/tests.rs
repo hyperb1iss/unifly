@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
+use unifly_api::model::Bandwidth;
 use unifly_api::session_models::RogueAp;
 use unifly_api::{Client, Device};
 
@@ -1378,6 +1379,33 @@ fn ssid_fixture() -> Action {
     }))
     .expect("SSID fixture should deserialize");
     Action::WifiBroadcastsUpdated(Arc::new(vec![Arc::new(ssid)]))
+}
+
+#[test]
+fn a_wide_ssid_table_sums_up_the_clients_on_each_ssid() {
+    let mut screen = site();
+    screen.apply_action(&ssid_fixture());
+    let moving = |id, health, tx, rx| {
+        with(&wireless_client(id, AP_A, health), |client| {
+            client.bandwidth = Some(Bandwidth {
+                tx_bytes_per_sec: tx,
+                rx_bytes_per_sec: rx,
+            });
+        })
+    };
+    screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![
+        moving(1, 90, 1_000_000, 4_000_000),
+        moving(2, 70, 500_000, 1_000_000),
+        wireless_client(3, AP_B, 80),
+    ])));
+    screen.apply_action(&Action::WifiSubTab(WifiSubTab::Ssids));
+
+    let text = rendered_at(&screen, 160, 12);
+    let row = text.lines().find(|row| row.contains("Studio"));
+    let row = row.unwrap_or_else(|| panic!("no SSID row:\n{text}"));
+    for expected in ["80%", " 12M", " 40M"] {
+        assert!(row.contains(expected), "missing {expected:?}:\n{text}");
+    }
 }
 
 type Mode = (&'static str, fn() -> WifiScreen);

@@ -3,7 +3,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 use unifly_api::model::{EntityOrigin, WifiBroadcast, WifiBroadcastType, WifiSecurityMode};
@@ -647,11 +647,9 @@ fn radio_line(radio: &unifly_api::model::Radio) -> Line<'static> {
         },
     );
     let busy = radio.channel_utilization_pct;
-    let busy_style = match busy {
-        Some(pct) if pct >= 70.0 => Style::default().fg(theme::error()),
-        Some(pct) if pct >= 40.0 => Style::default().fg(theme::warning()),
-        _ => secondary(),
-    };
+    let busy_style = busy
+        .and_then(busy_color)
+        .map_or_else(secondary, |color| Style::default().fg(color));
     let retries = radio.tx_retries_pct;
     let retry_style = match retries {
         Some(pct) if pct >= 20.0 => Style::default().fg(theme::error()),
@@ -673,6 +671,18 @@ fn radio_line(radio: &unifly_api::model::Radio) -> Line<'static> {
         spans.push(Span::styled(standard.clone(), muted()));
     }
     Line::from(spans)
+}
+
+/// The color of a radio's share of busy air, once it is high enough to
+/// slow its clients.
+pub(super) fn busy_color(pct: f64) -> Option<Color> {
+    if pct >= 70.0 {
+        Some(theme::error())
+    } else if pct >= 40.0 {
+        Some(theme::warning())
+    } else {
+        None
+    }
 }
 
 pub(super) fn enabled_label(ssid: &WifiBroadcast) -> &'static str {

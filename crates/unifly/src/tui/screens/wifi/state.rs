@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use ratatui::widgets::TableState;
-use unifly_api::model::WifiBroadcast;
+use unifly_api::model::{Bandwidth, WifiBroadcast};
 use unifly_api::session_models::RogueAp;
 use unifly_api::{Client, ClientType, Device, DeviceType, EntityId, MacAddress};
 
@@ -538,16 +538,7 @@ impl WifiScreen {
     }
 
     pub(super) fn ap_health(&self, ap: &Device) -> Option<u8> {
-        let (sum, count) = self
-            .ap_clients(ap)
-            .iter()
-            .filter_map(|client| client.wireless.as_ref()?.satisfaction)
-            .fold((0u32, 0u32), |(sum, count), score| {
-                (sum + u32::from(score), count + 1)
-            });
-        (count > 0)
-            .then(|| u8::try_from(sum / count).ok())
-            .flatten()
+        mean_health(self.ap_clients(ap))
     }
 
     pub(super) fn ap_signal(&self, ap: &Device) -> Option<i32> {
@@ -578,17 +569,31 @@ impl WifiScreen {
     /// How many wireless clients are on the SSID named `name`, or `None`
     /// without the session that says which SSID a client is on.
     pub(super) fn ssid_client_count(&self, name: &str) -> Option<usize> {
-        if self.session_missing() {
-            return None;
-        }
-        let on_ssid = |client: &&Arc<Client>| {
-            client
-                .wireless
-                .as_ref()
-                .and_then(|wireless| wireless.ssid.as_deref())
-                == Some(name)
-        };
-        Some(self.clients.iter().filter(on_ssid).count())
+        (!self.session_missing()).then(|| self.ssid_clients(name).count())
+    }
+
+    /// The clients that say they are on the SSID named `name`.
+    fn ssid_clients(&self, name: &str) -> impl Iterator<Item = &Arc<Client>> {
+        self.clients.iter().filter(move |client| {
+            let wireless = client.wireless.as_ref();
+            wireless.and_then(|wireless| wireless.ssid.as_deref()) == Some(name)
+        })
+    }
+
+    /// The mean health of the clients on the SSID named `name`.
+    pub(super) fn ssid_health(&self, name: &str) -> Option<u8> {
+        mean_health(self.ssid_clients(name))
+    }
+
+    /// What the clients on the SSID named `name` move right now, together,
+    /// or `None` when no client reports a rate.
+    pub(super) fn ssid_bandwidth(&self, name: &str) -> Option<Bandwidth> {
+        self.ssid_clients(name)
+            .filter_map(|client| client.bandwidth)
+            .reduce(|sum, client| Bandwidth {
+                tx_bytes_per_sec: sum.tx_bytes_per_sec.saturating_add(client.tx_bytes_per_sec),
+                rx_bytes_per_sec: sum.rx_bytes_per_sec.saturating_add(client.rx_bytes_per_sec),
+            })
     }
 
     /// How many clients are on `ap`, or `None` without the session that
@@ -723,6 +728,17 @@ fn neighbor_matches(neighbor: &RogueAp, query: &str) -> bool {
         || neighbor
             .channel
             .is_some_and(|channel| channel.to_string() == query)
+}
+
+/// The mean health of `clients`, or `None` when none of them has a score.
+fn mean_health<'a>(clients: impl IntoIterator<Item = &'a Arc<Client>>) -> Option<u8> {
+    let (sum, count) = clients
+        .into_iter()
+        .filter_map(|client| client.wireless.as_ref()?.satisfaction)
+        .fold((0u32, 0u32), |(sum, count), score| {
+            (sum + u32::from(score), count + 1)
+        });
+    u8::try_from(sum.checked_div(count)?).ok()
 }
 
 pub(super) fn display_device_name(device: &Device) -> String {

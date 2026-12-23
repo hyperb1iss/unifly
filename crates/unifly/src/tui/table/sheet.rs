@@ -71,7 +71,9 @@ impl SheetColumn<'_> {
     }
 
     /// Show the column only where the table has room for it once every
-    /// column of a lower rank is in. Columns without a rank always show.
+    /// column of a lower rank is in. Columns that share a rank belong
+    /// together and show all at once or not at all. Columns without a rank
+    /// always show.
     pub fn rank(&mut self, rank: u8) -> &mut Self {
         self.rank = rank;
         self
@@ -140,21 +142,30 @@ impl<'a> Sheet<'a> {
         let mut used = 0_u16;
         let mut order: Vec<usize> = (0..columns.len()).collect();
         order.sort_by_key(|index| columns[*index].rank);
-        for index in order {
-            let column = &columns[index];
-            let gap = 1 + BREATHING_ROOM;
-            // Not even the header fits: spare the cells.
-            let header = text_width(&column.header).saturating_add(gap);
-            if column.rank > 0 && used.saturating_add(header) > width {
+        for group in order.chunk_by(|a, b| columns[*a].rank == columns[*b].rank) {
+            let optional = columns[group[0]].rank > 0;
+            let used_with = |wants: &mut dyn Iterator<Item = u16>| {
+                wants.fold(used, |used, want| {
+                    used.saturating_add(want).saturating_add(1 + BREATHING_ROOM)
+                })
+            };
+            // Not even the headers fit: spare the cells.
+            let headers = used_with(&mut group.iter().map(|at| text_width(&columns[*at].header)));
+            if optional && headers > width {
                 break;
             }
-            let cells = Drawn::new(column, rows);
-            let needs = used.saturating_add(cells.plan.want()).saturating_add(gap);
-            if column.rank > 0 && needs > width {
+            let cells: Vec<Drawn<'a>> = group
+                .iter()
+                .map(|at| Drawn::new(&columns[*at], rows))
+                .collect();
+            let needs = used_with(&mut cells.iter().map(|cells| cells.plan.want()));
+            if optional && needs > width {
                 break;
             }
             used = needs;
-            drawn[index] = Some(cells);
+            for (at, cells) in group.iter().zip(cells) {
+                drawn[*at] = Some(cells);
+            }
         }
 
         let shown: Vec<Drawn<'a>> = drawn.into_iter().flatten().collect();
@@ -356,5 +367,21 @@ mod tests {
         let wide = header(80);
         assert!(wide.starts_with("Serial"), "{wide}");
         assert!(wide.contains("Address"), "{wide}");
+    }
+
+    #[test]
+    fn columns_of_one_rank_come_in_together() {
+        let header = |width| {
+            draw(width, |sheet| {
+                sheet.column("Name", |row| NAMES[row]);
+                sheet.column("TX", |_| "1.2G").rank(1).number();
+                sheet.column("RX", |_| "3.4G").rank(1).number();
+            })
+            .remove(0)
+        };
+        let one_fits = header(34);
+        assert!(!one_fits.contains("TX"), "{one_fits}");
+        let both = header(38);
+        assert!(both.contains("TX") && both.contains("RX"), "{both}");
     }
 }

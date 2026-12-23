@@ -192,7 +192,7 @@ fn render_client_table(
                     .and_then(|now| rate(now.tx_bytes_per_sec)),
             )
         })
-        .rank(3)
+        .rank(4)
         .number();
     sheet
         .column("RX bps", move |row| {
@@ -202,7 +202,7 @@ fn render_client_table(
                     .and_then(|now| rate(now.rx_bytes_per_sec)),
             )
         })
-        .rank(3)
+        .rank(4)
         .number();
     sheet
         .column("TX total", |row| {
@@ -256,7 +256,7 @@ fn identity_columns<'a>(
         .shrink_to(15);
     sheet
         .column("MAC", |row| filtered[row].mac.to_string())
-        .rank(2);
+        .rank(3);
     sheet
         .column("Network", |row| {
             known(screen.links.network_label(filtered[row]))
@@ -268,17 +268,17 @@ fn identity_columns<'a>(
             known(screen.links.uplink_label(filtered[row]))
         })
         .max(32)
-        .rank(1);
+        .rank(2);
     sheet
         .column("SSID", |row| {
             let radio = filtered[row].wireless.as_ref();
             known(radio.and_then(|radio| radio.ssid.clone()))
         })
         .max(20)
-        .rank(4);
+        .rank(5);
     sheet
         .column("Radio", |row| known(radio_label(filtered[row])))
-        .rank(5);
+        .rank(6);
 }
 
 /// The band and channel of a wireless client.
