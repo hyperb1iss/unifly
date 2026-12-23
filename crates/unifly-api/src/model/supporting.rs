@@ -9,6 +9,7 @@ use std::net::IpAddr;
 
 use super::common::EntityOrigin;
 use super::entity_id::EntityId;
+use crate::session::models::{lenient_i64, lenient_string};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VpnServer {
@@ -40,15 +41,25 @@ pub struct VpnTunnel {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// A tunnel missing from the list of these is down, so a field that comes
+/// in another shape is read or left out, and never costs the record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IpsecSa {
+    #[serde(default, deserialize_with = "lenient_string")]
     pub name: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
     pub remote_ip: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
     pub local_ip: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
     pub state: Option<String>,
+    #[serde(default, deserialize_with = "lenient_i64")]
     pub tx_bytes: Option<i64>,
+    #[serde(default, deserialize_with = "lenient_i64")]
     pub rx_bytes: Option<i64>,
+    #[serde(default, deserialize_with = "lenient_i64")]
     pub uptime: Option<i64>,
+    #[serde(default, deserialize_with = "lenient_string")]
     pub ike_version: Option<String>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,

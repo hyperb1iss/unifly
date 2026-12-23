@@ -112,7 +112,7 @@ where
 
 /// Deserialize a string that UniFi sometimes sends as a bare number
 /// (e.g. `"ht": 20` vs `"ht": "20"`). Non-scalar values become `None`.
-fn lenient_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+pub(crate) fn lenient_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -165,6 +165,15 @@ where
 {
     let value = Option::<serde_json::Value>::deserialize(deserializer)?;
     Ok(value.as_ref().and_then(lenient_u64_from_value))
+}
+
+/// See [`lenient_u32`].
+pub(crate) fn lenient_i64<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let count = lenient_u64(deserializer)?;
+    Ok(count.and_then(|count| i64::try_from(count).ok()))
 }
 
 /// See [`lenient_u32`]; accepts any finite number or numeric string.

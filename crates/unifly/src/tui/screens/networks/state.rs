@@ -110,6 +110,8 @@ impl NetworksScreen {
             Action::HealthUpdated(health) => {
                 self.vpn.follow_health(health, &self.clients);
             }
+            // The counts of an earlier report say nothing of the VPNs now.
+            Action::HealthFailed => self.vpn.follow_health(&[], &self.clients),
             Action::VpnFetched(result) => self.vpn.settle(result, &self.clients),
             Action::Refresh | Action::Connected => self.vpn.mark_due(),
             Action::ServiceWrite(ServiceWrite::RestartVpn { .. }) => self.vpn.watch_restart(),

@@ -115,6 +115,49 @@ fn a_failed_read_says_why_and_never_hides_what_was_read() {
     );
 }
 
+/// A count of one tunnel up and none down speaks for the site's only
+/// tunnel, for as long as the count is of now.
+#[test]
+fn a_tunnel_is_not_called_up_on_a_health_report_that_later_reads_missed() {
+    let counted: unifly_api::HealthSummary = serde_json::from_value(json!({
+        "subsystem": "vpn", "status": "ok", "num_adopted": null, "num_sta": null,
+        "tx_bytes_r": null, "rx_bytes_r": null, "latency": null, "wan_ip": null,
+        "gateways": null,
+        "extra": { "site_to_site_num_active": 1, "site_to_site_num_inactive": 0 },
+    }))
+    .expect("health fixture");
+    let mut site = VpnInventory::clone(&vpn());
+    site.site_to_site = vec![
+        serde_json::from_value(json!({
+            "id": "branch", "name": "Branch", "enabled": true, "vpn_type": "openvpn-vpn",
+            "remote_site_id": null, "local_ip": null, "interface": "wan",
+            "remote_host": "198.51.100.77", "remote_vpn_subnets": [],
+        }))
+        .expect("tunnel fixture"),
+    ];
+    let site = Action::VpnFetched(Ok(Arc::new(site)));
+    let state = |screen: &NetworksScreen| {
+        let text = draw(screen);
+        let row = text.lines().find(|line| line.contains("Branch"));
+        row.unwrap_or_else(|| panic!("no tunnel:\n{text}"))
+            .to_owned()
+    };
+
+    let mut screen = vpn_screen(FULL);
+    screen.apply_action(&site);
+    let unknown = state(&screen);
+    screen.apply_action(&Action::HealthUpdated(Arc::new(vec![counted.clone()])));
+    assert!(state(&screen).contains("up"), "{}", state(&screen));
+
+    // The inventory still arrives, and is not to be read with that count.
+    screen.apply_action(&Action::HealthFailed);
+    assert_eq!(state(&screen), unknown);
+    screen.apply_action(&site);
+    assert_eq!(state(&screen), unknown);
+    screen.apply_action(&Action::HealthUpdated(Arc::new(vec![counted])));
+    assert!(state(&screen).contains("up"), "{}", state(&screen));
+}
+
 #[test]
 fn a_site_with_no_vpn_says_so() {
     let mut screen = vpn_screen(FULL);
