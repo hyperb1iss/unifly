@@ -161,8 +161,7 @@ impl EventsScreen {
                 Some(Action::Invalidate)
             }
             Click::Row(row) => {
-                let view = self.view();
-                let again = self.paused && self.cursor_row(&view) == row;
+                let again = self.paused && self.cursor_row() == row;
                 self.select_row(row);
                 if again {
                     self.detail_open = true;

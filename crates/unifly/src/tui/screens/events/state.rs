@@ -6,6 +6,7 @@ use unifly_api::Event;
 use unifly_api::model::EventCategory;
 
 use super::feed::{EventKey, Feed};
+use super::listing::Listing;
 use super::{CAPACITY, EventsScreen, HISTORY_STEPS, History, HistoryLoad, PendingHistory};
 use crate::tui::action::Action;
 use crate::tui::screens::link::Link;
@@ -14,15 +15,13 @@ impl EventsScreen {
     pub fn new() -> Self {
         Self {
             focused: false,
-            feed: Feed::new(CAPACITY),
+            feed: Listing::new(CAPACITY),
             paused: false,
             cursor: 0,
             top: Cell::new(0),
             anchor: Cell::new(0),
             page: Cell::new(10),
             unseen: 0,
-            category: None,
-            search: String::new(),
             detail_open: false,
             heatmap: None,
             heatmap_shown: Cell::new(false),
@@ -40,45 +39,10 @@ impl EventsScreen {
         }
     }
 
-    /// Whether a filter is narrowing the list.
-    pub(super) fn filtered(&self) -> bool {
-        self.category.is_some() || !self.search.is_empty()
-    }
-
-    /// Feed indices of the events the filters let through, oldest first.
-    pub(super) fn view(&self) -> Vec<usize> {
-        let needle = self.search.to_lowercase();
-        self.feed
-            .events()
-            .iter()
-            .enumerate()
-            .filter(|(_, event)| self.passes(event, &needle))
-            .map(|(index, _)| index)
-            .collect()
-    }
-
-    /// Whether the filters let any event through.
-    pub(super) fn any_listed(&self) -> bool {
-        let needle = self.search.to_lowercase();
-        self.feed
-            .events()
-            .iter()
-            .any(|event| self.passes(event, &needle))
-    }
-
-    /// Whether `event` passes the category filter and holds `needle`, the
-    /// search text in lowercase, in its message or type.
-    fn passes(&self, event: &Event, needle: &str) -> bool {
-        self.category
-            .is_none_or(|category| event.category == category)
-            && (needle.is_empty()
-                || event.message.to_lowercase().contains(needle)
-                || event.event_type.to_lowercase().contains(needle))
-    }
-
-    /// The row of `view` the cursor is on: its own event, or the nearest
-    /// one after it when a filter hid that event.
-    pub(super) fn cursor_row(&self, view: &[usize]) -> usize {
+    /// The listed row the cursor is on: its own event, or the nearest one
+    /// after it when a filter hid that event.
+    pub(super) fn cursor_row(&self) -> usize {
+        let view = self.feed.view();
         view.partition_point(|index| *index < self.cursor)
             .min(view.len().saturating_sub(1))
     }
@@ -89,16 +53,15 @@ impl EventsScreen {
         if !self.paused {
             return None;
         }
-        let view = self.view();
-        let index = *view.get(self.cursor_row(&view))?;
+        let index = *self.feed.view().get(self.cursor_row())?;
         self.feed.get(index)
     }
 
     /// Stop following the feed, with the cursor on the newest event.
-    fn pause(&mut self, view: &[usize]) {
+    fn pause(&mut self) {
         self.paused = true;
         self.unseen = 0;
-        self.cursor = view.last().copied().unwrap_or(0);
+        self.cursor = self.feed.view().last().copied().unwrap_or(0);
     }
 
     /// Follow the feed again.
@@ -112,8 +75,7 @@ impl EventsScreen {
         if self.paused {
             self.resume();
         } else {
-            let view = self.view();
-            self.pause(&view);
+            self.pause();
         }
     }
 
@@ -121,46 +83,41 @@ impl EventsScreen {
     /// hold still. Moving forward on a live feed does nothing: it already
     /// shows the newest event.
     pub(super) fn move_cursor(&mut self, delta: isize) {
-        let view = self.view();
-        if view.is_empty() || (!self.paused && delta >= 0) {
+        if self.feed.view().is_empty() || (!self.paused && delta >= 0) {
             return;
         }
         if !self.paused {
-            self.pause(&view);
+            self.pause();
         }
-        let last = view.len() - 1;
-        let row = self
-            .cursor_row(&view)
-            .saturating_add_signed(delta)
-            .min(last);
-        self.place_cursor(&view, row);
+        self.place_cursor(self.cursor_row().saturating_add_signed(delta));
     }
 
-    /// Put the cursor on `row` of `view`, pausing a live feed.
+    /// Put the cursor on the listed `row`, pausing a live feed.
     pub(super) fn select_row(&mut self, row: usize) {
-        let view = self.view();
-        if view.is_empty() {
+        if self.feed.view().is_empty() {
             return;
         }
         if !self.paused {
-            self.pause(&view);
+            self.pause();
         }
-        self.place_cursor(&view, row.min(view.len() - 1));
+        self.place_cursor(row);
     }
 
-    fn place_cursor(&mut self, view: &[usize], row: usize) {
-        self.cursor = view[row];
-        if row + 1 == view.len() {
+    /// Put the cursor on the listed `row`, or on the last one before it.
+    fn place_cursor(&mut self, row: usize) {
+        let view = self.feed.view();
+        let last = view.len().saturating_sub(1);
+        if let Some(index) = view.get(row.min(last)) {
+            self.cursor = *index;
+        }
+        if row >= last {
             self.unseen = 0;
         }
     }
 
     /// Jump to the oldest (`false`) or newest (`true`) event.
     pub(super) fn jump(&mut self, newest: bool) {
-        let rows = self.view().len();
-        if rows > 0 {
-            self.select_row(if newest { rows - 1 } else { 0 });
-        }
+        self.select_row(if newest { usize::MAX } else { 0 });
     }
 
     /// Step the category filter `step` places along its strip, wrapping.
@@ -168,7 +125,8 @@ impl EventsScreen {
         let all = super::CATEGORIES;
         let count = all.len() + 1;
         let at = self
-            .category
+            .feed
+            .category()
             .and_then(|category| all.iter().position(|each| *each == category))
             .map_or(0, |index| index + 1);
         let next = at
@@ -179,7 +137,7 @@ impl EventsScreen {
     }
 
     pub(super) fn set_category(&mut self, category: Option<EventCategory>) {
-        self.category = category;
+        self.feed.set_category(category);
         self.refilter();
     }
 
@@ -189,11 +147,11 @@ impl EventsScreen {
         if !self.paused {
             return;
         }
-        let view = self.view();
+        let view = self.feed.view();
         if view.binary_search(&self.cursor).is_err() {
             self.detail_open = false;
         }
-        if let Some(index) = view.get(self.cursor_row(&view)) {
+        if let Some(index) = view.get(self.cursor_row()) {
             self.cursor = *index;
         }
     }
@@ -225,7 +183,7 @@ impl EventsScreen {
             self.detail_open = false;
         }
         let (cursor, pushed) = follow(self.cursor);
-        if !pushed && live && self.passes(event, &self.search.to_lowercase()) {
+        if !pushed && live && self.feed.passes(event) {
             self.unseen += 1;
         }
         self.cursor = cursor;
@@ -252,11 +210,11 @@ impl EventsScreen {
             Action::AlarmsLoaded(alarms) => self.alarms.loaded(alarms),
             Action::AlarmsFailed(message) => self.alarms.failed(message),
             Action::SearchInput(query) => {
-                self.search.clone_from(query);
+                self.feed.set_search(query);
                 self.refilter();
             }
             Action::CloseSearch => {
-                self.search.clear();
+                self.feed.set_search("");
                 self.refilter();
             }
             Action::AccessUpdated(access) => self.access = Some(*access),

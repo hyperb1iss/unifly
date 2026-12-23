@@ -6,6 +6,7 @@ mod chrome;
 mod detail;
 pub(in crate::tui::screens) mod feed;
 mod input;
+mod listing;
 mod punchcard;
 pub(in crate::tui::screens) mod render;
 mod state;
@@ -30,7 +31,8 @@ use crate::tui::copy::Copyable;
 use crate::tui::screens::link::Link;
 use crate::tui::widgets::click::{Click, Hint, HitMap};
 
-use feed::{EventKey, Feed};
+use feed::EventKey;
+use listing::Listing;
 
 /// Events kept in memory.
 const CAPACITY: usize = 10_000;
@@ -102,7 +104,8 @@ struct History {
 
 pub struct EventsScreen {
     focused: bool,
-    feed: Feed,
+    /// The events held, and which of them the filters list.
+    feed: Listing,
     paused: bool,
     /// Index into the feed of the event under the cursor, while paused.
     cursor: usize,
@@ -117,8 +120,6 @@ pub struct EventsScreen {
     page: Cell<usize>,
     /// Events that arrived since the feed was paused.
     unseen: usize,
-    category: Option<EventCategory>,
-    search: String,
     detail_open: bool,
     /// Whether the hourly heatmap is forced on or off; unset, it shows
     /// when the list keeps enough rows beside it.
@@ -171,7 +172,7 @@ impl Component for EventsScreen {
 
     fn search_query(&self) -> Option<&str> {
         // Search filters the feed; the Alarms view has nothing to filter.
-        (self.view == View::Feed).then_some(self.search.as_str())
+        (self.view == View::Feed).then_some(self.feed.search())
     }
 
     fn hints(&self) -> Vec<(u8, Hint)> {

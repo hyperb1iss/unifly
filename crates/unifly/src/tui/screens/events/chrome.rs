@@ -148,7 +148,8 @@ impl EventsScreen {
     pub(super) fn render_toolbar(&self, frame: &mut Frame, area: Rect) {
         let labels = Self::category_labels();
         let active = self
-            .category
+            .feed
+            .category()
             .and_then(|category| CATEGORIES.iter().position(|each| *each == category))
             .map_or(0, |index| index + 1);
         let strip = sub_tabs::sub_tab_strip(&labels, active);
@@ -165,15 +166,15 @@ impl EventsScreen {
     /// narrowing them. On a screen too narrow for the chips it also says
     /// how events arrive and how many alarms are active.
     pub(super) fn feed_title(&self, shown: usize) -> Line<'static> {
-        let count = if self.filtered() {
+        let count = if self.feed.filtered() {
             format!(" Events ({shown} of {}) ", self.feed.len())
         } else {
             format!(" Events ({}) ", self.feed.len())
         };
         let mut spans = vec![Span::styled(count, theme::title_style())];
-        if !self.search.is_empty() {
+        if !self.feed.search().is_empty() {
             spans.push(Span::styled(
-                format!("[\"{}\"] ", self.search),
+                format!("[\"{}\"] ", self.feed.search()),
                 Style::default().fg(theme::warning()),
             ));
         }
@@ -244,7 +245,7 @@ impl EventsScreen {
             return Line::default();
         }
         let mut spans = vec![Span::styled(
-            format!(" event {} of {} ", self.cursor_row(view) + 1, view.len()),
+            format!(" event {} of {} ", self.cursor_row() + 1, view.len()),
             Style::default().fg(theme::text_secondary()),
         )];
         if self.unseen > 0 {
@@ -298,7 +299,7 @@ impl EventsScreen {
             hints.push((0, Hint::button("Esc", "close", KeyCode::Esc)));
             return hints;
         }
-        if self.any_listed() {
+        if !self.feed.view().is_empty() {
             hints.push((0, Hint::button("Enter", "details", KeyCode::Enter)));
         }
         hints.extend(pause.map(|hint| (0, hint)));
