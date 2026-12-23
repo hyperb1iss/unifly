@@ -30,10 +30,10 @@ impl DashboardScreen {
         area: ratatui::layout::Rect,
     ) {
         let now = std::time::Instant::now();
-        let dim = Style::default().fg(theme::border_unfocused());
+        let dim = Style::default().fg(theme::text_muted());
         let mut title = vec![
             self.panel_title(Panel::Traffic, "WAN Traffic"),
-            Span::styled("── ", dim),
+            Span::styled("── ", theme::border_default()),
         ];
         match (self.live_bandwidth(now), self.bandwidth_stale_for(now)) {
             (Some((tx, rx)), _) => {

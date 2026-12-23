@@ -198,7 +198,7 @@ fn enabled_cell(enabled: bool) -> Cell<'static> {
     let (glyph, color) = if enabled {
         ("✓", theme::success())
     } else {
-        ("✗", theme::border_unfocused())
+        ("✗", theme::text_muted())
     };
     Cell::from(glyph).style(Style::default().fg(color))
 }

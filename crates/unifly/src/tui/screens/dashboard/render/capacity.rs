@@ -27,7 +27,7 @@ fn usage_line(label: &str, pct: Option<f64>, bar_width: u16) -> Line<'static> {
     let Some(pct) = pct else {
         return Line::from(vec![
             name,
-            Span::styled("─", Style::default().fg(theme::border_unfocused())),
+            Span::styled("─", Style::default().fg(theme::text_muted())),
         ]);
     };
     let color = if pct > 80.0 {

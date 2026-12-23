@@ -17,7 +17,7 @@ use crate::tui::theme;
 #[allow(dead_code)]
 pub fn signal_span(dbm: Option<i32>) -> Span<'static> {
     let Some(dbm) = dbm else {
-        return Span::styled("····", Style::default().fg(theme::border_unfocused()));
+        return Span::styled("····", Style::default().fg(theme::text_muted()));
     };
 
     let (bars, color) = if dbm >= -50 {
@@ -38,5 +38,5 @@ pub fn signal_span(dbm: Option<i32>) -> Span<'static> {
 /// Returns a styled `Span` for wired clients (no signal data).
 #[allow(dead_code)]
 pub fn wired_span() -> Span<'static> {
-    Span::styled("····", Style::default().fg(theme::border_unfocused()))
+    Span::styled("····", Style::default().fg(theme::text_muted()))
 }

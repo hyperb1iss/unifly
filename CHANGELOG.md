@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Built-in dashboard themes now match their original palettes more closely.
+  Inactive panel borders are fainter in SilkCircuit, and key hints, chart
+  labels, and empty states no longer share the border color.
+
 ## [0.17.0] - 2026-12-22
 
 ### Added

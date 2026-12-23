@@ -53,7 +53,7 @@ dialoguer = "0.12"
 rpassword = "7"
 
 # ── Theme engine ──
-opaline = { version = "0.4.2", features = [
+opaline = { version = "0.5", features = [
     "ratatui", "gradients", "global-state", "builtin-themes", "discovery", "widgets", "owo-colors"
 ] }
 

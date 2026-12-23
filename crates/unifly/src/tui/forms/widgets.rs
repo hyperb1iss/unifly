@@ -229,7 +229,7 @@ fn render_toggle(
     } else if value {
         Style::default().fg(theme::success())
     } else {
-        Style::default().fg(theme::border_unfocused())
+        Style::default().fg(theme::text_muted())
     };
     let mut spans = row_label(label, active);
     spans.push(Span::styled(marker, marker_style));
@@ -260,7 +260,7 @@ pub(crate) fn render_choice_row(
     let arrow_style = if active {
         Style::default().fg(theme::accent_primary())
     } else {
-        Style::default().fg(theme::border_unfocused())
+        Style::default().fg(theme::text_muted())
     };
     let values = value_area(area);
     let room = usize::from(values.width).saturating_sub(4);

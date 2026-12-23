@@ -143,8 +143,7 @@ fn port_glyph(port: &Port) -> &'static str {
 
 fn port_style(port: &Port) -> Style {
     let color = match port.state {
-        PortState::Down => theme::text_muted(),
-        PortState::Unknown => theme::border_unfocused(),
+        PortState::Down | PortState::Unknown => theme::text_muted(),
         PortState::Up if is_uplink(port) => theme::accent_primary(),
         PortState::Up if port.speed_mbps.unwrap_or_default() >= 1_000 => theme::success(),
         PortState::Up if port.speed_mbps.unwrap_or_default() >= 100 => theme::warning(),

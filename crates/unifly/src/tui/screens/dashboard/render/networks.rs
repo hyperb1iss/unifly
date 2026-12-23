@@ -111,7 +111,7 @@ impl Columns {
         Line::from(Span::styled(
             text,
             Style::default()
-                .fg(theme::border_unfocused())
+                .fg(theme::text_muted())
                 .add_modifier(Modifier::BOLD),
         ))
     }
@@ -139,7 +139,7 @@ impl Columns {
         }
         if let Some(width) = self.clients {
             let color = if clients == "0" {
-                theme::border_unfocused()
+                theme::text_muted()
             } else {
                 theme::warning()
             };
