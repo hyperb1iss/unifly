@@ -239,6 +239,43 @@ async fn a_redacted_address_is_saved_as_the_real_one() {
     assert_eq!(render.subnet.as_deref(), Some("8.8.4.0/27"));
 }
 
+/// The name field opens on the stand-in. Left alone it is not sent, and
+/// edited in part it is refused in the form.
+#[tokio::test]
+async fn a_name_edited_from_a_masked_one_is_not_saved() {
+    let (_, demo) = networks_app().await;
+    let sanitizer = Arc::new(Sanitizer::new(&DemoConfig {
+        enabled: true,
+        redact_names: vec!["Render".into()],
+        ..DemoConfig::default()
+    }));
+    // Shown as Moonbeam, which sorts where Render does.
+    let networks = sanitizer.sanitize_networks(&demo.networks_snapshot());
+    let mut app = App::new(Some(demo.clone()), Some(sanitizer), false, true);
+    app.active_screen = ScreenId::Networks;
+    app.process_action(&Action::NetworksUpdated(networks))
+        .expect("networks");
+    let answered = |action: &Action| matches!(action, Action::NetworkEditResult(_));
+
+    edit(&mut app, &demo, "Render");
+    type_text(&mut app, " B");
+    press(&mut app, KeyCode::Enter);
+    run_until(&mut app, answered).await;
+    let text = screen(&mut app);
+    assert!(text.contains("masked by --demo"), "{text}");
+    assert!(text.contains("Edit network"), "the draft stays:\n{text}");
+
+    press(&mut app, KeyCode::Esc);
+    edit(&mut app, &demo, "Render");
+    press(&mut app, KeyCode::Tab);
+    type_text(&mut app, "1");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('y'));
+    run_until(&mut app, answered).await;
+    let saved = demo.networks_snapshot();
+    assert_eq!(network(&saved, "Render").vlan_id, Some(201));
+}
+
 #[tokio::test]
 async fn a_save_without_a_connection_is_refused_in_the_form() {
     let (mut app, demo) = networks_app().await;

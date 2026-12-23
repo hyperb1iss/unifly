@@ -8,6 +8,7 @@ use tracing::warn;
 use unifly_api::{Command, ConnectionState, Controller, EntityId, UpdateNetworkRequest};
 
 use super::App;
+use super::commands::MASKED_NAME;
 use crate::tui::action::{Action, ConfirmRequest, Notice, Notification};
 use crate::tui::screen::ScreenId;
 
@@ -83,6 +84,18 @@ fn reference_summary(references: &Value) -> (String, bool) {
 impl App {
     pub(super) fn handle_networks_firewall_action(&mut self, action: &Action) -> Result<bool> {
         match action {
+            Action::NetworkSave(_, update)
+                if update
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| self.is_masked(name)) =>
+            {
+                self.forward_to_screen(ScreenId::Networks, action)?;
+                self.deliveries()
+                    .send(Action::NetworkEditResult(Err(format!(
+                        "Not saved: {MASKED_NAME}"
+                    ))));
+            }
             Action::NetworkSave(id, update) => {
                 let name = update.name.clone().unwrap_or_else(|| self.network_name(id));
                 self.write_network(

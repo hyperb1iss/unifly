@@ -1044,11 +1044,13 @@ Check them by hand only when bumping the version outside `release.yml`.
   App-side: the form locks, closes once the refreshed data has arrived,
   and stays open with the draft and the reason on a failure.
 - **Never write a stand-in back.** Under redaction a prompt or a form opens
-  on stand-in values. An answer equal to one is a no-op (the port rename), and
-  an address goes through `Sanitizer::real_ip` before it is sent (network
-  saves and fixed IPs). That looks it up in the sanitizer's own record of what
-  it handed out, never in the store: a refresh may have changed the network or
-  the client since the form opened.
+  on stand-in values. An answer equal to one is a no-op (the port rename), a
+  name that still holds one is refused before it is sent (`App::is_masked`,
+  for port and network names), and an address goes through
+  `Sanitizer::real_ip` before it is sent (network saves and fixed IPs). That
+  looks it up in the sanitizer's own record of what it handed out, never in
+  the store: a refresh may have changed the network or the client since the
+  form opened.
 - **Firewall reordering is a draft.** `K`/`J` move the policy on screen
   only; `Enter` sends one `Action::MovePolicy` with the net steps and
   `Esc` drops the draft. Nothing is written per keypress.

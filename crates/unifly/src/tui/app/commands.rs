@@ -7,6 +7,10 @@ use unifly_api::{Command, EntityId, MacAddress};
 use super::App;
 use crate::tui::action::{Action, ConfirmRequest, Notice, Notification};
 
+/// Why a name that `App::is_masked` finds a stand-in in is not sent.
+pub(super) const MASKED_NAME: &str =
+    "the name shown is masked by --demo, so type the whole new name";
+
 /// The action that runs `command` with `pending` and `done` toasts.
 fn run(command: Command, pending: String, done: String) -> Action {
     Action::Run {
@@ -256,6 +260,14 @@ impl App {
             || name.to_owned(),
             |sanitizer| sanitizer.sanitize_name(name),
         )
+    }
+
+    /// Whether `name`, on its way to the controller, still holds something
+    /// this session shows in place of a real value.
+    pub(super) fn is_masked(&self, name: &str) -> bool {
+        self.sanitizer
+            .as_ref()
+            .is_some_and(|sanitizer| sanitizer.holds_stand_in(name))
     }
 
     /// Text as it may be drawn. With a sanitizer on, SSIDs, names, WAN

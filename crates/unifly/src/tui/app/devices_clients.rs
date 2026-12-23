@@ -11,6 +11,7 @@ use unifly_api::model::{PoeMode, PortProfile};
 use unifly_api::{Client, Command, CoreError, EntityId, PortProfileUpdate};
 
 use super::App;
+use super::commands::MASKED_NAME;
 use crate::sanitizer::Sanitizer;
 use crate::tui::action::{Action, ConfirmRequest, Notice, Notification, PortChange};
 use crate::tui::screen::ScreenId;
@@ -171,6 +172,12 @@ impl App {
             return;
         };
         let (update, pending, done) = match change {
+            PortChange::Rename(label) if self.is_masked(label) => {
+                self.show_notification(Notification::warning(format!(
+                    "Port {port} on {name} keeps its name: {MASKED_NAME}"
+                )));
+                return;
+            }
             PortChange::Rename(label) => (
                 PortProfileUpdate {
                     name: Some(label.clone()),
@@ -684,6 +691,33 @@ mod tests {
             ),
             "{confirm:?}"
         );
+    }
+
+    /// Under redaction the prompt starts on a stand-in, and a name edited
+    /// from it still holds that.
+    #[tokio::test]
+    async fn a_port_name_edited_from_a_masked_one_is_not_written() {
+        let demo = demo_fleet().await;
+        let switch = first_switch(&demo);
+        let sanitizer = Arc::new(Sanitizer::new(&crate::config::DemoConfig::default()));
+        let shown = sanitizer.sanitize_name("WAN 8.8.4.1");
+        let mut app = App::new(Some(demo), Some(sanitizer), false, true);
+        app.access = demo_access();
+        let rename = |app: &mut App, name: String| {
+            app.process_action(&Action::RequestPortUpdate {
+                device: switch.id.clone(),
+                port: 3,
+                change: PortChange::Rename(name),
+            })
+            .expect("rename");
+            app.notices.latest().expect("a toast").message.clone()
+        };
+
+        let refused = rename(&mut app, format!("{shown} backup"));
+        assert!(refused.contains("masked by --demo"), "{refused}");
+        assert_eq!(app.notices.messages().len(), 1, "nothing is under way");
+        let sent = rename(&mut app, "WAN 10.0.0.1 backup".into());
+        assert!(sent.starts_with("Renaming port 3"), "{sent}");
     }
 
     #[tokio::test]

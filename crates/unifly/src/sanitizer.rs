@@ -469,6 +469,22 @@ impl Sanitizer {
             .collect()
     }
 
+    /// Whether `text` holds anything handed out as a stand-in, also inside a
+    /// longer word: a name edited from what a screen shows, which must not
+    /// be written back.
+    #[cfg(feature = "tui")]
+    pub(crate) fn holds_stand_in(&self, text: &str) -> bool {
+        !self.stand_in_spans(text).is_empty()
+            || self
+                .mac_stand_ins
+                .iter()
+                .any(|mac| text.contains(mac.key().as_str()))
+            || self
+                .real_ips
+                .iter()
+                .any(|ip| text.contains(&ip.key().to_string()))
+    }
+
     /// Replace each IPv6 address in `text` with its documentation stand-in.
     ///
     /// An address is the longest stretch of a hex, colon, and dot run that
@@ -1670,6 +1686,31 @@ mod tests {
         }
         for typed in ["9.9.9.9", "198.51.100.200", "2001:db8::5"] {
             assert_eq!(sanitizer.real_ip(ip(typed)), ip(typed));
+        }
+    }
+
+    #[cfg(feature = "tui")]
+    #[test]
+    fn a_text_edited_from_a_shown_one_holds_the_stand_in() {
+        let sanitizer = hiding_addresses();
+        let mac = MacAddress::new("aa:bb:cc:dd:ee:ff");
+        for shown in [
+            sanitizer.sanitize_name("Alice's desk"),
+            sanitizer.sanitize_ssid("HomeNet"),
+            sanitizer.sanitize_name("WAN 8.8.4.1"),
+            sanitizer.sanitize_name("tunnel 2606:4700::1111"),
+            sanitizer.sanitize_mac(&mac).to_string(),
+        ] {
+            for edited in [
+                shown.clone(),
+                format!("{shown}2"),
+                format!("old {shown} rack"),
+            ] {
+                assert!(sanitizer.holds_stand_in(&edited), "{edited}");
+            }
+        }
+        for typed in ["Alice's desk", "HomeNet", "cam-dock", "WAN 10.0.0.1", ""] {
+            assert!(!sanitizer.holds_stand_in(typed), "{typed}");
         }
     }
 
