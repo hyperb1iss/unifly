@@ -37,11 +37,10 @@ pub(crate) fn station_rate(station: &SessionClientEntry) -> Option<Bandwidth> {
 /// What `station` has moved since it connected. A wired station is counted
 /// by its switch, in fields of its own.
 pub(crate) fn station_totals(station: &SessionClientEntry) -> (Option<u64>, Option<u64>) {
-    let count = |own: Option<i64>, wired: Option<i64>| {
+    let count = |own: Option<i64>, wired: Option<u64>| {
         wired
             .filter(|_| station.is_wired == Some(true))
-            .or(own)
-            .and_then(|bytes| u64::try_from(bytes).ok())
+            .or_else(|| own.and_then(|bytes| u64::try_from(bytes).ok()))
     };
     (
         count(station.tx_bytes, station.wired_tx_bytes),
@@ -495,5 +494,21 @@ mod tests {
             .ipv6_addresses
             .retain(Ipv6Addr::is_unicast_link_local);
         assert_eq!(only_link_local.primary_address(), None);
+    }
+
+    #[test]
+    fn a_wired_total_that_is_no_count_does_not_cost_the_station() {
+        for (wired, expected) in [
+            (serde_json::json!("700"), 700),
+            (serde_json::json!(700.0), 700),
+            (serde_json::json!(-1), 1),
+        ] {
+            let station: SessionClientEntry = serde_json::from_value(serde_json::json!({
+                "_id": "c1", "mac": "aa:bb:cc:dd:ee:ff", "is_wired": true,
+                "tx_bytes": 1, "rx_bytes": 2, "wired-tx_bytes": wired, "wired-rx_bytes": 5,
+            }))
+            .expect("the station still reads");
+            assert_eq!(station_totals(&station), (Some(expected), Some(5)));
+        }
     }
 }
