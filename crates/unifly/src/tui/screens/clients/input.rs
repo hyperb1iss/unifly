@@ -148,9 +148,8 @@ mod tests {
     }
 
     fn shown(screen: &ClientsScreen) -> Option<String> {
-        let filtered = screen.filtered_clients();
         screen
-            .detail_client(&filtered)
+            .detail_client()
             .and_then(|client| client.name.clone())
     }
 

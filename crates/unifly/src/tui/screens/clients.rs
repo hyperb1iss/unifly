@@ -22,7 +22,7 @@ use unifly_api::{Client, EntityId};
 use crate::tui::action::{Access, Action, ClientTypeFilter};
 use crate::tui::component::{Component, LIST_HELP};
 use crate::tui::copy::Copyable;
-use crate::tui::table::TableScroll;
+use crate::tui::table::{Rows, TableScroll};
 use crate::tui::widgets::click::{Click, Hint, HitMap};
 
 pub struct ClientsScreen {
@@ -50,6 +50,9 @@ pub struct ClientsScreen {
     offline_blocked_status: state::Fetch,
     /// The Blocked filter's rows: connected and offline, by name.
     blocked_rows: Vec<Arc<Client>>,
+    /// What the table lists: the clients the filter and the search let
+    /// through, in the chosen order.
+    rows: Rows<Arc<Client>>,
 }
 
 impl Default for ClientsScreen {
