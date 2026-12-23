@@ -446,7 +446,7 @@ async fn a_move_shows_at_once_and_holds_further_presses_until_it_lands() {
     );
     let held = app.action_rx.try_recv().expect("the held move is settled");
     assert!(
-        matches!(held, Action::PolicyMoveSettled { moved: false }),
+        matches!(held.inner(), Action::PolicyMoveSettled { moved: false }),
         "the screen puts the held move's row back: {held:?}"
     );
     let landed = outcome(&mut app).await;
@@ -535,7 +535,7 @@ async fn a_move_while_disconnected_is_refused_up_front() {
     assert!(!app.policy_move.load(atomic::Ordering::Acquire));
     let settled = app.action_rx.try_recv().expect("the screen is told");
     assert!(
-        matches!(settled, Action::PolicyMoveSettled { moved: false }),
+        matches!(settled.inner(), Action::PolicyMoveSettled { moved: false }),
         "{settled:?}"
     );
 }

@@ -1,45 +1,19 @@
 mod ssids;
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use color_eyre::eyre::Result;
-use unifly_api::{EntityId, MacAddress};
+use unifly_api::MacAddress;
 
 use super::App;
 use crate::tui::action::Action;
 use crate::tui::screen::ScreenId;
-
-/// What the App keeps for the WiFi screen's work on the controller.
-#[derive(Default)]
-pub(super) struct WifiState {
-    /// Counts the controllers this session has had. A fetch carries the
-    /// count it started under, and its answer is dropped once that count
-    /// has moved on.
-    generation: u64,
-    /// SSIDs with a write in flight. Every write reads the record, changes
-    /// it, and sends it whole, so two at once on one SSID would have the
-    /// second undo the first.
-    writes: HashSet<EntityId>,
-}
 
 impl App {
     /// The WiFi screen's fetches and their failures. Returns whether
     /// `action` was one of them.
     pub(super) fn handle_wifi_action(&mut self, action: &Action) -> Result<bool> {
         match action {
-            Action::ControllerChanged => {
-                self.wifi = WifiState {
-                    generation: self.wifi.generation + 1,
-                    writes: HashSet::new(),
-                };
-                return Ok(false);
-            }
-            Action::WifiAnswer { generation, answer } => {
-                if *generation == self.wifi.generation {
-                    self.process_action(answer)?;
-                }
-            }
             Action::RequestWifiNeighbors(within_secs) => self.fetch_wifi_neighbors(*within_secs),
             Action::RequestWifiChannels => self.fetch_wifi_channels(),
             Action::RequestWifiClientDetail(ip) => self.fetch_wifi_client_detail(ip),
@@ -69,30 +43,15 @@ impl App {
         Ok(true)
     }
 
-    /// The way back for a WiFi fetch started under the current controller.
-    /// The answer is checked when it is handled, after any controller
-    /// change queued ahead of it, so nothing from the old controller lands
-    /// on the cleared screen.
-    fn wifi_reply(&self) -> impl Fn(Action) + Send + 'static {
-        let tx = self.action_tx.clone();
-        let generation = self.wifi.generation;
-        move |answer| {
-            let _ = tx.send(Action::WifiAnswer {
-                generation,
-                answer: Box::new(answer),
-            });
-        }
-    }
-
     fn fetch_wifi_neighbors(&self, within_secs: Option<i64>) {
         let Some(controller) = self.controller.clone() else {
             return;
         };
-        let reply = self.wifi_reply();
+        let deliveries = self.deliveries();
         let sanitizer = self.sanitizer.clone();
 
         tokio::spawn(async move {
-            reply(match controller.list_rogue_aps(within_secs).await {
+            deliveries.send(match controller.list_rogue_aps(within_secs).await {
                 Ok(neighbors) => {
                     let clean = if let Some(ref san) = sanitizer {
                         san.sanitize_rogue_aps(&neighbors)
@@ -113,11 +72,11 @@ impl App {
         let Some(controller) = self.controller.clone() else {
             return;
         };
-        let reply = self.wifi_reply();
+        let deliveries = self.deliveries();
         let sanitizer = self.sanitizer.clone();
 
         tokio::spawn(async move {
-            reply(match controller.list_channels().await {
+            deliveries.send(match controller.list_channels().await {
                 Ok(channels) => Action::WifiChannelsUpdated(Arc::new(channels)),
                 Err(error) => Action::WifiChannelsFailed(sanitizer.as_ref().map_or_else(
                     || error.to_string(),
@@ -131,13 +90,13 @@ impl App {
         let Some(controller) = self.controller.clone() else {
             return;
         };
-        let reply = self.wifi_reply();
+        let deliveries = self.deliveries();
         let real_ip = self.real_client_ip(ip);
         let ip = ip.to_owned();
         let sanitizer = self.sanitizer.clone();
 
         tokio::spawn(async move {
-            reply(
+            deliveries.send(
                 match controller.get_client_wifi_experience(&real_ip).await {
                     Ok(data) => {
                         let clean = if let Some(ref san) = sanitizer {
@@ -194,13 +153,13 @@ impl App {
         let Some(controller) = self.controller.clone() else {
             return;
         };
-        let reply = self.wifi_reply();
+        let deliveries = self.deliveries();
         let real_mac = self.real_client_mac(mac);
         let mac = mac.to_owned();
         let sanitizer = self.sanitizer.clone();
 
         tokio::spawn(async move {
-            reply(match controller.get_client_roams(&real_mac, limit).await {
+            deliveries.send(match controller.get_client_roams(&real_mac, limit).await {
                 Ok(events) => {
                     let clean = if let Some(ref san) = sanitizer {
                         events.iter().map(|e| san.sanitize_json_value(e)).collect()
@@ -308,18 +267,16 @@ mod tests {
             .expect("sub-tab");
         app.forward_to_screen(ScreenId::Wifi, &Action::WifiSubTab(WifiSubTab::Neighbors))
             .expect("sub-tab");
-        let answer = |essid: &str, generation: u64| Action::WifiAnswer {
+        let answer = |essid: &str, generation: u64| Action::FromController {
             generation,
-            answer: Box::new(heard(essid)),
+            action: Box::new(heard(essid)),
         };
 
-        app.process_action(&answer("old-site-cafe", app.wifi.generation))
+        app.process_action(&answer("old-site-cafe", app.generation))
             .expect("a current answer");
         assert!(wifi_frame(&app).contains("old-site-cafe"));
 
-        // The switch is queued ahead of whatever the old controller still
-        // has in flight, so it is handled first.
-        let old = app.wifi.generation;
+        let old = app.generation;
         app.process_action(&Action::ControllerChanged)
             .expect("switch");
         app.process_action(&access).expect("the next controller");
@@ -328,7 +285,7 @@ mod tests {
         let frame = wifi_frame(&app);
         assert!(!frame.contains("old-site"), "{frame}");
 
-        app.process_action(&answer("new-site-cafe", app.wifi.generation))
+        app.process_action(&answer("new-site-cafe", app.generation))
             .expect("the next controller answers");
         assert!(wifi_frame(&app).contains("new-site-cafe"));
     }
@@ -348,9 +305,9 @@ mod tests {
             .expect("the fetch reports back")
             .expect("the action channel stays open");
         assert!(
-            matches!(&answer, Action::WifiAnswer { generation, answer }
-                if *generation == app.wifi.generation
-                    && matches!(**answer, Action::WifiChannelsUpdated(_))),
+            matches!(&answer, Action::FromController { generation, action }
+                if *generation == app.generation
+                    && matches!(**action, Action::WifiChannelsUpdated(_))),
             "{answer:?}"
         );
         controller.disconnect().await;

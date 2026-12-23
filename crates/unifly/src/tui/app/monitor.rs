@@ -27,9 +27,6 @@ const ALARM_REFRESH: std::time::Duration = std::time::Duration::from_mins(1);
 /// In-flight work and caches for the monitoring screens.
 #[derive(Default)]
 pub(super) struct MonitorState {
-    /// Counts the controllers this session has had. A fetch remembers the
-    /// count it started under, and its result is dropped when it differs.
-    generation: u64,
     /// The stats fetch in flight, aborted when a newer one replaces it.
     pub(super) stats_task: Option<AbortHandle>,
     /// The last DPI totals fetched, and when.
@@ -89,18 +86,8 @@ impl App {
                 {
                     task.abort();
                 }
-                // Whatever is still in flight was asked of the controller
-                // that just went.
-                self.monitor = MonitorState {
-                    generation: self.monitor.generation.wrapping_add(1),
-                    ..MonitorState::default()
-                };
+                self.monitor = MonitorState::default();
                 return Ok(false);
-            }
-            Action::MonitorFetched { generation, result } => {
-                if *generation == self.monitor.generation {
-                    self.process_action(result)?;
-                }
             }
             Action::StatsUpdated(data) => {
                 self.remember_dpi(data);
@@ -191,30 +178,19 @@ impl App {
         matches!(self.active_screen, ScreenId::Dashboard | ScreenId::Events)
     }
 
-    /// Wrap a fetch's result so it is dropped if the controller changes
-    /// before it is handled.
-    pub(super) fn fenced(&self) -> impl Fn(Action) -> Action + Send + Sync + 'static {
-        let generation = self.monitor.generation;
-        move |result| Action::MonitorFetched {
-            generation,
-            result: Box::new(result),
-        }
-    }
-
     /// Fetch the controller's alarms for the Events screen and the
     /// Dashboard's count. A failure is reported inline, never toasted,
     /// since the read repeats on a timer.
     fn fetch_alarms(&mut self) {
         self.monitor.alarms_fetched_at = Some(Instant::now());
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         let Some(controller) = self.controller.clone() else {
-            let _ = tx.send(Action::AlarmsFailed("not connected".into()));
+            deliveries.send(Action::AlarmsFailed("not connected".into()));
             return;
         };
         let sanitizer = self.sanitizer.clone();
-        let fenced = self.fenced();
         tokio::spawn(async move {
-            let _ = tx.send(fenced(read_alarms(&controller, sanitizer.as_deref()).await));
+            deliveries.send(read_alarms(&controller, sanitizer.as_deref()).await);
         });
     }
 
@@ -228,9 +204,8 @@ impl App {
             return;
         };
         self.monitor.alarms_fetched_at = Some(Instant::now());
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         let sanitizer = self.sanitizer.clone();
-        let fenced = self.fenced();
         let done = notice.done.clone();
         let target = match &command {
             Command::ArchiveAlarm { id } => Some(id.clone()),
@@ -249,7 +224,7 @@ impl App {
                 (Action::AlarmsLoaded(alarms), None) => alarms.iter().any(|alarm| !alarm.archived),
                 _ => false,
             };
-            let _ = tx.send(fenced(read));
+            deliveries.send(read);
             if still_active {
                 Notification::warning(if target.is_some() {
                     "The controller still lists that alarm as active"
@@ -269,16 +244,15 @@ impl App {
         if let Some(task) = self.monitor.history_task.take() {
             task.abort();
         }
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         let Some(controller) = self.controller.clone() else {
-            let _ = tx.send(Action::EventHistoryFailed {
+            deliveries.send(Action::EventHistoryFailed {
                 id,
                 message: "not connected".into(),
             });
             return;
         };
         let sanitizer = self.sanitizer.clone();
-        let fenced = self.fenced();
         let task = tokio::spawn(async move {
             let action = match controller.list_events(query).await {
                 Ok(events) => {
@@ -301,7 +275,7 @@ impl App {
                     },
                 },
             };
-            let _ = tx.send(fenced(action));
+            deliveries.send(action);
         });
         self.monitor.history_task = Some(task.abort_handle());
     }
@@ -349,10 +323,7 @@ mod tests {
                     .expect("an action in time")
                     .expect("the channel stays open");
             app.process_action(&action).expect("process");
-            let action = match action {
-                Action::MonitorFetched { result, .. } => *result,
-                other => other,
-            };
+            let action = action.inner().clone();
             if wanted(&action) {
                 return action;
             }
@@ -499,26 +470,28 @@ mod tests {
             },
         })
         .expect("request");
-        let asked_under = app.monitor.generation;
+        let asked_under = app.generation;
         let result = tokio::time::timeout(std::time::Duration::from_secs(5), app.action_rx.recv())
             .await
             .expect("the fetch reports")
             .expect("the channel stays open");
         assert!(
-            matches!(result, Action::MonitorFetched { generation, .. } if generation == asked_under),
+            matches!(result, Action::FromController { generation, .. } if generation == asked_under),
             "{result:?}"
         );
 
         // `Quit` stands in for a result: it shows whether it was acted on.
-        let stale = app.fenced()(Action::Quit);
+        app.deliveries().send(Action::Quit);
+        let stale = app.action_rx.try_recv().expect("sent");
         app.process_action(&Action::ControllerChanged)
             .expect("switch");
-        assert_ne!(app.monitor.generation, asked_under);
+        assert_ne!(app.generation, asked_under);
         app.process_action(&stale).expect("stale result");
         app.process_action(&result).expect("stale history");
         assert!(app.running, "a result for the old controller is dropped");
 
-        let current = app.fenced()(Action::Quit);
+        app.deliveries().send(Action::Quit);
+        let current = app.action_rx.try_recv().expect("sent");
         app.process_action(&current).expect("current result");
         assert!(!app.running, "a result for this controller is acted on");
     }
@@ -613,7 +586,7 @@ mod tests {
 
         let failed = app.action_rx.try_recv().expect("a failure is reported");
         assert!(
-            matches!(failed, Action::EventHistoryFailed { id: 1, .. }),
+            matches!(failed.inner(), Action::EventHistoryFailed { id: 1, .. }),
             "{failed:?}"
         );
     }

@@ -40,10 +40,10 @@ impl App {
 
     /// Read one SSID's full record for the WiFi screen.
     pub(super) fn fetch_wifi_broadcast_detail(&self, id: &EntityId) {
-        let reply = self.wifi_reply();
+        let deliveries = self.deliveries();
         let id = id.clone();
         let Some(controller) = self.controller.clone() else {
-            reply(Action::WifiBroadcastDetailFailed {
+            deliveries.send(Action::WifiBroadcastDetailFailed {
                 id,
                 error: "not connected".to_owned(),
             });
@@ -51,7 +51,7 @@ impl App {
         };
         let sanitizer = self.sanitizer.clone();
         tokio::spawn(async move {
-            reply(match controller.get_wifi_broadcast_detail(&id).await {
+            deliveries.send(match controller.get_wifi_broadcast_detail(&id).await {
                 Ok(detail) => Action::WifiBroadcastDetailLoaded {
                     id,
                     detail: Arc::new(
@@ -76,7 +76,7 @@ impl App {
     /// Whether a write to the SSID `id` is still running, said in a toast
     /// when one is.
     fn ssid_write_in_flight(&mut self, id: &EntityId, name: &str) -> bool {
-        let busy = self.wifi.writes.contains(id);
+        let busy = self.ssid_writes.contains(id);
         if busy {
             self.show_notification(Notification::warning(format!(
                 "A change to {name} is still being applied. Try again when it is done."
@@ -101,7 +101,7 @@ impl App {
         };
         // The read can take a moment, and the question follows it.
         let progress = self.begin_progress(&format!("Reading {name}\u{2026}"));
-        let reply = self.wifi_reply();
+        let deliveries = self.deliveries();
         let tx = self.action_tx.clone();
         let id = id.clone();
         tokio::spawn(async move {
@@ -109,7 +109,7 @@ impl App {
                 Ok(detail) => {
                     // The toast goes whatever becomes of the answer.
                     let _ = tx.send(Action::DismissToast(progress));
-                    reply(Action::WifiSsidVisibilityRead {
+                    deliveries.send(Action::WifiSsidVisibilityRead {
                         id,
                         detail: Arc::new(detail),
                     });
@@ -284,9 +284,9 @@ impl App {
         if self.ssid_write_in_flight(id, &name) {
             return;
         }
-        self.wifi.writes.insert(id.clone());
+        self.ssid_writes.insert(id.clone());
 
-        let reply = self.wifi_reply();
+        let deliveries = self.deliveries();
         let sanitizer = self.sanitizer.clone();
         let (id, change, done) = (id.clone(), change.clone(), notice.done.clone());
         self.spawn_op(&notice.pending, async move {
@@ -298,7 +298,7 @@ impl App {
                         .map_or_else(|| detail.clone(), |san| san.sanitize_wifi(&detail)),
                 )
             });
-            reply(Action::WifiSsidWriteSettled { id, detail });
+            deliveries.send(Action::WifiSsidWriteSettled { id, detail });
             notification
         });
     }
@@ -306,7 +306,7 @@ impl App {
     /// A write ended: the SSID takes the next one, and the WiFi screen
     /// takes the record read back, or reads it again.
     pub(super) fn ssid_write_settled(&mut self, id: &EntityId, settled: &Action) -> Result<()> {
-        self.wifi.writes.remove(id);
+        self.ssid_writes.remove(id);
         self.forward_to_screen(ScreenId::Wifi, settled)
     }
 }
@@ -539,7 +539,7 @@ mod tests {
         assert_eq!(disabled.len(), 1, "{disabled:?}");
         let toast = app.notices.latest().expect("a toast reports the result");
         assert_eq!(toast.message, format!("Disabled {}", disabled[0]));
-        assert!(app.wifi.writes.is_empty(), "the SSID takes the next write");
+        assert!(app.ssid_writes.is_empty(), "the SSID takes the next write");
         controller.disconnect().await;
     }
 
@@ -576,7 +576,7 @@ mod tests {
                 .expect("H");
             assert!(app.asked().is_none(), "nothing is asked before the read");
             handle_until(&mut app, |action| {
-                matches!(action, Action::WifiAnswer { .. })
+                matches!(action.inner(), Action::WifiSsidVisibilityRead { .. })
             })
             .await;
             let confirm = app.asked().cloned().expect("a confirmation");
@@ -778,7 +778,7 @@ mod tests {
         let toast = app.notices.latest().expect("a toast");
         assert_eq!(toast.level, NotificationLevel::Success);
         assert_eq!(toast.message, format!("Deleted {first}"));
-        assert!(app.wifi.writes.is_empty());
+        assert!(app.ssid_writes.is_empty());
 
         // The store's new list reaches the screen as the data bridge
         // sends it, and the deleted SSID is gone from the table.
@@ -809,7 +809,7 @@ mod tests {
                 .await
                 .expect("the read reports back")
                 .expect("the action channel stays open");
-            if matches!(action, Action::WifiAnswer { .. }) {
+            if matches!(action, Action::FromController { .. }) {
                 assert!(app.notices.messages().is_empty(), "the toast is cleared");
                 return (action, ssid.name.clone());
             }
@@ -931,21 +931,21 @@ mod tests {
     async fn a_late_end_of_the_old_controllers_write_does_not_free_the_new_ones() {
         let (mut app, controller) = ssids_app().await;
         let ssid = controller.wifi_broadcasts_snapshot()[0].clone();
-        let old = app.wifi.generation;
+        let old = app.generation;
         app.process_action(&Action::ControllerChanged)
             .expect("switch");
-        app.wifi.writes.insert(ssid.id.clone());
+        app.ssid_writes.insert(ssid.id.clone());
 
-        app.process_action(&Action::WifiAnswer {
+        app.process_action(&Action::FromController {
             generation: old,
-            answer: Box::new(Action::WifiSsidWriteSettled {
+            action: Box::new(Action::WifiSsidWriteSettled {
                 id: ssid.id.clone(),
                 detail: None,
             }),
         })
         .expect("a late end");
         assert!(
-            app.wifi.writes.contains(&ssid.id),
+            app.ssid_writes.contains(&ssid.id),
             "the write in flight on this controller still holds the SSID"
         );
         controller.disconnect().await;
@@ -1009,11 +1009,11 @@ mod tests {
             notice: Notice::new("Changing\u{2026}", "Changed"),
         })
         .expect("write");
-        assert!(app.wifi.writes.contains(&ssid.id));
+        assert!(app.ssid_writes.contains(&ssid.id));
 
         app.process_action(&Action::ControllerChanged)
             .expect("switch");
-        assert!(app.wifi.writes.is_empty());
+        assert!(app.ssid_writes.is_empty());
         finish_write(&mut app).await;
         controller.disconnect().await;
     }
@@ -1150,7 +1150,7 @@ mod tests {
         press(&mut app, 'H');
         assert!(app.asked().is_none(), "H reads before it asks");
         handle_until(&mut app, |action| {
-            matches!(action, Action::WifiAnswer { .. })
+            matches!(action.inner(), Action::WifiSsidVisibilityRead { .. })
         })
         .await;
         let confirm = app.asked().cloned().expect("a confirmation");

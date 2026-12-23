@@ -1,17 +1,25 @@
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use color_eyre::eyre::Result;
 
 use super::focus::Overlay;
 use super::{App, ConnectionStatus};
-use crate::tui::action::{Action, Notification};
+use crate::tui::action::{Access, Action, Notification};
 use crate::tui::screen::ScreenId;
 
 impl App {
     /// Process a single action — update app state and propagate to components.
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     pub(super) fn process_action(&mut self, action: &Action) -> Result<()> {
+        if let Action::FromController { generation, action } = action {
+            return if *generation == self.generation {
+                self.process_action(action)
+            } else {
+                Ok(())
+            };
+        }
         let invalidates = action_invalidates(action);
         if self.handle_monitor_action(action)?
             || self.handle_command_action(action)
@@ -152,6 +160,19 @@ impl App {
                 self.forward_to_all_screens(action)?;
             }
             Action::ControllerChanged => {
+                self.generation += 1;
+                // The status bar speaks for the controller being connected
+                // to from this moment, and not from whenever the bridge
+                // first reports.
+                self.connection_status = ConnectionStatus::Connecting;
+                self.connection_error = None;
+                self.access = Access::default();
+                self.locating.clear();
+                self.ssid_writes.clear();
+                // Work still running on the controller that went holds the
+                // old flags, and must not hold up the next one.
+                self.refreshing = Arc::default();
+                self.policy_move = Arc::default();
                 self.diagnosis = None;
                 // What is asked, and what the palette lists, is about the
                 // controller that went.
@@ -162,7 +183,6 @@ impl App {
                     self.overlay = None;
                 }
                 self.reset_palette();
-                self.locating.clear();
                 self.forward_to_all_screens(action)?;
             }
             Action::AccessUpdated(access) => {
@@ -224,7 +244,7 @@ impl App {
         {
             return;
         }
-        let refreshing = std::sync::Arc::clone(&self.refreshing);
+        let refreshing = Arc::clone(&self.refreshing);
         self.spawn_op("Refreshing\u{2026}", async move {
             let result = controller.full_refresh().await;
             refreshing.store(false, std::sync::atomic::Ordering::SeqCst);

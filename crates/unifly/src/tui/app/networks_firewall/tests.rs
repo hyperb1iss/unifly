@@ -53,7 +53,7 @@ async fn run_until(app: &mut App, done: impl Fn(&Action) -> bool) -> Action {
             .expect("the app reports back")
             .expect("the action channel stays open");
         app.process_action(&action).expect("action");
-        if done(&action) {
+        if done(action.inner()) {
             return action;
         }
     }
@@ -385,7 +385,7 @@ async fn a_save_and_a_move_are_still_sent_while_a_refresh_is_failing() {
     })
     .await;
     assert!(
-        matches!(saved, Action::NetworkEditResult(Ok(()))),
+        matches!(saved.inner(), Action::NetworkEditResult(Ok(()))),
         "{saved:?}"
     );
 

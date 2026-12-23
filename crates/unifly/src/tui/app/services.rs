@@ -175,14 +175,14 @@ impl App {
         };
         let name = self.shown_text(&request.name);
         let command = Command::CreateDnsPolicy(request.clone());
-        let tx = self.action_tx.clone();
+        let (tx, deliveries) = (self.action_tx.clone(), self.deliveries());
         tokio::spawn(async move {
             let created = match controller.execute(command).await {
                 Ok(CommandResult::DnsPolicy(record)) => Some(record.id),
                 Ok(_) => None,
                 Err(error) => {
                     warn!(%error, "creating a DNS record failed");
-                    let _ = tx.send(Action::ServiceCreated(Err(error.to_string())));
+                    deliveries.send(Action::ServiceCreated(Err(error.to_string())));
                     return;
                 }
             };
@@ -195,7 +195,7 @@ impl App {
                     _ => Notification::success(format!("Created {name}")),
                 },
             };
-            let _ = tx.send(Action::ServiceCreated(Ok(created)));
+            deliveries.send(Action::ServiceCreated(Ok(created)));
             let _ = tx.send(Action::Notify(toast));
         });
     }
@@ -208,14 +208,14 @@ impl App {
         };
         let asked = request.count;
         let command = Command::CreateVouchers(request.clone());
-        let tx = self.action_tx.clone();
+        let (tx, deliveries) = (self.action_tx.clone(), self.deliveries());
         tokio::spawn(async move {
             let created = match controller.execute(command).await {
                 Ok(CommandResult::Vouchers(created)) => created,
                 Ok(_) => Vec::new(),
                 Err(error) => {
                     warn!(%error, "creating vouchers failed");
-                    let _ = tx.send(Action::ServiceCreated(Err(error.to_string())));
+                    deliveries.send(Action::ServiceCreated(Err(error.to_string())));
                     return;
                 }
             };
@@ -238,7 +238,7 @@ impl App {
             // They are listed newest first, then by code, so this is the
             // topmost of them.
             let first = created.into_iter().min_by(|a, b| a.code.cmp(&b.code));
-            let _ = tx.send(Action::ServiceCreated(Ok(first.map(|made| made.id))));
+            deliveries.send(Action::ServiceCreated(Ok(first.map(|made| made.id))));
             let _ = tx.send(Action::Notify(toast));
         });
     }
@@ -278,13 +278,12 @@ impl App {
     /// Read the site's VPNs for the Networks screen. A failure is drawn in
     /// the tab, never toasted, since the read repeats on a timer.
     fn fetch_vpns(&self) {
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         let Some(controller) = self.controller.clone() else {
-            let _ = tx.send(Action::VpnFetched(Err("not connected".into())));
+            deliveries.send(Action::VpnFetched(Err("not connected".into())));
             return;
         };
         let sanitizer = self.sanitizer.clone();
-        let fenced = self.fenced();
         tokio::spawn(async move {
             let read = controller.vpn_inventory().await;
             let result = match (&read, sanitizer.as_deref()) {
@@ -296,7 +295,7 @@ impl App {
                     Err(sanitizer.map_or(error.clone(), |s| s.sanitize_text(&error)))
                 }
             };
-            let _ = tx.send(fenced(Action::VpnFetched(result)));
+            deliveries.send(Action::VpnFetched(result));
         });
     }
 
@@ -310,13 +309,13 @@ impl App {
         };
         let command = Command::RestartVpnClientConnection { id: id.clone() };
         let done = format!("{name} is reconnecting");
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         self.spawn_op(&format!("Restarting {name}\u{2026}"), async move {
             if let Err(error) = controller.execute(command).await {
                 warn!(%error, "restarting a VPN client connection failed");
                 return Notification::error(error.to_string());
             }
-            let _ = tx.send(Action::RequestVpn);
+            deliveries.send(Action::RequestVpn);
             Notification::success(done)
         });
     }
@@ -329,8 +328,7 @@ impl App {
             Some(_) => "The controller is not connected, so nothing was sent",
             None => "Not connected to a controller",
         };
-        let _ = self
-            .action_tx
+        self.deliveries()
             .send(Action::ServiceCreated(Err(refusal.to_owned())));
         None
     }

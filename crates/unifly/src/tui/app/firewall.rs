@@ -350,12 +350,13 @@ impl App {
         let id = policy.id.clone();
         let plan = plan.clone();
         let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         tokio::spawn(async move {
             let (notification, moved) = run_move(controller, zone_pair, id, name, plan).await;
             // Free the keys before the toast, so a press that answers it
             // is taken.
             drop(in_flight);
-            let _ = tx.send(settle(moved));
+            deliveries.send(settle(moved));
             let _ = tx.send(Action::OpFinished {
                 progress,
                 notification,

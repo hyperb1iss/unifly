@@ -58,14 +58,14 @@ impl App {
                     self.show_notification(Notification::error("Not connected"));
                     return true;
                 };
-                let (tx, id) = (self.action_tx.clone(), id.clone());
+                let (deliveries, id) = (self.deliveries(), id.clone());
                 self.spawn_op(&pending, async move {
                     match controller
                         .execute(Command::LocateDevice { mac, enable })
                         .await
                     {
                         Ok(_) => {
-                            let _ = tx.send(Action::LocateSet(id, enable));
+                            deliveries.send(Action::LocateSet(id, enable));
                             Notification::success(done)
                         }
                         Err(error) => {
@@ -579,7 +579,9 @@ mod tests {
                 tokio::time::timeout(std::time::Duration::from_secs(10), app.action_rx.recv())
                     .await
                     .expect("the request reports back")
-                    .expect("the action channel stays open");
+                    .expect("the action channel stays open")
+                    .inner()
+                    .clone();
             // Bookkeeping a locate sends ahead of its result.
             if matches!(action, Action::LocateSet(..)) {
                 app.process_action(&action).expect("locate state");
@@ -610,14 +612,6 @@ mod tests {
         app.process_action(&Action::LocateSet(id.clone(), false))
             .expect("accepted");
         assert!(!app.locating.contains(&id));
-    }
-
-    /// What a WiFi fetch brought back, out of its controller tag.
-    async fn next_wifi_answer(app: &mut App) -> Action {
-        match next_action(app).await {
-            Action::WifiAnswer { answer, .. } => *answer,
-            other => other,
-        }
     }
 
     #[tokio::test]
@@ -705,7 +699,7 @@ mod tests {
         let ip = client.ip.map(|ip| ip.to_string()).unwrap_or_default();
         app.process_action(&Action::RequestWifiClientDetail(ip))
             .expect("detail request");
-        let loaded = next_wifi_answer(&mut app).await;
+        let loaded = next_action(&mut app).await;
         let Action::WifiClientDetailLoaded { data, .. } = loaded else {
             panic!("expected the detail, got {loaded:?}");
         };
@@ -767,7 +761,7 @@ mod tests {
         })
         .expect("roam history request");
 
-        let loaded = next_wifi_answer(&mut app).await;
+        let loaded = next_action(&mut app).await;
         let Action::WifiRoamHistoryLoaded { mac, events } = loaded else {
             panic!("expected the roam history, got {loaded:?}");
         };

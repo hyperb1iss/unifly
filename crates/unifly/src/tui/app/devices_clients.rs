@@ -111,22 +111,22 @@ impl App {
     /// Fetch a device's port profiles and hand them to the Devices screen,
     /// or tell it why they cannot be read.
     fn fetch_port_profiles(&self, id: &EntityId) {
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         let device = id.clone();
         let failed = |error: &str| Action::PortProfilesFailed {
             device: id.clone(),
             error: error.to_owned(),
         };
         let Some(controller) = self.controller.clone() else {
-            let _ = tx.send(failed("not connected"));
+            deliveries.send(failed("not connected"));
             return;
         };
         if !self.access.session {
-            let _ = tx.send(failed(NEEDS_SESSION));
+            deliveries.send(failed(NEEDS_SESSION));
             return;
         }
         let Some(mac) = self.resolve_device_mac(id) else {
-            let _ = tx.send(failed("the device is no longer on the controller"));
+            deliveries.send(failed("the device is no longer on the controller"));
             return;
         };
         let sanitizer = self.sanitizer.clone();
@@ -147,7 +147,7 @@ impl App {
                     }
                 }
             };
-            let _ = tx.send(action);
+            deliveries.send(action);
         });
     }
 
@@ -197,7 +197,7 @@ impl App {
                 )
             }
         };
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         let device = id.clone();
         let change = change.clone();
         let sanitizer = self.sanitizer.clone();
@@ -213,7 +213,7 @@ impl App {
                 Ok(ports) => ports,
                 Err(error) => {
                     warn!(%error, "port profiles could not be read back");
-                    let _ = tx.send(Action::RequestPortProfiles(device));
+                    deliveries.send(Action::RequestPortProfiles(device));
                     return Notification::warning(format!(
                         "{done}, but its settings could not be read back to confirm"
                     ));
@@ -226,7 +226,7 @@ impl App {
                     PortChange::Rename(label) => profile.name.as_deref() == Some(label),
                     PortChange::Poe(mode) => profile.poe_mode == Some(*mode),
                 });
-            let _ = tx.send(Action::PortProfilesLoaded {
+            deliveries.send(Action::PortProfilesLoaded {
                 device,
                 ports: Arc::new(shown_profiles(ports, sanitizer.as_deref())),
             });
@@ -252,13 +252,13 @@ impl App {
     /// Fetch the blocked clients the connected list no longer holds and
     /// hand them to the Clients screen, or tell it why they cannot be read.
     fn fetch_blocked_clients(&self) {
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         let Some(controller) = self.controller.clone() else {
-            let _ = tx.send(Action::BlockedClientsFailed("not connected".into()));
+            deliveries.send(Action::BlockedClientsFailed("not connected".into()));
             return;
         };
         if !self.access.session {
-            let _ = tx.send(Action::BlockedClientsFailed(
+            deliveries.send(Action::BlockedClientsFailed(
                 "no direct controller session".into(),
             ));
             return;
@@ -294,7 +294,7 @@ impl App {
                     )
                 }
             };
-            let _ = tx.send(action);
+            deliveries.send(action);
         });
     }
 
@@ -411,6 +411,8 @@ mod tests {
             .await
             .expect("the request reports back")
             .expect("the action channel stays open")
+            .inner()
+            .clone()
     }
 
     /// Run queued actions until one matches `wanted`, and return it.
@@ -523,7 +525,7 @@ mod tests {
             .expect("fetch");
         let refused = app.action_rx.try_recv().expect("the screen gets an answer");
         assert!(
-            matches!(&refused, Action::BlockedClientsFailed(reason)
+            matches!(refused.inner(), Action::BlockedClientsFailed(reason)
                 if reason.contains("no direct controller session")),
             "{refused:?}"
         );
@@ -760,7 +762,7 @@ mod tests {
             .expect("profiles");
         let answer = app.action_rx.try_recv().expect("the screen gets an answer");
         assert!(
-            matches!(&answer, Action::PortProfilesFailed { error, .. } if error == "not connected"),
+            matches!(answer.inner(), Action::PortProfilesFailed { error, .. } if error == "not connected"),
             "{answer:?}"
         );
 
@@ -771,7 +773,7 @@ mod tests {
             .expect("profiles");
         let answer = app.action_rx.try_recv().expect("the screen gets an answer");
         assert!(
-            matches!(&answer, Action::PortProfilesFailed { error, .. } if error.contains("direct controller session")),
+            matches!(answer.inner(), Action::PortProfilesFailed { error, .. } if error.contains("direct controller session")),
             "{answer:?}"
         );
         app.process_action(&Action::RequestPortUpdate {

@@ -93,11 +93,9 @@ mod tests {
             Some("lab".into())
         );
 
+        assert_eq!(app.generation, 1, "what the old one still sends is dropped");
+
         let sent = drain(&mut app);
-        assert!(
-            sent.iter().any(|a| matches!(a, Action::ControllerChanged)),
-            "{sent:?}"
-        );
         // The plaintext fallback is a warning, which stays until dismissed.
         assert!(
             sent.iter().any(|a| matches!(

@@ -503,6 +503,16 @@ pub enum Action {
     /// Go to an entry of the jump palette.
     JumpTo(Target),
 
+    /// Something background work got from a controller, or did to it, and
+    /// which controller that was: they are counted as the session moves
+    /// from one to the next. The app acts on it only while that is the one
+    /// it is connected to. Sent through
+    /// [`Deliveries`](crate::tui::data_bridge::Deliveries).
+    FromController {
+        generation: u64,
+        action: Box<Action>,
+    },
+
     // ── Data Events (from unifly-core streams) ─────────────────────
     DevicesUpdated(Arc<Vec<Arc<Device>>>),
     ClientsUpdated(Arc<Vec<Arc<Client>>>),
@@ -689,12 +699,6 @@ pub enum Action {
     WifiNeighborsFailed(String),
     /// The regulatory channel list could not be read.
     WifiChannelsFailed(String),
-    /// What a WiFi fetch brought back, tagged with the controller it asked:
-    /// an answer that outlived its controller is dropped.
-    WifiAnswer {
-        generation: u64,
-        answer: Box<Action>,
-    },
     /// Read one SSID in full: the controller's list leaves most of its
     /// settings out.
     RequestWifiBroadcastDetail(EntityId),
@@ -771,14 +775,6 @@ pub enum Action {
         period: StatsPeriod,
         message: String,
     },
-    /// What a monitor fetch came back with, and the controller generation
-    /// it was asked under. It is acted on only while that controller is
-    /// still the one connected, so a result that outlives a profile switch
-    /// cannot land in the next controller's screens.
-    MonitorFetched {
-        generation: u64,
-        result: Box<Action>,
-    },
     /// Load a stats period again because the user asked: nothing cached
     /// stands in for a fresh read.
     ReloadStats(StatsPeriod),
@@ -849,4 +845,15 @@ pub enum Action {
     SetupNewProfile(String),
     /// Leave a setup wizard that was opened from a running session.
     SetupCancelled,
+}
+
+#[cfg(test)]
+impl Action {
+    /// The action itself, without the mark of the controller it is from.
+    pub(super) fn inner(&self) -> &Self {
+        match self {
+            Self::FromController { action, .. } => action,
+            other => other,
+        }
+    }
 }

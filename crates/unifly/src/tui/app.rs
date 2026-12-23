@@ -111,6 +111,8 @@ pub struct App {
     action_rx: mpsc::UnboundedReceiver<Action>,
     /// Optional controller for live data.
     controller: Option<Controller>,
+    /// Counts the controllers this session has moved on from.
+    generation: u64,
     /// PII sanitizer for demo mode (None when demo mode is off).
     sanitizer: Option<Arc<Sanitizer>>,
     /// Cancellation token for the data bridge task.
@@ -157,8 +159,10 @@ pub struct App {
     policy_move: Arc<std::sync::atomic::AtomicBool>,
     /// In-flight work and caches for the monitoring screens.
     monitor: monitor::MonitorState,
-    /// What the WiFi screen's controller work is fenced by.
-    wifi: wifi::WifiState,
+    /// SSIDs with a write in flight. Every write reads the record, changes
+    /// it, and sends it whole, so two at once on one SSID would have the
+    /// second undo the first.
+    ssid_writes: HashSet<unifly_api::EntityId>,
 }
 
 impl App {
@@ -211,6 +215,7 @@ impl App {
             action_tx,
             action_rx,
             controller,
+            generation: 0,
             sanitizer,
             data_cancel: CancellationToken::new(),
             bridge_handle: None,
@@ -232,7 +237,7 @@ impl App {
             needs_redraw: true,
             policy_move: Arc::default(),
             monitor: monitor::MonitorState::default(),
-            wifi: wifi::WifiState::default(),
+            ssid_writes: HashSet::new(),
         }
     }
 
