@@ -62,7 +62,7 @@ impl App {
                 }
                 Err(error) => Action::WifiNeighborsFailed(sanitizer.as_ref().map_or_else(
                     || error.to_string(),
-                    |san| san.sanitize_text(&error.to_string()),
+                    |san| san.sanitize_error(&error.to_string()),
                 )),
             });
         });
@@ -80,7 +80,7 @@ impl App {
                 Ok(channels) => Action::WifiChannelsUpdated(Arc::new(channels)),
                 Err(error) => Action::WifiChannelsFailed(sanitizer.as_ref().map_or_else(
                     || error.to_string(),
-                    |san| san.sanitize_text(&error.to_string()),
+                    |san| san.sanitize_error(&error.to_string()),
                 )),
             });
         });
@@ -127,7 +127,7 @@ impl App {
                             id,
                             error: sanitizer
                                 .as_ref()
-                                .map_or_else(|| error.clone(), |san| san.sanitize_text(&error)),
+                                .map_or_else(|| error.clone(), |san| san.sanitize_error(&error)),
                         }
                     }
                 },
@@ -181,7 +181,7 @@ impl App {
                         mac,
                         error: sanitizer
                             .as_ref()
-                            .map_or_else(|| error.clone(), |san| san.sanitize_text(&error)),
+                            .map_or_else(|| error.clone(), |san| san.sanitize_error(&error)),
                     }
                 }
             });

@@ -270,7 +270,7 @@ impl App {
                 Err(error) => Action::EventHistoryFailed {
                     id,
                     message: match &sanitizer {
-                        Some(sanitizer) => sanitizer.sanitize_text(&error.to_string()),
+                        Some(sanitizer) => sanitizer.sanitize_error(&error.to_string()),
                         None => error.to_string(),
                     },
                 },
@@ -296,7 +296,7 @@ async fn read_alarms(
         )),
         (Ok(alarms), None) => Action::AlarmsLoaded(Arc::new(alarms)),
         (Err(error), Some(sanitizer)) => {
-            Action::AlarmsFailed(sanitizer.sanitize_text(&error.to_string()))
+            Action::AlarmsFailed(sanitizer.sanitize_error(&error.to_string()))
         }
         (Err(error), None) => Action::AlarmsFailed(error.to_string()),
     }

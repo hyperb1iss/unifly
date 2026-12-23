@@ -144,7 +144,7 @@ impl App {
                         device,
                         error: sanitizer
                             .as_ref()
-                            .map_or_else(|| error.clone(), |s| s.sanitize_text(&error)),
+                            .map_or_else(|| error.clone(), |s| s.sanitize_error(&error)),
                     }
                 }
             };
@@ -300,7 +300,7 @@ impl App {
                     warn!(%error, "blocked clients could not be read");
                     let error = error.to_string();
                     Action::BlockedClientsFailed(
-                        sanitizer.map_or_else(|| error.clone(), |s| s.sanitize_text(&error)),
+                        sanitizer.map_or_else(|| error.clone(), |s| s.sanitize_error(&error)),
                     )
                 }
             };

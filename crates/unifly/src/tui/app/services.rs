@@ -283,7 +283,7 @@ impl App {
                 (Err(error), sanitizer) => {
                     warn!(%error, "reading the VPNs failed");
                     let error = error.to_string();
-                    Err(sanitizer.map_or(error.clone(), |s| s.sanitize_text(&error)))
+                    Err(sanitizer.map_or(error.clone(), |s| s.sanitize_error(&error)))
                 }
             };
             deliveries.send(Action::VpnFetched(result));

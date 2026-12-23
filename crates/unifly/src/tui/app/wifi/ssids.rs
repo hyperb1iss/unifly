@@ -73,7 +73,7 @@ impl App {
                         id,
                         error: sanitizer
                             .as_ref()
-                            .map_or_else(|| error.clone(), |san| san.sanitize_text(&error)),
+                            .map_or_else(|| error.clone(), |san| san.sanitize_error(&error)),
                     }
                 }
             });

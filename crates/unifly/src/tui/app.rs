@@ -179,6 +179,7 @@ impl App {
         show_donate: bool,
     ) -> Self {
         let (action_tx, action_rx) = mpsc::unbounded_channel();
+        Self::hide_host(sanitizer.as_deref(), controller.as_ref());
 
         let mut screens: HashMap<ScreenId, Box<dyn Component>> =
             create_screens().into_iter().collect();

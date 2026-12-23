@@ -396,6 +396,53 @@ async fn a_created_network_shows_up_and_deleting_it_names_what_uses_it() {
     );
 }
 
+/// A question can quote an error, and an error names the controller.
+#[tokio::test]
+async fn a_failed_delete_check_does_not_name_the_controller_under_redaction() {
+    use crate::tui::app::firewall::tests::{SITE, controller, mount_refresh, page};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    // Its own server, so that dropping it closes the port.
+    let server = MockServer::builder().start().await;
+    let networks = json!({
+        "id": "7f3b1f3e-0000-4000-8000-000000000001", "name": "Studio", "enabled": true,
+        "vlanId": 20, "management": "GATEWAY", "default": false,
+        "metadata": { "origin": "USER_DEFINED" },
+    });
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/proxy/network/integration/v1/sites/{SITE}/networks"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(&[networks])))
+        .mount(&server)
+        .await;
+    mount_refresh(&server).await;
+    let controller = controller(&server).await;
+    controller.full_refresh().await.expect("refresh");
+    let host = controller.config().url.host_str().expect("host").to_owned();
+    let sanitizer = Arc::new(Sanitizer::new(&DemoConfig::default()));
+    let mut app = App::new(Some(controller.clone()), Some(sanitizer), false, true);
+    app.active_screen = ScreenId::Networks;
+    sync(&mut app, &controller);
+    drop(server);
+
+    press(&mut app, KeyCode::Char('D'));
+    let checked = run_until(&mut app, |action| {
+        matches!(action, Action::NetworkDeleteChecked { .. })
+    })
+    .await;
+    let Action::NetworkDeleteChecked { confirm, .. } = checked.inner() else {
+        unreachable!();
+    };
+    let detail = confirm.detail.as_deref().expect("the reason");
+    assert!(detail.contains("could not be checked"), "{detail}");
+    assert!(
+        detail.contains("controller.example") && !detail.contains(&host),
+        "{detail}"
+    );
+}
+
 /// The reference check takes a moment. What the user does in that moment
 /// must not be answered by a delete question they have not read.
 #[tokio::test]

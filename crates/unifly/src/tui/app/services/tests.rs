@@ -374,15 +374,23 @@ async fn a_record_for_a_masked_address_answers_with_the_real_one() {
     let sanitizer = Arc::new(Sanitizer::new(&DemoConfig::default()));
     let shown = sanitizer.sanitize_ip("8.8.4.1".parse().expect("address"));
     let mut app = App::new(Some(demo.clone()), Some(sanitizer), false, true);
-    let request = a_record("edge.neonharbor.example", &shown.to_string());
-    write(&mut app, ServiceWrite::CreateDns(Box::new(request)));
-    toast(&mut app).await;
+    // A text is what was typed, also when it looks like an address.
+    let text = CreateDnsPolicyRequest {
+        policy_type: unifly_api::model::DnsPolicyType::TxtRecord,
+        ..a_record("text.neonharbor.example", &format!("{shown}/24"))
+    };
+    let address = a_record("edge.neonharbor.example", &shown.to_string());
+    for request in [address, text] {
+        write(&mut app, ServiceWrite::CreateDns(Box::new(request)));
+        toast(&mut app).await;
+    }
     let records = demo.dns_policies_snapshot();
-    let made = records
-        .iter()
-        .find(|record| record.domain == "edge.neonharbor.example")
-        .expect("the new record");
-    assert_eq!(made.value, "8.8.4.1");
+    let value = |domain: &str| {
+        let made = records.iter().find(|record| record.domain == domain);
+        made.expect("the new record").value.clone()
+    };
+    assert_eq!(value("edge.neonharbor.example"), "8.8.4.1");
+    assert_eq!(value("text.neonharbor.example"), format!("{shown}/24"));
 }
 
 /// Process actions until the VPN tab has an answer, and draw it.

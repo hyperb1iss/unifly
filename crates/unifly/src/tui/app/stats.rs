@@ -100,7 +100,7 @@ impl App {
 
         let task = tokio::spawn(async move {
             let shown = |text: String| match &sanitizer {
-                Some(sanitizer) => sanitizer.sanitize_text(&text),
+                Some(sanitizer) => sanitizer.sanitize_error(&text),
                 None => text,
             };
             let (gateway_res, site_res) = tokio::join!(

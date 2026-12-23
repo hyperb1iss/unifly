@@ -126,6 +126,7 @@ impl App {
         self.process_action(&Action::ControllerChanged)?;
 
         let controller = Controller::new(config.clone());
+        Self::hide_host(self.sanitizer.as_deref(), Some(&controller));
         self.controller = Some(controller.clone());
         self.spawn_data_bridge_for_new_controller(controller);
         crate::tui::forms::session::switch_to(profile_name, flags.clone());

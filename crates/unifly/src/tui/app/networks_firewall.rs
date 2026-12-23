@@ -246,7 +246,7 @@ impl App {
                     warn!(%error, "network reference check failed");
                     let error = error.to_string();
                     let error =
-                        sanitizer.map_or_else(|| error.clone(), |s| s.sanitize_text(&error));
+                        sanitizer.map_or_else(|| error.clone(), |s| s.sanitize_error(&error));
                     (
                         format!(
                             "What uses it could not be checked ({error}). The controller \

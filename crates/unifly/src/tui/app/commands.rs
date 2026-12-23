@@ -2,9 +2,10 @@ use std::future::Future;
 
 use tracing::warn;
 
-use unifly_api::{Command, EntityId, MacAddress};
+use unifly_api::{Command, Controller, EntityId, MacAddress};
 
 use super::App;
+use crate::sanitizer::Sanitizer;
 use crate::tui::action::{Action, ConfirmRequest, Notice, Notification};
 
 /// Why a name that `App::is_masked` finds a stand-in in is not sent.
@@ -298,21 +299,21 @@ impl App {
 
     /// Text from outside, such as an error, as it may be drawn. With a
     /// sanitizer on, SSIDs, names, WAN addresses, and MACs inside it become
-    /// the stand-ins the screens use.
+    /// the stand-ins the screens use, and the controller's host is hidden.
     pub(super) fn shown_text(&self, text: &str) -> String {
-        let Some(sanitizer) = &self.sanitizer else {
-            return text.to_owned();
+        self.sanitizer.as_ref().map_or_else(
+            || text.to_owned(),
+            |sanitizer| sanitizer.sanitize_error(text),
+        )
+    }
+
+    /// Keep `controller`'s host out of what a redacting session shows.
+    pub(super) fn hide_host(sanitizer: Option<&Sanitizer>, controller: Option<&Controller>) {
+        let (Some(sanitizer), Some(controller)) = (sanitizer, controller) else {
+            return;
         };
-        let text = sanitizer.sanitize_text(text);
-        // A connect or command error names the controller it could not
-        // reach; that address is as private as the names behind it.
-        let host = self
-            .controller
-            .as_ref()
-            .and_then(|controller| controller.config().url.host_str().map(str::to_owned));
-        match host {
-            Some(host) if !host.is_empty() => text.replace(&host, "controller.example"),
-            _ => text,
+        if let Some(host) = controller.config().url.host_str() {
+            sanitizer.hide_host(host);
         }
     }
 

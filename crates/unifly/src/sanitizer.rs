@@ -62,6 +62,8 @@ pub struct Sanitizer {
     name_stand_ins: DashMap<String, ()>,
     ssid_stand_ins: DashMap<String, ()>,
     mac_stand_ins: DashMap<String, ()>,
+    /// The controllers this session has talked to, by host.
+    hosts: DashMap<String, ()>,
     name_counter: AtomicUsize,
     ssid_counter: AtomicUsize,
     wan_ip_counter: AtomicU32,
@@ -127,6 +129,7 @@ impl Sanitizer {
             name_stand_ins: DashMap::new(),
             ssid_stand_ins: DashMap::new(),
             mac_stand_ins: DashMap::new(),
+            hosts: DashMap::new(),
             name_counter: AtomicUsize::new(1),
             ssid_counter: AtomicUsize::new(1),
             wan_ip_counter: AtomicU32::new(0),
@@ -304,7 +307,26 @@ impl Sanitizer {
         mac.as_ref().map(|m| self.sanitize_mac(m))
     }
 
-    /// Sanitize free text, such as an event message or an error. SSIDs
+    /// Keep the host of a controller out of every error from here on.
+    #[cfg(feature = "tui")]
+    pub(crate) fn hide_host(&self, host: &str) {
+        if !host.is_empty() {
+            self.hosts.insert(host.to_owned(), ());
+        }
+    }
+
+    /// Sanitize what went wrong. An error names the controller it could not
+    /// reach, and that is as private as the names behind it.
+    #[cfg(feature = "tui")]
+    pub(crate) fn sanitize_error(&self, error: &str) -> String {
+        self.hosts
+            .iter()
+            .fold(self.sanitize_text(error), |text, host| {
+                text.replace(host.key().as_str(), "controller.example")
+            })
+    }
+
+    /// Sanitize free text, such as an event message. SSIDs
     /// the sanitizer has mapped become their stand-ins first, then names,
     /// WAN addresses, and MACs are redacted as their settings say.
     pub fn sanitize_text(&self, text: &str) -> String {

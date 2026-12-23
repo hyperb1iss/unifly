@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use tracing::warn;
 
-use unifly_api::model::DnsPolicy;
+use unifly_api::model::{DnsPolicy, DnsPolicyType};
 use unifly_api::{
     Command, CommandResult, Controller, CreateDnsPolicyRequest, EntityId, UpdateDnsPolicyRequest,
 };
@@ -108,7 +108,13 @@ impl App {
         };
         let name = self.shown_text(&request.name);
         let mut request = request.clone();
-        self.unmask(&mut request.value);
+        // Only an address record holds an address: a TXT value is anything.
+        if matches!(
+            request.policy_type,
+            DnsPolicyType::ARecord | DnsPolicyType::AaaaRecord
+        ) {
+            self.unmask(&mut request.value);
+        }
         let deliveries = self.deliveries();
         // The form has checked this against the records on screen, which a
         // redacting session changes. It also means that a match found after
