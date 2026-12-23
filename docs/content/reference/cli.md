@@ -312,8 +312,13 @@ which `--name` and `--description` both set, so pass one of them.
 
 `--interface-id` ties a rule to a network: the one traffic arrives on for
 `destination`, the one it leaves by for the others. For a WAN, copy the ID
-from a rule that already uses it, or take the `_id` of the record whose
-`purpose` is `wan` in `unifly api api/s/<SITE>/rest/networkconf`.
+from a rule that already uses it, or take the `_id` this prints for the network
+whose `purpose` is `wan`. The filter matters, because the raw records hold VPN
+keys:
+
+```bash
+unifly api api/s/<SITE>/rest/networkconf | jq '.data[] | {_id, name, purpose}'
+```
 
 NAT types: `masquerade` (outgoing interface address), `source` (explicit rewrite), `destination` (port forwarding/DNAT). NAT routes through the Session v2 API: an API key on UniFi OS is sufficient, and session-only profiles work too (`nat policies list` populates from the session refresh snapshot). Only pure-Integration setups without session HTTP access cannot manage NAT.
 
@@ -582,7 +587,7 @@ unifly vpn settings set teleport --enabled true # Toggle a VPN setting
 unifly vpn settings patch peer-to-peer -F peer.json   # Apply a JSON payload
 ```
 
-Gotchas: `servers` and `tunnels` are read-only Integration API inventory; everything else is Session-backed and works with an API key on UniFi OS. Create and update for `site-to-site`, `remote-access`, `clients`, and `peers` are payload-driven: build the JSON with `--from-file` (see the [examples/](https://github.com/hyperb1iss/unifly/tree/main/crates/unifly/skill/examples) templates). Sensitive material such as WireGuard private keys and IPsec pre-shared keys is **redacted** in both `get` and `create` output; reconstruct those fields explicitly in update payloads if the controller requires them unchanged. VPN deletes and `connections restart` ask for confirmation. The full walkthrough lives on the [VPN page](@/guide/vpn.md).
+Gotchas: `servers` and `tunnels` are read-only Integration API inventory; everything else is Session-backed and works with an API key on UniFi OS. Create and update for `site-to-site`, `remote-access`, `clients`, and `peers` are payload-driven: build the JSON with `--from-file` (see the [examples/](https://github.com/hyperb1iss/unifly/tree/main/crates/unifly/skill/examples) templates). Sensitive material such as WireGuard private keys and IPsec pre-shared keys is **redacted** in both `get` and `create` output. An update that leaves a secret or `enabled` out keeps the current value. VPN deletes and `connections restart` ask for confirmation. The full walkthrough lives on the [VPN page](@/guide/vpn.md).
 
 ## Settings
 
@@ -635,6 +640,10 @@ unifly countries                                # Country codes for WiFi regulat
 Escape hatch for controller endpoints. Paths beginning with `integration/` use
 API-key authentication and preserve cloud connector routing. Other paths use
 the Session client with automatic CSRF handling.
+
+Unlike the other commands, `unifly api` prints what the controller sends without
+masking anything. Network, WiFi and settings records can hold VPN keys and
+passphrases, so pick the fields you need with `jq` before sharing the output.
 
 ```bash
 unifly api api/s/default/stat/sitedpi                    # GET a session endpoint

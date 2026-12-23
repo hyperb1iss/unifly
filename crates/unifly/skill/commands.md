@@ -166,9 +166,14 @@ policies only, disabled ones included.
 NAT needs Session HTTP. `--name` and `--description` set the same label, so pass
 one. `interface_id` ties a rule to a network: the WAN a forward comes in on, or
 the one masqueraded traffic leaves by. Without it the rule names no interface.
-It takes the ID an existing rule on that WAN shows, or a network's `_id` from
-`unifly api api/s/SITE/rest/networkconf` (`purpose` is `wan`). A forward does not
-prove the traffic is admitted: look for a firewall policy that allows it.
+It takes the ID an existing rule on that WAN shows, or the `_id` this prints for
+the network whose `purpose` is `wan`. Keep the filter: the raw records hold VPN
+keys. A forward does not prove the traffic is admitted: look for a firewall policy
+that allows it.
+
+```bash
+unifly api api/s/SITE/rest/networkconf | jq '.data[] | {_id, name, purpose}'
+```
 
 In an `acl` rule, an endpoint you omit matches any address. Selectors take
 network UUIDs or IPv4 addresses and CIDRs, never zone IDs, and ports are single
@@ -180,7 +185,8 @@ ACL files use the controller's names (`sourceFilter`, `networkIdFilter`,
 
 `dns update` and `traffic-lists update` take a file only. An SRV record needs a
 file, with `service`, `protocol`, `port`, `priority`, and `weight`. `--record-type`
-is lowercase (`a`, `cname`, `forward`).
+is lowercase (`a`, `cname`, `forward`). A record can exist and be off: check
+`enabled` in `dns list` when a name does not resolve.
 
 ## Hotspot and guests
 
@@ -233,7 +239,9 @@ other. Magic site-to-site is read-only.
 Output redacts keys to `***REDACTED***` and nests controller fields under
 `fields`. A write that still holds the placeholder is refused and names the field.
 Leave a secret out of an update and unifly sends the live one back, so it stays;
-an empty string removes it. Peer `get` and writes need the server ID; `peers list`
+an empty string removes it. `enabled` stays as it is when left out too. A new
+`vpn_type` or a peer's new `public_key` drops the old key, so include the new one
+if the controller needs it. Peer `get` and writes need the server ID; `peers list`
 can omit it. `remote-access download-config` writes credentials to disk.
 
 ## Site settings

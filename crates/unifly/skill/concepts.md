@@ -128,7 +128,9 @@ integration/v1/sites/SITE_UUID/clients       Integration, paged JSON
 `integration/` paths use the API key and work through the cloud connector. Every
 other path needs Session HTTP. `SITE` is the short site name (`internal_name` in
 `sites list`). `-m post --data '{...}'` writes at once, with no preview and no
-prompt. CSRF tokens are handled for you.
+prompt. CSRF tokens are handled for you. Answers come back as the controller sent
+them, unmasked: `rest/networkconf`, `rest/wlanconf`, and `get/setting` hold keys
+and passphrases, so pick the fields you need with `jq` and never print those whole.
 
 `stat/rogueap` takes epoch seconds. `stat/current-channel` is a regulatory table,
 not live radio state.

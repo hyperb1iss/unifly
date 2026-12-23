@@ -54,7 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   for networks, WiFi, DNS, NAT, traffic lists, zones and groups refuse unknown
   keys. A misspelled key used to be dropped.
 - **Breaking for Rust callers.** `UpdateWireGuardPeerRequest` is its own type
-  with an optional `preshared_key`.
+  with an optional `preshared_key`. `enabled` is optional in the VPN requests:
+  left out, a create turns the VPN on and an update leaves it as it is.
 - `nat policies create` takes either `--name` or `--description`. They set the
   same label, and the second used to be dropped.
 - In Topology the arrow keys move between devices, the wheel scrolls and
@@ -85,7 +86,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   which were ignored.
 - `events watch --types` refuses an unknown category instead of showing
   nothing.
-- Piping `topology` or `devices ports-export` into `head` no longer panics.
+- Piping `topology`, `devices ports-export` or `completions` into `head` no
+  longer panics.
+- Updating a VPN from a file without `enabled` no longer turns it on, and an
+  update meant for another kind of VPN is refused.
+- `firewall policies reorder` and `create --after-system` fail when the
+  controller answers with an order other than the one asked for.
+- `dns list` and `dns get` show whether a record is enabled.
+- `unifly api` writes exit 0 when the change was made but the answer could not
+  be printed.
 - `dpi status` honors `-o`, and port writes accept `passive24v`, the name port
   reads use.
 - Errors for MFA logins, refused connections and missing files say what to do
@@ -102,6 +111,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and name the field.
 - A VPN update keeps the secrets its file leaves out. Leaving out a WireGuard
   peer's preshared key used to remove it.
+- Errors about an answer unifly cannot read name its fields without their
+  values. They used to quote the start of the answer, which could hold a VPN
+  key or a voucher code.
 
 ## [0.17.0] - 2026-12-22
 

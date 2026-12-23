@@ -163,7 +163,7 @@ The setting keys are `teleport`, `magic-site-to-site-vpn`, `openvpn`, and `peer-
 `settings patch` accepts a raw setting body or the shape `settings get -o json` prints (`{"key": ..., "enabled": ..., "fields": {...}}`), so you can edit that output and send it back. From the second shape it sends only what is inside `fields`, so change `enabled` there. Delete any field that reads `***REDACTED***` first, or the update is refused. The controller keeps the secret you left out.
 
 {% <warning title="Secrets Are Redacted"> %}
-WireGuard private keys, IPsec pre-shared keys, and similar sensitive material are redacted in both `get` and `create` output. When you build an update from a `get`, delete each field that reads `***REDACTED***` to keep the secret in use, or replace it with a new one. A payload that still holds a placeholder is refused, and the error names the field.
+WireGuard private keys, IPsec pre-shared keys, and similar sensitive material are redacted in both `get` and `create` output. When you build an update from a `get`, delete each field that reads `***REDACTED***` to keep the secret in use, or replace it with a new one. A payload that still holds a placeholder is refused, and the error names the field. `enabled` works the same way: leave it out and the VPN stays on or off as it was. A key does not carry over to a new `vpn_type`, nor a peer's private key to a new `public_key`.
 {% </warning> %}
 
 ## Authentication
