@@ -350,13 +350,19 @@ async fn the_view_reads_in_words_and_keeps_the_app_around_it() {
             "Diagnosis · mbp-edit-07",
             "Disconnected twice in the last 7 days",
             "ap-atrium via sw-core",
-            "from ap-gallery to ap-loft",
             "Esc back",
             "y copy",
             "^k jump",
             "connected",
         ] {
             assert!(text.contains(needle), "no {needle} at {width}: {text}");
+        }
+        // How far down it stands depends on the hour: each day has a heading.
+        if height > 24 {
+            assert!(
+                text.contains("from ap-gallery to ap-loft"),
+                "at {width}: {text}"
+            );
         }
         for raw in ["EVT_", "CLIENT_", "UTC", "b block", "/ search"] {
             assert!(!text.contains(raw), "{raw} at {width}: {text}");
@@ -393,13 +399,15 @@ async fn copying_takes_the_client_in_view_and_the_palette_opens_over_it() {
 async fn a_wide_screen_keeps_the_facts_in_view_while_the_history_scrolls() {
     let controller = demo().await;
     let mut app = open(&controller).await;
+    // Short enough that the history overflows at any hour. The events fall
+    // under fewer day headings late in the evening.
     let oldest = "from ap-atrium";
-    let text = draw(&mut app, 160, 22);
+    let text = draw(&mut app, 160, 17);
     assert!(text.contains("Access point"), "{text}");
     assert!(!text.contains(oldest), "{text}");
 
     app.handle_key_event(KeyCode::End.into()).expect("end");
-    let text = draw(&mut app, 160, 22);
+    let text = draw(&mut app, 160, 17);
     assert!(text.contains("Access point"), "{text}");
     assert!(text.contains(oldest), "{text}");
     controller.disconnect().await;

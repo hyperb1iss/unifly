@@ -350,13 +350,20 @@ fn enter_opens_the_event_in_full_and_esc_closes_it() {
         .update(&Action::EventReceived(custom(5, "Device", long, None)))
         .expect("update");
 
+    // The detail gives the reader's own date for it.
+    let at = "2026-10-12T10:05:00Z".parse().expect("timestamp");
+    let day = jiff::tz::TimeZone::system()
+        .to_datetime(at)
+        .strftime("%Y-%m-%d")
+        .to_string();
+
     press(&mut screen, KeyCode::Enter);
     assert!(screen.paused && screen.detail_open);
     let text = draw(&screen).join("\n");
     for expected in [
         "\u{256d} PoE disconnect \u{2500}",
         "Warning",
-        "2026-10-12",
+        day.as_str(),
         "north panel",
     ] {
         assert!(text.contains(expected), "missing {expected:?}:\n{text}");
