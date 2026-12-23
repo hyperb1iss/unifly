@@ -176,7 +176,7 @@ The speed test needs a gateway on the site and a direct controller session. Its 
 
 ### Devices
 
-The table filters by type and sorts by name, status, clients, traffic, or uptime. The Updates filter carries the count of devices with firmware waiting (`Updates 1`), and the sort shows at the right of the toolbar (`s sort name ↑`). `Enter` opens a detail with a tab per aspect the device has: Overview (identity, uplink, and the CPU, memory, load, and traffic figures), Radios on access points, Clients, and Ports on anything with ports. The pane takes the rows its tab needs, and the table keeps the rest. A gateway's Clients tab lists every client that reaches it, with a Via column naming the switch or access point each one attaches to; other devices list their own. The Ports and Clients tabs have a cursor of their own, with a position such as `port 3 of 24` on the pane's border (`port 9 · 3 of 4` where the port's number and its row differ), so every row is reachable on a short terminal.
+The table filters by type and sorts by name, status, clients, traffic, or uptime. The Updates filter carries the count of devices with firmware waiting (`Updates 1`), and the sort shows at the right of the toolbar (`s sort name ↑`). `Enter` opens a detail with a tab per aspect the device has: Overview (identity, uplink, and the CPU, memory, load, and traffic figures), Radios on access points, Clients, and Ports on anything with ports. A gateway's Clients tab lists every client that reaches it, with a Via column naming the switch or access point each one attaches to; other devices list their own. The Ports and Clients tabs have a cursor of their own, with a position such as `port 3 of 24` on the pane's border (`port 9 · 3 of 4` where the port's number and its row differ), so every row is reachable on a short terminal.
 
 Devices waiting for adoption are listed with the adopted ones on profiles that reach the Integration API, so `A` has something to act on.
 
@@ -209,7 +209,9 @@ The Ports tab shows each port's mode, native network, and tagged networks where 
 
 ### Clients
 
-The table filters by type and sorts by name, signal, traffic, or duration, and the sort shows at the right of the toolbar (`s sort name ↑`). `Enter` opens a detail with the IPv4 address, the first global and unique local IPv6 addresses (with a count of any others), network and VLAN, uplink, connection time, fixed IP, radio link for wireless clients, traffic, and guest and blocked state. The detail takes the rows its content needs, and the table keeps the rest.
+The table filters by type and sorts by name, signal, traffic, or duration, and the sort shows at the right of the toolbar (`s sort name ↑`). `Enter` opens a detail with the IPv4 address, the first global and unique local IPv6 addresses (with a count of any others), network and VLAN, uplink, connection time, fixed IP, radio link for wireless clients, traffic, and guest and blocked state.
+
+The Link column says what each connection is worth: signal bars and dBm for a wireless client, the switch port's speed for a wired one.
 
 | Mode            | Key       | Action                                                         |
 | --------------- | --------- | -------------------------------------------------------------- |
@@ -232,13 +234,28 @@ The table filters by type and sorts by name, signal, traffic, or duration, and t
 
 #### Diagnose a Client
 
-Press `D` in Clients, in WiFi's Clients tab or on a paused event with a client MAC. The panel shows the current connection, then seven days of site events and roam records in UTC. Scroll with `j` and `k` or the mouse wheel. Press `Esc` to return to the same selection and filter.
+Press `D` in Clients, in WiFi's Clients tab or on a paused event with a client MAC. The view opens with a verdict, such as `Disconnected once in the last 7 days, cause unknown`. Below it are:
 
-The timeline follows the MAC on this site, even for an offline client. The panel lists any history it could not read. If a station refresh fails, **Link last observed** shows the time of the previous reading. A change of access point or switch clears the old readings.
+- **The connection now**: access point or switch port, network, band, signal, and addresses.
+- **Not known**: what the records leave open, including any history the controller would not give.
+- **The last 7 days**: roams, connects, and disconnects, newest first, grouped by day in local time.
 
-If a device reported an uplink failure within 30 seconds before a disconnect, the panel also shows other disconnects on that device in the same interval. The timing alone cannot prove a cause.
+A terminal 130 columns or wider keeps the facts beside the history while it scrolls.
 
-Try `unifly --demo-fleet --demo-seed 42 clients diagnose mbp-edit-13 --since 7d` for the same view in the CLI. The last roam ends at ap-edit, a later event names ap-gallery and the current connection uses ap-beacon.
+| Key                 | Action                     |
+| ------------------- | -------------------------- |
+| `j` / `k`, wheel    | Scroll                     |
+| `Ctrl+d` / `Ctrl+u` | Half a page down / up      |
+| `g` / `G`           | Top / bottom               |
+| `Ctrl+r`            | Read the history again     |
+| `y`                 | Copy the client's MAC      |
+| `Esc` / `D` / `q`   | Back to the same selection |
+
+The history follows the MAC on this site, even for an offline client. If a station refresh fails, the last readings stay up and **Not known** says when they were taken. A change of access point or switch clears them.
+
+If a device reported an uplink failure within 30 seconds before a disconnect, the view also shows other disconnects on that device in the same interval. The timing alone cannot prove a cause.
+
+Try `unifly --demo-fleet --demo-seed 42 clients diagnose mbp-edit-13 --since 7d` for the same report in the CLI, with UTC times.
 
 ### Networks
 
@@ -365,7 +382,7 @@ Charts are only drawn under the period they belong to. While a period loads the 
 
 ### WiFi
 
-Five sub-tabs: Overview, Clients, SSIDs, Neighbors, and Roaming. Each keeps its own sort, search filter, and panel, so nothing done on one changes another. Tables draw straight into the screen frame, and the access point summary line shows on Overview only. A detail or panel takes the rows its content needs: it sits beside its table on a screen at least 110 columns wide, and under the table below that.
+Five sub-tabs: Overview, Clients, SSIDs, Neighbors, and Roaming. Each keeps its own sort, search filter, and panel, so nothing done on one changes another. Tables draw straight into the screen frame, and the access point summary line shows on Overview only.
 
 | Sub-tab   | Key             | Action                                                                  |
 | --------- | --------------- | ----------------------------------------------------------------------- |
@@ -411,15 +428,21 @@ Every list screen orders its rows the way the CLI does: devices by name, clients
 
 `/` opens a search bar on the Devices, Clients, Events, and WiFi screens that filters the list as you type. On Topology it marks the matches on the map instead. `Enter` closes the bar and keeps the filter, which stays on show above the list; `/` reopens the bar on that filter to refine it, and `Esc` clears it. `Up`, `Down`, and the page keys still move the filtered list while the bar is open. The other screens (and the Alarms view and the WiFi Roaming sub-tab) have nothing to filter, so `/` there only says where search works, and their status bar and help overlay leave it out.
 
-Columns size themselves to their content, and wider terminals reveal more of them:
+`Enter` opens a detail in the same place on every screen: beside the list from 140 columns, and right under it on a narrower terminal. The open row stays in view either way.
 
-| Screen               | Extra columns                                                        | From width  |
-| -------------------- | -------------------------------------------------------------------- | ----------- |
-| **Devices**          | Firmware (with an arrow when an update is waiting) and Clients       | 120 columns |
-| **Clients**          | Network and Uplink (the access point, or the switch and port number) | 120 columns |
-| **Firewall** (rules) | Zones                                                                | 96 columns  |
+Columns size themselves to their content. Numbers line up on the right, and a wider terminal adds columns in this order as they fit:
 
-Narrower terminals shrink names first, ending a cut name in an ellipsis, and then drop those extra columns, so every table stays readable down to 80x24. An empty table says why: still waiting for the controller, nothing on the site, or not readable with this profile's access.
+| Screen                 | Always shown                                       | Added in order                                            |
+| ---------------------- | -------------------------------------------------- | --------------------------------------------------------- |
+| **Devices**            | Name, Model, IP, CPU, Mem, TX and RX rates, Uptime | Clients, Uplink, MAC, Ports up; Firmware from 120 columns |
+| **Clients**            | Type, Name, IP, Link, TX and RX totals, Duration   | Network and Uplink, MAC, TX and RX rates, SSID, Radio     |
+| **Firewall** policies  | Name, Action, Protocol, Source, Destination        | Log, States, IP version                                   |
+| **Firewall** ACL rules | Name, Type, Action, Source, Destination            | Scope                                                     |
+| **Firewall** NAT rules | Name, Type, Protocol, Destination, Translation     | Source                                                    |
+
+An arrow after a device's name means a firmware update is waiting.
+
+Where even the first set does not fit, names shrink and end in an ellipsis. An empty table says why: still waiting for the controller, nothing on the site, or not readable with this profile's access.
 
 ## Charts
 

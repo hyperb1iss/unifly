@@ -424,6 +424,12 @@ puts the strip on the left and a `toolbar::chip` against the right
 edge, and drops the right side when the row has no room. A chip shows
 the key that changes it. Row counts go in the screen title.
 
+**Tables and details.** List tables draw through `table::Sheet`. A column
+without a rank always shows, a ranked one comes in once every lower rank
+fits, and `number()` aligns values on the right. `table::place_detail`
+puts an open detail beside the list from 140 columns and under it below
+that. Do not place a detail by hand.
+
 **Writes** never touch the Controller from a screen. A screen returns
 an action and the App runs it:
 
