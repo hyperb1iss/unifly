@@ -90,7 +90,7 @@ pub(super) fn detail_height(screen: &DevicesScreen, device: &Device, width: u16,
             room.saturating_sub(CHROME_ROWS),
         ),
         DeviceDetailTab::Radios => list_rows(device.radios.len()),
-        DeviceDetailTab::Clients => list_rows(screen.device_clients(device).len()),
+        DeviceDetailTab::Clients => list_rows(screen.detail_clients().len()),
         DeviceDetailTab::Ports => super::ports::wanted_rows(device, detail, width),
     };
     content.saturating_add(CHROME_ROWS)
@@ -211,7 +211,7 @@ fn overview_fields(screen: &DevicesScreen, device: &Device) -> Vec<Field> {
         theme::accent_secondary()
     };
     // The controller's count, or the clients listed when it reports none.
-    let listed = screen.device_clients(device).len();
+    let listed = screen.detail_clients().len();
     let client_count = device
         .client_count
         .map(|count| usize::try_from(count).unwrap_or(listed).max(listed))

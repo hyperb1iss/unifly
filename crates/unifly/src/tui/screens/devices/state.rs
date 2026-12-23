@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::DevicesScreen;
-use super::detail::{Detail, Profiles};
+use super::detail::{Detail, Profiles, same_links};
 use super::view::{DeviceFilter, DeviceSort};
 
 use ratatui::widgets::TableState;
@@ -103,7 +103,12 @@ impl DevicesScreen {
     /// profiles are asked for again, since a refresh is when a change made
     /// elsewhere would show.
     pub(super) fn apply_devices_update(&mut self, devices: &[Arc<Device>]) -> Option<Action> {
-        self.devices = Arc::new(order::devices(devices));
+        let devices = order::devices(devices);
+        // Most snapshots bring only new figures.
+        if !same_links(&self.devices, &devices) {
+            self.forget_detail_clients();
+        }
+        self.devices = Arc::new(devices);
         self.sync_selection(false);
         self.reconcile_detail();
         self.refresh_profiles()
@@ -203,6 +208,7 @@ impl DevicesScreen {
                 // still between refreshes and the cursor can follow.
                 let followed = self.cursor_client().map(|client| client.id.clone());
                 self.clients = Arc::new(order::clients(clients));
+                self.forget_detail_clients();
                 self.follow_cursor_client(followed.as_ref());
                 self.reconcile_detail();
             }

@@ -12,7 +12,6 @@ use unifly_api::{Client, Device};
 use super::grid;
 use super::ports::register_rows;
 use crate::tui::screens::devices::DevicesScreen;
-use crate::tui::screens::devices::commands::device_name;
 use crate::tui::screens::devices::detail::Detail;
 use crate::tui::screens::devices::view::counted;
 use crate::tui::table::{Sheet, known, marker};
@@ -26,19 +25,19 @@ pub(super) fn render(
     device: &Device,
     detail: &Detail,
 ) {
-    let clients = screen.device_clients(device);
-    if clients.is_empty() {
+    let Some(rows) = screen.detail_rows().filter(|rows| !rows.is_empty()) else {
         grid::note(frame, area, &empty_note(screen, device));
         return;
-    }
+    };
 
     let selected = detail.cursor_index();
-    let len = clients.len();
+    let len = rows.len();
+    let client = |row: usize| &*rows[row].client;
     let mut sheet = Sheet::new(len, Some(selected));
     sheet.column("", |row| marker(row == selected)).tight();
     sheet
         .column("Name", |row| {
-            let name = client_name(clients[row]).to_owned();
+            let name = client_name(client(row)).to_owned();
             Line::styled(name, theme::row_name(row == selected))
         })
         .max(32)
@@ -46,40 +45,37 @@ pub(super) fn render(
     sheet
         .column("IP", |row| {
             let address = Style::default().fg(theme::accent_tertiary());
-            let ip = clients[row].primary_address();
+            let ip = client(row).primary_address();
             known(ip.map(|ip| Line::styled(ip.to_string(), address)))
         })
         .max(39)
         .shrink_to(15);
     sheet
         .column("MAC", |row| {
-            known(clients[row].hardware_mac().map(ToString::to_string))
+            known(client(row).hardware_mac().map(ToString::to_string))
         })
         .rank(1);
     // A gateway lists the clients of the devices behind it, so each row
     // says which one; a list that is all this device's own needs no column.
-    if (0..len).any(|row| via(screen, device, clients[row]).is_some()) {
+    if rows.iter().any(|listed| listed.via.is_some()) {
         sheet
-            .column("Via", |row| known(via(screen, device, clients[row])))
+            .column("Via", |row| known(rows[row].via.clone()))
             .max(24)
             .shrink_to(8);
     }
-    sheet.column("Link", |row| known(link_label(clients[row])));
+    sheet.column("Link", |row| known(link_label(client(row))));
     // A switch's clients are wired: a column of dashes says nothing.
-    if clients.iter().any(|client| client.wireless.is_some()) {
+    if rows.iter().any(|listed| listed.client.wireless.is_some()) {
         sheet
             .column("Signal", |row| {
-                let wireless = clients[row].wireless.as_ref();
+                let wireless = client(row).wireless.as_ref();
                 let dbm = wireless.and_then(|wireless| wireless.signal_dbm);
                 known(dbm.map(signal_bars::signal_reading))
             })
             .number();
     }
 
-    let table = sheet.lay_out(area.width).into_table();
-    let drawn = detail
-        .scroll
-        .render(frame, table, area, &detail.cursor, len);
+    let drawn = sheet.draw(frame, area, &detail.scroll, rows);
     register_rows(screen, area, drawn.offset(), len);
 }
 
@@ -89,14 +85,6 @@ pub(super) fn client_name(client: &Client) -> &str {
         .as_deref()
         .or(client.hostname.as_deref())
         .unwrap_or("unknown")
-}
-
-/// The device `client` attaches to, where that is not the open one.
-fn via(screen: &DevicesScreen, device: &Device, client: &Client) -> Option<String> {
-    screen
-        .attach_device(client)
-        .filter(|attached| attached.id != device.id)
-        .map(|attached| device_name(attached).to_owned())
 }
 
 /// How `client` connects: its switch port, or the kind of link.
@@ -168,8 +156,8 @@ mod tests {
         Arc::new(serde_json::from_value(value).expect("device fixture"))
     }
 
-    /// The Clients tab of the device on row `row`, as text.
-    fn clients_tab(devices: Vec<Arc<Device>>, clients: Vec<Arc<Client>>, row: usize) -> String {
+    /// The Clients tab open on the device on row `row`.
+    fn open_tab(devices: Vec<Arc<Device>>, clients: Vec<Arc<Client>>, row: usize) -> DevicesScreen {
         let mut screen = DevicesScreen::new();
         screen.apply_action(&Action::AccessUpdated(Access {
             integration: true,
@@ -181,7 +169,22 @@ mod tests {
         screen.select(row);
         screen.handle_key_input(KeyEvent::from(KeyCode::Enter));
         screen.set_detail_tab(DeviceDetailTab::Clients);
+        screen
+    }
+
+    fn text(screen: &DevicesScreen) -> String {
         render_lines(120, 30, |frame, area| screen.render_screen(frame, area)).join("\n")
+    }
+
+    /// The same tab, as text.
+    fn clients_tab(devices: Vec<Arc<Device>>, clients: Vec<Arc<Client>>, row: usize) -> String {
+        text(&open_tab(devices, clients, row))
+    }
+
+    fn renamed(device: &Arc<Device>, name: &str) -> Arc<Device> {
+        let mut device = Device::clone(device);
+        device.name = Some(name.to_owned());
+        Arc::new(device)
     }
 
     fn everyone() -> Vec<Arc<Client>> {
@@ -227,6 +230,44 @@ mod tests {
         assert!(text.contains("nas-vault"), "{text}");
         assert!(!text.contains("phone"), "an access point's client:\n{text}");
         assert!(!text.contains("Via"), "a column of dashes:\n{text}");
+    }
+
+    #[test]
+    fn the_list_follows_a_device_that_is_renamed_or_taken_off_the_gateway() {
+        let mut screen = open_tab(fleet(3), everyone(), 1);
+        assert!(text(&screen).contains("client 1 of 3"));
+
+        let mut devices = fleet(3);
+        devices[1] = renamed(&devices[1], "sw-core-basement-rack");
+        screen.apply_action(&Action::DevicesUpdated(Arc::new(devices.clone())));
+        // The table above names the switch as well, so look at the row.
+        let shown = text(&screen);
+        let vault = shown.lines().find(|line| line.contains("nas-vault"));
+        assert!(
+            vault.is_some_and(|row| row.contains("sw-core-basement-rack")),
+            "{shown}"
+        );
+
+        devices[2] = device(3, "ap-loft", &json!({}));
+        screen.apply_action(&Action::DevicesUpdated(Arc::new(devices)));
+        let shown = text(&screen);
+        assert!(shown.contains("client 1 of 2"), "{shown}");
+        assert!(!shown.contains("phone"), "{shown}");
+    }
+
+    #[test]
+    fn a_client_whose_uplink_mac_is_not_here_is_not_placed_by_its_uplink_id() {
+        let elsewhere = client(
+            1,
+            "nas-vault",
+            &json!({
+                "uplink_device_mac": "aa:bb:cc:dd:ee:99",
+                "uplink_device_id": "device-2",
+                "switch_port": 3
+            }),
+        );
+        let shown = clients_tab(fleet(3), vec![elsewhere], 2);
+        assert!(!shown.contains("nas-vault"), "{shown}");
     }
 
     #[test]
