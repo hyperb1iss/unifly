@@ -312,8 +312,11 @@ impl<'a> View<'a> {
                 "Its signal and port right now. The controller last reported them {}.",
                 self.moment(*at)
             ),
-            Gap::BrokenTrail { last, now } => {
-                format!("How it reached {now}. Its roam history stops at {last}.")
+            // The event log can run later than the roam history this gap
+            // was found in, so naming that history's last stop could
+            // contradict the timeline beside it.
+            Gap::BrokenTrail { now, .. } => {
+                format!("How it reached {now}. The latest roam on record leads elsewhere.")
             }
             Gap::UndatedRoams => "Some roams, whose records carry no time.".into(),
             Gap::CappedRoams => "Earlier roams. The controller returned the most it can.".into(),

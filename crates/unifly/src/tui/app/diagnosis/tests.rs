@@ -143,6 +143,24 @@ fn a_disconnect_without_a_reading_does_not_borrow_the_current_signal() {
 }
 
 #[test]
+fn a_broken_trail_never_contradicts_a_later_entry_in_the_other_log() {
+    let mut roam = record("roams", 5, "CLIENT_ROAMED", "");
+    roam.to_ap = Some("ap-west".into());
+    let message = "laptop roamed from ap-west to ap-north";
+    let mut report = report(vec![roam, record("events", 2, "EVT_WU_Roam", message)]);
+    report.gaps.push(Gap::BrokenTrail {
+        last: "ap-west".into(),
+        now: "ap-east".into(),
+    });
+
+    let history = text(&report, |view| view.timeline(100)).join("\n");
+    assert!(history.contains("ap-north"), "{history}");
+    let unknowns = text(&report, |view| view.unknowns(100)).join("\n");
+    assert!(unknowns.contains("How it reached ap-east"), "{unknowns}");
+    assert!(!unknowns.contains("ap-west"), "{unknowns}");
+}
+
+#[test]
 fn a_log_that_could_not_be_read_is_never_a_clean_record() {
     let mut report = report(vec![record("roams", 5, "CLIENT_ROAMED", "")]);
     report.gaps.push(Gap::Unread {
