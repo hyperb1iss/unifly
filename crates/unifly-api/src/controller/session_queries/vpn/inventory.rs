@@ -103,5 +103,9 @@ pub(super) fn readable<T>(
             raw.len()
         )));
     }
+    let unread = raw.len() - rows.len();
+    if unread > 0 {
+        tracing::warn!(unread, "left out {what} in a shape unifly does not know");
+    }
     Ok(rows)
 }

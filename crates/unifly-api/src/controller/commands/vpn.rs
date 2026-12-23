@@ -3,7 +3,7 @@ use crate::command::{Command, CommandResult};
 use crate::controller::session_queries::common::{redact_sensitive_value, should_redact_field};
 use crate::controller::session_queries::unredacted::ensure_unredacted;
 use crate::controller::session_queries::vpn::{
-    is_remote_access_vpn_server, is_site_to_site_vpn, is_vpn_client_profile,
+    first_non_empty_string, is_remote_access_vpn_server, is_site_to_site_vpn, is_vpn_client_profile,
 };
 use crate::core_error::CoreError;
 use crate::model::EntityId;
@@ -73,8 +73,8 @@ fn live_record<'a>(
 ) -> Result<&'a Map<String, Value>, CoreError> {
     records
         .iter()
-        .find(|record| record.get("_id").and_then(Value::as_str) == Some(id))
-        .and_then(Value::as_object)
+        .filter_map(Value::as_object)
+        .find(|record| first_non_empty_string(record, &["_id", "id"]).as_deref() == Some(id))
         .ok_or_else(|| CoreError::NotFound {
             entity_type: entity.into(),
             identifier: id.into(),
@@ -109,7 +109,9 @@ fn keep_omitted(
             .get(key)
             .is_some_and(|sent| live.get(key) != Some(sent))
     };
-    let retyped = live.contains_key("vpn_type") && changes("vpn_type");
+    let retyped = first_non_empty_string(live, &["vpn_type", "type"])
+        .zip(update.get("vpn_type"))
+        .is_some_and(|(held, sent)| sent != held.as_str());
     let rekeyed = changes("public_key");
     for (key, held) in live {
         let keep = key == "enabled"
@@ -152,8 +154,9 @@ async fn update_vpn_record(
     let mut body = serialize_body(update, kind.name)?;
     let records = session.list_network_conf().await?;
     ensure_kind(kind, id, &records)?;
-    let purpose = live_record(kind.name, id, &records)?.get("purpose");
-    if purpose.is_some_and(|purpose| body.get("purpose") != Some(purpose)) {
+    let mut updated = live_record(kind.name, id, &records)?.clone();
+    updated.extend(body.as_object().cloned().unwrap_or_default());
+    if !(kind.holds)(&Value::Object(updated)) {
         return Err(CoreError::ValidationFailed {
             message: format!(
                 "an update cannot turn a {} into another kind of VPN",

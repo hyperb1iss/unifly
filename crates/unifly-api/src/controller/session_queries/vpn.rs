@@ -584,7 +584,7 @@ fn magic_site_to_site_vpn_config_from_raw(
     })
 }
 
-fn first_non_empty_string(
+pub(crate) fn first_non_empty_string(
     fields: &serde_json::Map<String, serde_json::Value>,
     keys: &[&str],
 ) -> Option<String> {

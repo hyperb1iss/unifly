@@ -465,3 +465,58 @@ async fn a_live_read_in_an_unknown_shape_is_not_an_empty_list() {
     assert_eq!(inventory.magic_site_to_site.map(|rows| rows.len()), Some(0));
     controller.disconnect().await;
 }
+
+/// Some client records name their protocol in `type`, their ID in `id`, and
+/// have no purpose. They are held to the same rules.
+#[tokio::test]
+async fn a_client_without_the_usual_fields_keeps_its_kind_and_its_secret() {
+    let server = MockServer::start().await;
+    let controller = connected(&server).await;
+    answer(
+        &server,
+        "api/s/default/rest/networkconf",
+        json!({ "meta": { "rc": "ok" }, "data": [{
+            "id": "post", "type": "openvpn-client", "name": "Post", "x_password": "old",
+        }] }),
+    )
+    .await;
+    let route = "/proxy/network/api/s/default/rest/networkconf/post";
+    Mock::given(method("PUT"))
+        .and(path(route))
+        .and(body_json(json!({
+            "purpose": "vpn-client", "name": "Post", "vpn_type": "wireguard-client",
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(empty_legacy_envelope()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(route))
+        .respond_with(ResponseTemplate::new(200).set_body_json(empty_legacy_envelope()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let update = |file: serde_json::Value| Command::UpdateVpnClientProfile {
+        id: EntityId::from("post"),
+        update: serde_json::from_value(file).unwrap(),
+    };
+
+    let another_kind = json!({
+        "name": "Post", "vpn_type": "wireguard-client", "purpose": "site-vpn",
+    });
+    assert!(controller.execute(update(another_kind)).await.is_err());
+    controller
+        .execute(update(
+            json!({ "name": "Post", "vpn_type": "wireguard-client" }),
+        ))
+        .await
+        .expect("another protocol, without the old password");
+    controller
+        .execute(Command::DeleteVpnClientProfile {
+            id: EntityId::from("post"),
+        })
+        .await
+        .expect("deleted");
+    server.verify().await;
+    controller.disconnect().await;
+}
