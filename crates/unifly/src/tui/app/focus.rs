@@ -75,6 +75,8 @@ pub(super) struct Prompt {
 pub(super) struct InputOwner {
     screen: ScreenId,
     typing: bool,
+    /// What the screen's keys do, where that changes.
+    stage: &'static str,
     searching: bool,
     diagnosis: bool,
     /// The overlay, by its place among all that have been opened: one
@@ -88,7 +90,8 @@ pub(super) struct Aim {
     owner: InputOwner,
     /// The palette's entry, while it is open.
     entry: Option<Target>,
-    /// What names the screen's selected record, while keys reach it.
+    /// What names the screen's selected record, also while something open
+    /// over the screen hides it: closing that is the user's own move.
     record: Vec<Copyable>,
 }
 
@@ -159,7 +162,8 @@ impl Shown {
         self.input_moved.is_some_and(|moved| at < moved)
     }
 
-    fn selection_moved_since(&self, at: Instant) -> bool {
+    /// Whether something in the background has moved the selection since `at`.
+    pub(super) fn selection_moved_since(&self, at: Instant) -> bool {
         self.selection_moved.is_some_and(|moved| at < moved)
     }
 }
@@ -200,6 +204,10 @@ impl App {
         InputOwner {
             screen: self.active_screen,
             typing: self.active_screen_captures_input(),
+            stage: self
+                .screens
+                .get(&self.active_screen)
+                .map_or("", |screen| screen.stage()),
             searching: self.search_active,
             diagnosis: self.diagnosis.is_some(),
             overlay: self.overlay.as_ref().map(|_| self.opened),
@@ -211,11 +219,10 @@ impl App {
             Some(Overlay::Palette(palette)) => palette.chosen(),
             _ => None,
         };
-        let covered = self.overlay_open() || self.active_screen_captures_input();
         Aim {
             owner: self.input_owner(),
             entry,
-            record: if covered { Vec::new() } else { self.copyable() },
+            record: self.copyable(),
         }
     }
 
@@ -248,9 +255,13 @@ impl App {
     /// `at` and what it was meant for. The user's own moves never do: a
     /// typed or held key can be ahead of the frame.
     pub(super) fn overtaken(&self, key: KeyEvent, at: Instant) -> bool {
-        // Only Enter acts on the palette's entry. The rest edit the query.
-        let selects =
-            !matches!(self.overlay, Some(Overlay::Palette(_))) || key.code == KeyCode::Enter;
+        // Only Enter acts on the palette's entry, and nothing typed into a
+        // field or given to an overlay acts on the record behind it.
+        let selects = match self.overlay {
+            Some(Overlay::Palette(_)) => key.code == KeyCode::Enter,
+            Some(_) => false,
+            None => !self.search_active && !self.active_screen_captures_input(),
+        };
         !is_ctrl(key, 'c')
             && (self.shown.input_moved_since(at)
                 || (selects && self.shown.selection_moved_since(at)))

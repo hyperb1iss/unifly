@@ -56,6 +56,14 @@ pub trait Component: Send {
         false
     }
 
+    /// What the keys do now, for a screen that work in the background moves
+    /// on without a word: a name that changes whenever they do something
+    /// else. A key pressed before the change was drawn is then not taken for
+    /// an answer to it.
+    fn stage(&self) -> &'static str {
+        ""
+    }
+
     /// The filter this component's search applies, or `None` when search
     /// filters nothing here. Search only opens where it filters.
     fn search_query(&self) -> Option<&str> {

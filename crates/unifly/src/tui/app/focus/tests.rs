@@ -5,6 +5,8 @@ use serde_json::json;
 use super::*;
 use crate::tui::action::{Access, NetworksSubTab};
 use crate::tui::app::Target;
+use crate::tui::forms::controller_profile::DraftField;
+use crate::tui::forms::probe::{FailureKind, ProbeFailure};
 use crate::tui::screens::devices::fixtures;
 use crate::tui::widgets::click::click_label;
 use crossterm::event::KeyModifiers;
@@ -421,6 +423,69 @@ fn typing_does_not_spill_out_of_a_form_that_closed() {
     assert!(typing(&app));
 }
 
+/// A connection test in setup ends by itself, and the same key can then do
+/// something else: `t` accepts any certificate from now on.
+#[test]
+fn a_key_from_before_a_test_ended_does_not_answer_how_it_ended() {
+    let mut app = App::new(None, None, false, true);
+    let press = |app: &mut App, code: KeyCode, at: Instant| {
+        if let Some(action) = key_at(app, code, at) {
+            app.process_action(&action).expect("action");
+        }
+    };
+    for typed in ["", "", "https://10.0.0.1", "typed-key"] {
+        next_frame(&mut app);
+        for ch in typed.chars() {
+            press(&mut app, KeyCode::Char(ch), Instant::now());
+        }
+        press(&mut app, KeyCode::Enter, Instant::now());
+    }
+    next_frame(&mut app);
+    // Only the running test's generation is taken.
+    for generation in 0..4 {
+        let failed = ProbeFailure {
+            kind: FailureKind::Tls,
+            summary: "The certificate could not be verified.".into(),
+            next_step: "Press t to accept it.".into(),
+            detail: None,
+            sites: Vec::new(),
+            field: Some(DraftField::Insecure),
+        };
+        arrive(
+            &mut app,
+            Action::SetupProbeFinished {
+                generation,
+                result: Box::new(Err(failed)),
+            },
+        );
+    }
+    let drawing = next_frame(&mut app);
+    let failed = |app: &mut App| {
+        app.frame(120, 30)
+            .join("\n")
+            .contains("could not be verified")
+    };
+    assert!(failed(&mut app));
+    press(&mut app, KeyCode::Char('t'), drawing);
+    assert!(failed(&mut app), "the offer was not on screen yet");
+    press(&mut app, KeyCode::Char('t'), Instant::now());
+    assert!(!failed(&mut app), "it tests again without the check");
+}
+
+/// What is typed goes to the field, whatever happens to the row behind it.
+#[test]
+fn typing_in_the_search_survives_a_moved_selection() {
+    let mut app = clients_app();
+    press(&mut app, KeyCode::Char('/'));
+    next_frame(&mut app);
+    clients(&mut app, &[(8, "studio-lamp")]);
+    let drawing = next_frame(&mut app);
+    for ch in "lamp".chars() {
+        key_at(&mut app, KeyCode::Char(ch), drawing);
+    }
+    assert_eq!(app.search_input.text(), "lamp");
+}
+
 #[test]
 fn a_click_lands_on_the_row_it_was_aimed_at_or_nowhere() {
     let mut app = clients_app();
@@ -442,17 +507,19 @@ fn a_click_lands_on_the_row_it_was_aimed_at_or_nowhere() {
 /// about the selection.
 #[test]
 fn a_tapped_hint_is_for_the_record_that_was_selected() {
-    let mut app = clients_app();
-    let rows = app.frame(120, 30);
-    let tap = click_label(&rows, "b block", "block");
-    clients(&mut app, &[(8, "studio-lamp")]);
-    let drawing = next_frame(&mut app);
-    assert!(app.mouse_received(tap, drawing).expect("tap").is_none());
-    assert!(
-        app.mouse_received(tap, Instant::now())
-            .expect("tap")
-            .is_some()
-    );
+    for (button, word) in [("b block", "block"), ("y copy", "copy")] {
+        let mut app = clients_app();
+        let rows = app.frame(160, 30);
+        let tap = click_label(&rows, button, word);
+        // As many clients as before, so that the hints read the same.
+        clients(&mut app, &[(8, "studio-lamp"), (9, "other")]);
+        app.take_arrivals().expect("arrivals");
+        let drawing = Instant::now();
+        assert_eq!(app.frame(160, 30).last(), rows.last());
+        let mut tapped = |at| app.mouse_received(tap, at).expect("tap");
+        assert!(tapped(drawing).is_none(), "{button} is for the one before");
+        assert!(tapped(Instant::now()).is_some(), "{button}");
+    }
 }
 
 /// The palette's cursor stays on its entry through an update, and `Enter`

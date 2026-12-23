@@ -118,6 +118,14 @@ impl Component for NetworksScreen {
         self.form.is_some()
     }
 
+    fn stage(&self) -> &'static str {
+        match &self.form {
+            Some(form) if form.get().is_saving() => "saving",
+            Some(_) => "editing",
+            None => "",
+        }
+    }
+
     fn search_query(&self) -> Option<&str> {
         Some(self.active().query())
     }

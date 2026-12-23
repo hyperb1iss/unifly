@@ -201,9 +201,12 @@ impl App {
             self.needs_redraw = true;
         }
         // The pointer is on the frame that was on screen. What has changed
-        // under it since is not what it meant.
+        // under it since is not what it meant, and a button can look the
+        // same and be about another record.
         let pressed = matches!(mouse.kind, MouseEventKind::Down(_));
-        if !self.aimed(at) || (pressed && !self.shown.row_held_since(mouse.row, at)) {
+        let moved =
+            !self.shown.row_held_since(mouse.row, at) || self.shown.selection_moved_since(at);
+        if !self.aimed(at) || (pressed && moved) {
             return Ok(None);
         }
         // App chrome sits on top: the tab and status bars, and any overlay,

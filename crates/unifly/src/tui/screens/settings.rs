@@ -225,6 +225,15 @@ impl Component for SettingsScreen {
         self.typing()
     }
 
+    fn stage(&self) -> &'static str {
+        match self.state {
+            SettingsState::Editing => "editing",
+            SettingsState::Testing => "testing",
+            SettingsState::Saving => "saving",
+            SettingsState::Naming => "naming",
+        }
+    }
+
     /// The form's keys. The help overlay gives a key 11 columns and its
     /// description 24, and cuts what does not fit.
     fn help(&self) -> Vec<(&'static str, &'static str)> {
