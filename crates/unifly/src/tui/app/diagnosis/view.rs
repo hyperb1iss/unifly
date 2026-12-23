@@ -22,7 +22,8 @@ const SAME_MOMENT_SECS: i64 = 2;
 /// Columns the bars and the reading of a signal take.
 const SIGNAL_COLUMNS: usize = 12;
 
-/// A diagnosis ready to be laid out, with the history newest first.
+/// A diagnosis ready to be laid out, its two logs already merged with
+/// [`merge_logs`], with the history newest first.
 pub(super) struct View<'a> {
     report: &'a Diagnosis,
     /// The window the history covers, as in "the last 7 days".
@@ -39,19 +40,11 @@ impl<'a> View<'a> {
         } else {
             format!("last {hours} hours")
         };
-        // The controller can keep one happening in both logs. The roam
-        // record says more, so it stands for the pair.
-        let mut history: Vec<&Observation> = report
-            .timeline
-            .iter()
-            .filter(|item| item.source == "roams" || !recorded_as_roam(report, item))
-            .collect();
-        history.reverse();
         Self {
             report,
             window,
             timezone,
-            history,
+            history: report.timeline.iter().rev().collect(),
         }
     }
 
@@ -68,12 +61,23 @@ impl<'a> View<'a> {
         self.own(change).count()
     }
 
-    fn unread(&self) -> usize {
-        self.report
-            .gaps
-            .iter()
-            .filter(|gap| matches!(gap, Gap::Unread { .. }))
-            .count()
+    /// Whether the history lacks records the controller has or had, so
+    /// that a count is a minimum and an absence proves nothing.
+    fn partial(&self) -> bool {
+        self.report.gaps.iter().any(|gap| match gap {
+            Gap::Unread { .. } | Gap::UndatedRoams | Gap::CappedRoams => true,
+            Gap::StaleLink { .. } | Gap::BrokenTrail { .. } => false,
+        })
+    }
+
+    /// `count` as a fact: how much of it is known when records are
+    /// missing.
+    fn counted(&self, count: usize) -> String {
+        match count {
+            _ if !self.partial() => count.to_string(),
+            0 => "none in what could be read".into(),
+            _ => format!("at least {count}"),
+        }
     }
 
     /// The answer, in a bold line, and where the client is now under it.
@@ -118,10 +122,13 @@ impl<'a> View<'a> {
         let window = &self.window;
         let disconnects = self.count(ConnectionChange::Disconnected);
         let removals = self.count(ConnectionChange::Removed);
-        let times = |count: usize| match count {
-            1 => "once".to_owned(),
-            2 => "twice".to_owned(),
-            more => format!("{more} times"),
+        let times = |count: usize| {
+            let at_least = if self.partial() { "at least " } else { "" };
+            match count {
+                1 => format!("{at_least}once"),
+                2 => format!("{at_least}twice"),
+                more => format!("{at_least}{more} times"),
+            }
         };
 
         if disconnects > 0 {
@@ -144,17 +151,17 @@ impl<'a> View<'a> {
                 format!("Removed by an administrator {times} in the {window}"),
             );
         }
-        match self.unread() {
-            0 if self.history.is_empty() => (
+        match (self.partial(), self.history.is_empty()) {
+            (false, true) => (
                 quiet,
                 format!("Nothing recorded for this client in the {window}"),
             ),
-            0 => (quiet, format!("No disconnects in the {window}")),
-            _ if self.history.is_empty() => (
+            (false, false) => (quiet, format!("No disconnects in the {window}")),
+            (true, true) => (
                 theme::warning(),
                 format!("No history to go on for the {window}"),
             ),
-            _ => (
+            (true, false) => (
                 theme::warning(),
                 format!("No disconnects in the part of the {window} that could be read"),
             ),
@@ -193,15 +200,15 @@ impl<'a> View<'a> {
             grid.field("Last record", format!("{name}, {when}"), plain);
         }
         grid.field("MAC", self.report.mac.to_string(), address);
-        let roams = self.count(ConnectionChange::Roamed).to_string();
+        let roams = self.counted(self.count(ConnectionChange::Roamed));
         grid.field("Roams", roams, plain);
-        let disconnects = self.count(ConnectionChange::Disconnected);
+        let disconnects = self.counted(self.count(ConnectionChange::Disconnected));
         match self.own(ConnectionChange::Disconnected).next() {
             Some(last) => {
                 let text = format!("{disconnects}, last {}", self.moment(last.timestamp));
                 grid.field("Disconnects", text, Style::default().fg(theme::warning()))
             }
-            None => grid.field("Disconnects", "0", plain),
+            None => grid.field("Disconnects", disconnects, plain),
         };
         grid.lines(width)
     }
@@ -327,10 +334,10 @@ impl<'a> View<'a> {
     pub(super) fn timeline(&self, width: u16) -> Vec<Line<'static>> {
         let rows: Vec<Entry> = self.history.iter().map(|item| self.entry(item)).collect();
         if rows.is_empty() {
-            let text = if self.unread() == 0 {
-                " Nothing recorded for this client."
-            } else {
+            let text = if self.partial() {
                 " Nothing in the part that could be read."
+            } else {
+                " Nothing recorded for this client."
             };
             return vec![Line::from(Span::styled(
                 text,
@@ -499,21 +506,29 @@ fn place(link: &Link) -> Option<String> {
     })
 }
 
-/// Whether the roam history holds the same happening as the event `item`.
-fn recorded_as_roam(report: &Diagnosis, item: &Observation) -> bool {
-    let change = connection_change(&item.event_type);
-    change.is_some()
-        && item.client_mac.as_ref() == Some(&report.mac)
-        && report.timeline.iter().any(|other| {
-            other.source == "roams"
-                && connection_change(&other.event_type) == change
-                && other
-                    .timestamp
-                    .duration_since(item.timestamp)
-                    .as_secs()
-                    .abs()
-                    <= SAME_MOMENT_SECS
-        })
+/// Leave out each event that a roam record tells too: the controller can
+/// keep one happening in both logs, and the roam record says more. One
+/// record answers for one event, taken in time order, because a client can
+/// drop twice within the seconds the two logs may differ by.
+pub(super) fn merge_logs(report: &mut Diagnosis) {
+    let mac = report.mac.clone();
+    let mut roams: Vec<_> = report
+        .timeline
+        .iter()
+        .filter(|item| item.source == "roams")
+        .filter_map(|item| Some((connection_change(&item.event_type)?, item.timestamp)))
+        .collect();
+    report.timeline.retain(|item| {
+        if item.source == "roams" || item.client_mac.as_ref() != Some(&mac) {
+            return true;
+        }
+        let change = connection_change(&item.event_type);
+        let same = roams.iter().position(|(other, at)| {
+            let apart = at.duration_since(item.timestamp).as_secs().abs();
+            Some(*other) == change && apart <= SAME_MOMENT_SECS
+        });
+        same.map(|at| roams.remove(at)).is_none()
+    });
 }
 
 fn width_of(text: &str) -> usize {

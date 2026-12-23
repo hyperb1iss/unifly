@@ -62,6 +62,12 @@ fn record(source: &'static str, hours: i64, key: &str, message: &str) -> Observa
     }
 }
 
+/// The report as the panel takes it in.
+fn merged(mut report: Diagnosis) -> Diagnosis {
+    view::merge_logs(&mut report);
+    report
+}
+
 /// The report as text, in a zone where its last moment is 00:00 on Friday
 /// 15 January 2027.
 fn text(report: &Diagnosis, part: impl Fn(&View<'_>) -> Vec<Line<'static>>) -> Vec<String> {
@@ -112,10 +118,10 @@ fn a_disconnect_in_both_logs_counts_and_shows_once() {
     roam.from_ap = Some("ap-east".into());
     roam.signal_dbm = Some(-71);
     let logged = "laptop disconnected from ap-east";
-    let report = report(vec![
+    let report = merged(report(vec![
         record("events", 3, "EVT_WU_Disconnected", logged),
         roam,
-    ]);
+    ]));
     let verdict = text(&report, |view| view.verdict(80));
     assert_eq!(
         verdict[0].trim(),
@@ -128,6 +134,36 @@ fn a_disconnect_in_both_logs_counts_and_shows_once() {
     // The record holds the signal at the disconnect, so it is not missing.
     let unknowns = text(&report, |view| view.unknowns(80));
     assert_eq!(unknowns, Vec::<String>::new());
+}
+
+/// Two drops within the seconds the logs may differ by are still two, and
+/// one roam record cannot answer for both.
+#[test]
+fn each_record_of_one_log_pairs_with_one_of_the_other() {
+    let at = |source, offset: i64, key: &str| {
+        let mut item = record(source, 3, key, "");
+        item.timestamp += SignedDuration::from_secs(offset);
+        item
+    };
+    let logged = |offset| at("events", offset, "EVT_WU_Disconnected");
+    let roam = |offset| at("roams", offset, "CLIENT_DISCONNECTED_WIRELESS");
+    for (timeline, times) in [
+        (vec![logged(0), roam(0), logged(1)], "twice"),
+        (vec![logged(0), roam(1), logged(2), roam(3)], "twice"),
+        (vec![roam(0), logged(0), logged(1), logged(2)], "3 times"),
+        (vec![logged(0), roam(3)], "twice"),
+        (
+            vec![logged(0), at("roams", 0, "CLIENT_ROAMED"), roam(1)],
+            "once",
+        ),
+    ] {
+        let report = merged(report(timeline));
+        let verdict = text(&report, |view| view.verdict(100)).join("\n");
+        assert!(
+            verdict.contains(&format!("Disconnected {times} in")),
+            "{times}: {verdict}"
+        );
+    }
 }
 
 #[test]
@@ -178,6 +214,45 @@ fn a_log_that_could_not_be_read_is_never_a_clean_record() {
     report.timeline.clear();
     let verdict = text(&report, |view| view.verdict(100)).join("\n");
     assert!(verdict.contains("No history to go on"), "{verdict}");
+}
+
+/// Records the controller left out, or that carry no time, may hold more
+/// disconnects: a count is a minimum and an absence is not a clean record.
+#[test]
+fn records_that_are_missing_qualify_every_claim() {
+    for gap in [
+        || Gap::CappedRoams,
+        || Gap::UndatedRoams,
+        || Gap::Unread {
+            source: "events",
+            reason: "access denied",
+        },
+    ] {
+        let drawn = |timeline: Vec<Observation>| {
+            let mut report = report(timeline);
+            report.gaps.push(gap());
+            text(&report, |view| {
+                [view.verdict(100), view.facts(100), view.timeline(100)].concat()
+            })
+            .join("\n")
+        };
+        let roamed = drawn(vec![record("roams", 5, "CLIENT_ROAMED", "")]);
+        assert!(
+            roamed.contains("No disconnects in the part of the last 7 days"),
+            "{roamed}"
+        );
+        assert!(roamed.contains("none in what could be read"), "{roamed}");
+        assert!(roamed.contains("at least 1"), "{roamed}");
+
+        let dropped = drawn(vec![record("events", 5, "EVT_WU_Disconnected", "")]);
+        assert!(dropped.contains("Disconnected at least once"), "{dropped}");
+        let removed = drawn(vec![record("events", 5, "EVT_WU_Kicked", "")]);
+        assert!(removed.contains("administrator at least once"), "{removed}");
+
+        let empty = drawn(vec![]);
+        assert!(empty.contains("No history to go on"), "{empty}");
+        assert!(!empty.contains("Nothing recorded"), "{empty}");
+    }
 }
 
 #[test]

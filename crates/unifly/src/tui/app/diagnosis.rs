@@ -174,7 +174,10 @@ impl Panel {
     pub(super) fn render(&mut self, frame: &mut Frame, area: Rect) {
         if matches!(self.report, Report::Reading) {
             match self.reply.try_recv() {
-                Ok(report) => self.report = Report::Ready(Box::new(report)),
+                Ok(mut report) => {
+                    view::merge_logs(&mut report);
+                    self.report = Report::Ready(Box::new(report));
+                }
                 Err(oneshot::error::TryRecvError::Closed) => self.report = Report::Failed,
                 Err(oneshot::error::TryRecvError::Empty) => {}
             }
