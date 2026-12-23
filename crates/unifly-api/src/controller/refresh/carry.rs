@@ -97,7 +97,10 @@ pub(super) fn session_device_fields(
         let Some(previous) = stored(&device.mac) else {
             continue;
         };
-        fill(&mut device.client_count, previous.client_count.as_ref());
+        // An old zero would say that nobody has joined since it was read,
+        // against a client list that can be newer than it.
+        let clients = previous.client_count.filter(|count| *count > 0);
+        fill(&mut device.client_count, clients.as_ref());
         fill(&mut device.wan_ipv6, previous.wan_ipv6.as_ref());
         fill(
             &mut device.uplink_device_mac,
@@ -404,6 +407,21 @@ mod tests {
             Some(MacAddress::new("11:22:33:44:55:66"))
         );
         assert_eq!(device.uplink_port_idx, Some(4));
+    }
+
+    /// A site whose first client joins while the device list cannot be read.
+    #[test]
+    fn a_client_count_of_zero_is_not_carried() {
+        let stored = |count| {
+            let mut device = integration_device();
+            device.client_count = Some(count);
+            Arc::new(device)
+        };
+        for (previous, carried) in [(0, None), (7, Some(7))] {
+            let mut devices = vec![integration_device()];
+            session_device_fields(&mut devices, |_| Some(stored(previous)));
+            assert_eq!(devices[0].client_count, carried);
+        }
     }
 
     fn delegated(wan: &str, prefix: Option<&str>) -> Network {

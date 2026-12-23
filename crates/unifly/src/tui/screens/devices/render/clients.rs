@@ -103,11 +103,14 @@ fn link_label(client: &Client) -> Option<String> {
 /// clients the list cannot place: before the client list arrives, or where
 /// the controller's client records carry no uplink.
 fn empty_note(screen: &DevicesScreen, device: &Device) -> String {
-    let reported = usize::try_from(device.client_count.unwrap_or(0)).unwrap_or(0);
-    if reported == 0 {
-        return "No clients connected through this device".to_owned();
-    }
-    let reported = counted(reported, "client", "clients");
+    let reported = match device.client_count {
+        Some(0) => return "No clients connected through this device".to_owned(),
+        Some(count) => {
+            let count = usize::try_from(count).unwrap_or(usize::MAX);
+            counted(count, "client", "clients")
+        }
+        None => return "The client list has no one on this device".to_owned(),
+    };
     if screen.clients.is_empty() {
         format!("{reported} reported, the client list has not loaded yet")
     } else {
@@ -284,6 +287,23 @@ mod tests {
             text.contains("41 clients reported, the client list has not loaded yet"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_device_that_reports_no_count_is_not_said_to_have_no_clients() {
+        let mut devices = fleet(0);
+        let said = clients_tab(devices.clone(), Vec::new(), 1);
+        assert!(said.contains("No clients connected"), "{said}");
+
+        let mut gateway = Device::clone(&devices[0]);
+        gateway.client_count = None;
+        devices[0] = Arc::new(gateway);
+        let unplaced = vec![client(1, "nas-vault", &json!({}))];
+        for clients in [Vec::new(), unplaced] {
+            let said = clients_tab(devices.clone(), clients, 1);
+            assert!(said.contains("The client list has no one on"), "{said}");
+            assert!(!said.contains("No clients connected"), "{said}");
+        }
     }
 
     #[test]

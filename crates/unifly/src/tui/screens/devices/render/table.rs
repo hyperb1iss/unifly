@@ -1252,7 +1252,7 @@ mod tests {
         screen.set_detail_tab(DeviceDetailTab::Clients);
         let rows = draw(&screen, 120, 44);
         assert_eq!(tab_row(&rows), tabs);
-        assert!(rows[tabs + 1].contains("No clients connected through this device"));
+        assert!(rows[tabs + 1].contains("The client list has no one on this device"));
         assert!(
             rows[tabs + 2].starts_with("\u{2502}\u{2570}"),
             "{}",
@@ -1381,7 +1381,7 @@ mod tests {
         screen.apply_action(&Action::ClientsUpdated(Arc::new(Vec::new())));
         let text = draw(&screen, 120, 30).join("\n");
         assert!(
-            text.contains("No clients connected through this device"),
+            text.contains("The client list has no one on this device"),
             "{text}"
         );
     }
