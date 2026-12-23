@@ -1044,13 +1044,13 @@ Check them by hand only when bumping the version outside `release.yml`.
   App-side: the form locks, closes once the refreshed data has arrived,
   and stays open with the draft and the reason on a failure.
 - **Never write a stand-in back.** Under redaction a prompt or a form opens
-  on stand-in values. An answer equal to one is a no-op (the port rename), a
-  name that still holds one is refused before it is sent (`App::is_masked`,
-  for port and network names), and an address goes through
-  `Sanitizer::real_ip` before it is sent (network saves and fixed IPs). That
-  looks it up in the sanitizer's own record of what it handed out, never in
-  the store: a refresh may have changed the network or the client since the
-  form opened.
+  on stand-in values, and a new one can be filled from what a screen shows. An
+  answer equal to the starting value is a no-op (the port rename), a name
+  edited from a stand-in is refused before it is sent (`App::is_masked`, for
+  port and network names), and an address goes through `App::unmask` first
+  (network and DNS forms) or `Sanitizer::real_ip` (fixed IPs). Both look it
+  up in the sanitizer's own record of what it handed out, never in the store:
+  a refresh may have changed the network or the client since the form opened.
 - **Map a name once.** Under redaction a name the App puts in a question or a
   toast comes from `shown_name` or from a screen, so it already reads as the
   rows do, and nothing looks for names in it again: the client `Guest` is not

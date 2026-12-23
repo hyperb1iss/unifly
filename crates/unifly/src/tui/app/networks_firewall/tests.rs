@@ -6,7 +6,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 
 use unifly_api::{
-    Command, Controller, DemoFleetOptions, DhcpUpdate, Network, UpdateNetworkRequest,
+    Command, Controller, CreateNetworkRequest, DemoFleetOptions, DhcpUpdate, Network,
+    UpdateNetworkRequest,
 };
 
 use super::{reference_summary, state_accepts_writes};
@@ -237,6 +238,42 @@ async fn a_redacted_address_is_saved_as_the_real_one() {
     let render = network(&saved, "Render");
     assert_eq!(render.gateway_ip, Some(Ipv4Addr::new(8, 8, 4, 1)));
     assert_eq!(render.subnet.as_deref(), Some("8.8.4.0/27"));
+}
+
+/// The same for a network made with addresses copied off the screens.
+#[tokio::test]
+async fn a_network_made_with_masked_addresses_gets_the_real_ones() {
+    let (_, demo) = networks_app().await;
+    let sanitizer = Arc::new(Sanitizer::new(&DemoConfig::default()));
+    let shown = |ip: &str| {
+        let masked = sanitizer.sanitize_ip(ip.parse().expect("address"));
+        assert_ne!(masked.to_string(), ip);
+        masked
+    };
+    let request: CreateNetworkRequest = serde_json::from_value(json!({
+        "name": "Lab", "vlan_id": 77, "management": "Gateway",
+        "subnet": format!("{}/28", shown("8.8.4.1")),
+        "dhcp_range_start": shown("8.8.4.3"), "dhcp_range_stop": shown("8.8.4.9"),
+        "dns_servers": [shown("8.8.8.8"), "10.0.0.2"],
+        "dhcp_enabled": true, "enabled": true,
+        "isolation_enabled": false, "internet_access_enabled": true,
+    }))
+    .expect("a network request");
+    let mut app = App::new(Some(demo.clone()), Some(sanitizer), false, true);
+    app.process_action(&Action::NetworkCreate(Box::new(request)))
+        .expect("create");
+    run_until(&mut app, |action| {
+        matches!(action, Action::NetworkEditResult(_))
+    })
+    .await;
+
+    let made = network(&demo.networks_snapshot(), "Lab").clone();
+    assert_eq!(made.gateway_ip, Some(Ipv4Addr::new(8, 8, 4, 1)));
+    let dhcp = made.dhcp.clone().expect("DHCP");
+    let range = [dhcp.range_start, dhcp.range_stop].map(|bound| bound.map(|ip| ip.to_string()));
+    assert_eq!(range, [Some("8.8.4.3".into()), Some("8.8.4.9".into())]);
+    let servers: Vec<String> = dhcp.dns_servers.iter().map(ToString::to_string).collect();
+    assert_eq!(servers, ["8.8.8.8", "10.0.0.2"]);
 }
 
 /// The name field opens on the stand-in. Left alone it is not sent, and

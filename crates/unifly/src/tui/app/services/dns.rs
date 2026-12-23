@@ -107,15 +107,16 @@ impl App {
             return;
         };
         let name = self.shown_text(&request.name);
+        let mut request = request.clone();
+        self.unmask(&mut request.value);
         let deliveries = self.deliveries();
         // The form has checked this against the records on screen, which a
         // redacting session changes. It also means that a match found after
         // the write was not on the list before it.
-        if let Some(taken) = repeated_dns_record(request, &controller.dns_policies_snapshot()) {
+        if let Some(taken) = repeated_dns_record(&request, &controller.dns_policies_snapshot()) {
             deliveries.send(Action::ServiceCreated(Err(self.shown_text(&taken))));
             return;
         }
-        let request = request.clone();
         tokio::spawn(async move {
             let command = Command::CreateDnsPolicy(request.clone());
             let answered = match controller.execute(command).await {

@@ -5,7 +5,9 @@ use color_eyre::eyre::Result;
 use serde_json::Value;
 use tracing::warn;
 
-use unifly_api::{Command, ConnectionState, Controller, EntityId, UpdateNetworkRequest};
+use unifly_api::{
+    Command, ConnectionState, Controller, CreateNetworkRequest, EntityId, UpdateNetworkRequest,
+};
 
 use super::App;
 use super::commands::MASKED_NAME;
@@ -110,7 +112,7 @@ impl App {
             Action::NetworkCreate(request) => {
                 self.write_network(
                     action,
-                    Command::CreateNetwork((**request).clone()),
+                    Command::CreateNetwork(self.with_real_new_addresses((**request).clone())),
                     format!("Created network {}", self.shown_name(&request.name)),
                 )?;
             }
@@ -151,27 +153,24 @@ impl App {
             .map_or_else(|| id.to_string(), |network| network.name.clone())
     }
 
-    /// `update` as the controller must get it. A redacting form opens on
-    /// stand-ins, and a field edited in part still holds them, so each one
-    /// goes back to the address it stands for.
+    /// `update` as the controller must get it, with no stand-in left.
     fn with_real_addresses(&self, mut update: UpdateNetworkRequest) -> UpdateNetworkRequest {
-        let Some(sanitizer) = &self.sanitizer else {
-            return update;
-        };
-        let subnet = update.subnet.iter_mut();
-        let servers = update
-            .dhcp
-            .iter_mut()
-            .flat_map(|dhcp| &mut dhcp.dns_servers);
-        for text in subnet.chain(servers.flatten()) {
-            // A subnet is the gateway's address and a prefix length.
-            let shown = text.split('/').next().unwrap_or_default().to_owned();
-            if let Ok(ip) = shown.parse() {
-                let real = sanitizer.real_ip(ip);
-                *text = text.replacen(&shown, &real.to_string(), 1);
-            }
-        }
+        let dhcp = update.dhcp.iter_mut().flat_map(|dhcp| {
+            let range = dhcp.range_start.iter_mut().chain(&mut dhcp.range_stop);
+            range.chain(dhcp.dns_servers.iter_mut().flatten())
+        });
+        self.unmask(update.subnet.iter_mut().chain(dhcp));
         update
+    }
+
+    fn with_real_new_addresses(&self, mut request: CreateNetworkRequest) -> CreateNetworkRequest {
+        let range = request
+            .dhcp_range_start
+            .iter_mut()
+            .chain(&mut request.dhcp_range_stop);
+        let servers = request.dns_servers.iter_mut().flatten();
+        self.unmask(request.subnet.iter_mut().chain(range).chain(servers));
+        request
     }
 
     /// Send a network create or update for the open form. The form locks

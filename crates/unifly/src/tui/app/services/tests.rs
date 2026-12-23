@@ -367,6 +367,24 @@ async fn a_redacted_record_is_named_by_its_stand_in() {
     );
 }
 
+/// An address copied off a redacted screen into the form is a stand-in too.
+#[tokio::test]
+async fn a_record_for_a_masked_address_answers_with_the_real_one() {
+    let demo = demo().await;
+    let sanitizer = Arc::new(Sanitizer::new(&DemoConfig::default()));
+    let shown = sanitizer.sanitize_ip("8.8.4.1".parse().expect("address"));
+    let mut app = App::new(Some(demo.clone()), Some(sanitizer), false, true);
+    let request = a_record("edge.neonharbor.example", &shown.to_string());
+    write(&mut app, ServiceWrite::CreateDns(Box::new(request)));
+    toast(&mut app).await;
+    let records = demo.dns_policies_snapshot();
+    let made = records
+        .iter()
+        .find(|record| record.domain == "edge.neonharbor.example")
+        .expect("the new record");
+    assert_eq!(made.value, "8.8.4.1");
+}
+
 /// Process actions until the VPN tab has an answer, and draw it.
 async fn read_vpns(app: &mut App) -> String {
     loop {

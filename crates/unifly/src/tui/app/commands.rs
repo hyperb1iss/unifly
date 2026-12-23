@@ -270,6 +270,21 @@ impl App {
             .is_some_and(|sanitizer| sanitizer.holds_stand_in(name))
     }
 
+    /// Put the real address back in each of `texts` that is a stand-in,
+    /// with or without a prefix length. A form under redaction is filled
+    /// from what the screens show, and the controller has never seen that.
+    pub(super) fn unmask<'a>(&self, texts: impl IntoIterator<Item = &'a mut String>) {
+        let Some(sanitizer) = &self.sanitizer else {
+            return;
+        };
+        for text in texts {
+            let shown = text.split('/').next().unwrap_or_default().to_owned();
+            if let Ok(ip) = shown.parse() {
+                *text = text.replacen(&shown, &sanitizer.real_ip(ip).to_string(), 1);
+            }
+        }
+    }
+
     /// The app's own words as they may be drawn. The names in them are the
     /// ones the screens show, and looking for names again would take the
     /// client `Guest` for the SSID `Guest` and call it by that one's

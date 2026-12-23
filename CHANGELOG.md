@@ -87,6 +87,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Closing the terminal window while the TUI runs no longer crashes it.
 - A TUI confirmation takes `y` only once all of it has been on screen, and
   never from a key held down since before. A long one scrolls.
+- A key or a click in the TUI acts on what was on screen when it was pressed.
+  One pressed just before a question or a refreshed row appeared used to land
+  on that.
+- `--demo` refuses a port or network name edited from a masked one. It used to
+  write the made-up name to the controller.
 - After a switch to another controller, nothing from the one before shows up.
   A change sent there that failed is still reported.
 - Client diagnosis counts two disconnects a second apart as two, and says `at
@@ -150,8 +155,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A VPN update keeps the secrets its file leaves out. Leaving out a WireGuard
   peer's preshared key used to remove it.
 - `--demo` masks what it used to miss: public addresses in a network's gateway,
-  DHCP and DNS settings, a client's fixed IP and a VPN server's subnet, and
-  device serial numbers.
+  DHCP and DNS settings, a client's fixed IP and a VPN server's subnet, device
+  serial numbers, and addresses joined to a name, as in `WAN_8.8.4.1`.
 - Errors about an answer unifly cannot read name its fields without their
   values. They used to quote the start of the answer, which could hold a VPN
   key or a voucher code.
