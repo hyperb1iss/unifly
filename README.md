@@ -323,7 +323,7 @@ Every capture below is the built-in `--demo-fleet` network at 185x52 in Ghostty.
 
 <p align="center">
   <img src="docs/images/tui-clients.png" alt="unifly TUI Clients screen: a table with type, IP, link quality, traffic, network, uplink, and MAC columns" width="440">
-  <img src="docs/images/tui-diagnose.png" alt="unifly TUI client diagnosis: a verdict, the evidence for it, and a timeline of roams and disconnects" width="440">
+  <img src="docs/images/tui-diagnose.png" alt="unifly TUI client diagnosis: a verdict, the evidence for it, and a timeline of connects and disconnects" width="440">
 </p>
 
 **Networks**: each VLAN with its clients and address pool, and tabs for local DNS records, VPNs, and guest vouchers
