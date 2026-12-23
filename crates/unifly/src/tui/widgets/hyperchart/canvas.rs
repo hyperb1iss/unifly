@@ -197,7 +197,7 @@ fn render_y_gutter(
             // edge inward, so a short lane drops its inner ticks instead of
             // printing two labels on one row.
             let baseline_row = y_to_row(plot_area, scene.bounds, 0.0);
-            let label_style = Style::default().fg(theme::border_unfocused());
+            let label_style = Style::default().fg(theme::text_muted());
             let mut occupied = vec![baseline_row];
             if baseline_row > plot_area.y {
                 let row = baseline_row - 1;

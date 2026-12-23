@@ -11,6 +11,6 @@ use crate::tui::theme;
 pub fn render(inner: Rect, buf: &mut Buffer, message: &str) {
     let text = format!("  {message}");
     Paragraph::new(text)
-        .style(Style::default().fg(theme::border_unfocused()))
+        .style(Style::default().fg(theme::text_muted()))
         .render(inner, buf);
 }

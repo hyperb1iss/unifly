@@ -199,7 +199,7 @@ fn enabled_cell(enabled: bool) -> Line<'static> {
     let (glyph, color) = if enabled {
         ("✓", theme::success())
     } else {
-        ("✗", theme::border_unfocused())
+        ("✗", theme::text_muted())
     };
     Line::styled(glyph, Style::default().fg(color))
 }

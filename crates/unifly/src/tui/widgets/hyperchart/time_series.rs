@@ -195,7 +195,7 @@ impl<'a> HyperChart<'a> {
     }
 
     pub(super) fn build_y_labels(&self, max_value: f64) -> Vec<Span<'static>> {
-        let axis_style = Style::default().fg(theme::border_unfocused());
+        let axis_style = Style::default().fg(theme::text_muted());
         match self.domain {
             Domain::Rate => {
                 axis::rate_axis_labels(max_value, self.tick_count, self.label_width, axis_style)

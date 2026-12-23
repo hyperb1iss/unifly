@@ -21,7 +21,7 @@ pub(super) fn render_x_axis(
     bounds: PlotBounds,
     buf: &mut Buffer,
 ) {
-    let axis_style = Style::default().fg(theme::border_unfocused());
+    let axis_style = Style::default().fg(theme::text_muted());
     let labels = x_labels(x_axis, bounds);
     let last = labels.len().saturating_sub(1);
     let placed: Vec<(Range<u16>, &str)> = labels

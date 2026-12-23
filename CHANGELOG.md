@@ -76,6 +76,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   data, then reveals the finished screen at 60 frames a second. It used to
   sweep over a dim copy of it while the traffic chart popped in.
 - A key press shows on the next frame instead of up to 33 ms later.
+- Built-in dashboard themes now match their original palettes more closely.
+  Inactive panel borders are fainter in SilkCircuit, and key hints, chart
+  labels, and empty states no longer share the border color.
 - The agent guide answers most questions from one page. `unifly skill` maps
   questions to commands and lists JSON field names and exit codes.
 - `--help` describes every argument and groups the global options.

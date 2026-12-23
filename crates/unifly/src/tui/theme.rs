@@ -241,7 +241,7 @@ pub fn status_bar() -> Style {
 
 /// Key hint text (e.g., "q quit  ? help").
 pub fn key_hint() -> Style {
-    Style::default().fg(border_unfocused())
+    Style::default().fg(text_muted())
 }
 
 /// Key hint key character.

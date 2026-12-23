@@ -16,7 +16,7 @@ use crate::tui::theme;
 /// | `·   ` | < -80     | Error Red     |
 pub fn signal_span(dbm: Option<i32>) -> Span<'static> {
     let Some(dbm) = dbm else {
-        return Span::styled("····", Style::default().fg(theme::border_unfocused()));
+        return Span::styled("····", Style::default().fg(theme::text_muted()));
     };
 
     let (bars, color) = if dbm >= -50 {

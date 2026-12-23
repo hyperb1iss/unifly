@@ -58,7 +58,7 @@ impl NetworksScreen {
             if rows[index].enabled {
                 Line::styled("\u{2713}", theme::success())
             } else {
-                Line::styled("\u{2717}", theme::border_unfocused())
+                Line::styled("\u{2717}", theme::text_muted())
             }
         });
         self.draw_sheet(frame, area, &self.dns, sheet);

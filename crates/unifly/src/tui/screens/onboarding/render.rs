@@ -139,12 +139,12 @@ impl OnboardingScreen {
                     .fg(theme::accent_primary())
                     .add_modifier(Modifier::BOLD),
                 std::cmp::Ordering::Less => Style::default().fg(theme::success()),
-                std::cmp::Ordering::Greater => Style::default().fg(theme::border_unfocused()),
+                std::cmp::Ordering::Greater => Style::default().fg(theme::text_muted()),
             };
             if index > 0 {
                 spans.push(Span::styled(
                     " \u{203A} ",
-                    Style::default().fg(theme::border_unfocused()),
+                    Style::default().fg(theme::text_muted()),
                 ));
             }
             spans.push(Span::styled(*label, style));

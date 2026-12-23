@@ -31,10 +31,7 @@ pub(super) struct FeedState {
 }
 
 fn separator() -> Span<'static> {
-    Span::styled(
-        " \u{00B7}  ",
-        Style::default().fg(theme::border_unfocused()),
-    )
+    Span::styled(" \u{00B7}  ", Style::default().fg(theme::text_muted()))
 }
 
 /// The first of `parts`, joined, that fits `room` columns: all of them,

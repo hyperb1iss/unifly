@@ -39,7 +39,7 @@ impl DashboardScreen {
         let dim = Style::default().fg(theme::text_muted());
         let mut title = vec![
             self.panel_title(Panel::Traffic, "WAN Traffic"),
-            Span::styled("── ", dim),
+            Span::styled("── ", theme::border_default()),
         ];
         match (self.live_bandwidth(now), self.bandwidth_missing_for(now)) {
             (Some((tx, rx)), _) => {

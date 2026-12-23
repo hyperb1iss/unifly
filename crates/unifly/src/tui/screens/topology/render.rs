@@ -139,7 +139,7 @@ impl TopologyScreen {
             self.draw_node(pen, map, index, look);
             if found.is_some_and(|found| !found.contains(&index)) {
                 pen.buffer
-                    .set_style(shown, Style::default().fg(theme::border_unfocused()));
+                    .set_style(shown, Style::default().fg(theme::text_muted()));
             }
         }
         // Labels go last, into the gaps the drawing leaves.
