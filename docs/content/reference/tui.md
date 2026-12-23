@@ -4,7 +4,7 @@ description = "11-screen terminal dashboard and network client, with the keys fo
 weight = 2
 +++
 
-The `unifly tui` subcommand launches a terminal client for your UniFi network. Eleven screens cover live monitoring (bandwidth charts, events, WiFi observability) and day-to-day management: restarting and adopting devices, blocking clients, editing networks, toggling and reordering firewall rules, and managing SSIDs.
+The `unifly tui` subcommand launches a terminal client for your UniFi network. Eleven screens cover live monitoring (bandwidth charts, events, WiFi observability) and day-to-day management: restarting and adopting devices, blocking clients, editing networks, adding DNS records and guest vouchers, toggling and reordering firewall rules, and managing SSIDs.
 
 ## Launch
 
@@ -25,7 +25,7 @@ Navigate with number keys `1`-`9`, `Tab`/`Shift+Tab`, a click or tap on the tab 
 | `1` | **Dashboard**  | What needs attention, and the state of the whole site. Start here.         |
 | `2` | **Devices**    | Inspecting, restarting, upgrading, or adopting a device; switch port work  |
 | `3` | **Clients**    | Finding a client, blocking or kicking it, fixed IPs, guest access          |
-| `4` | **Networks**   | Reviewing VLANs, creating, editing, and deleting networks                  |
+| `4` | **Networks**   | Reviewing and editing VLANs; local DNS, VPN status, and guest vouchers     |
 | `5` | **Firewall**   | Auditing, toggling, deleting, and reordering policies; zones, ACL, and NAT |
 | `6` | **Topology**   | Understanding physical network layout, tracing uplink paths                |
 | `7` | **Events**     | Troubleshooting from the live feed, older history, and active alarms       |
@@ -51,7 +51,7 @@ Press `?` (or `F1`) on any screen for the keys that work there. The overlay list
 | `Enter`                               | Open or toggle the detail of the selected row                     |
 | `Esc`                                 | Close, unfilter, or go back (order below)                         |
 | `Ctrl+k`                              | Jump to anything (see below)                                      |
-| `/`                                   | Search (Devices, Clients, Topology, Events, WiFi)                 |
+| `/`                                   | Search (Devices, Clients, Networks, Topology, Events, WiFi)       |
 | `y` / `Y`                             | Copy the selection's address / its MAC or ID                      |
 | `Ctrl+r`                              | Refresh now, or retry the connection while disconnected           |
 | `n`                                   | Notification history                                              |
@@ -69,9 +69,9 @@ Press `?` (or `F1`) on any screen for the keys that work there. The overlay list
 
 On Topology a kept search comes first: `Esc` clears it before it closes the client list or the selection.
 
-While a field has the keyboard (the search bar, the Networks form, a prompt, Setup, Settings), keys type into it and no shortcut fires, so `q` and digits are text. `?` is text there too, which is why `F1` also opens help. Pasted text goes to that field as one piece, and a newline in it never submits; a paste anywhere else is dropped, so it cannot run as a burst of shortcut keys. A `Ctrl` or `Alt` chord never acts as its plain letter.
+While a field has the keyboard (the search bar, a form on the Networks screen, a prompt, Setup, Settings), keys type into it and no shortcut fires, so `q` and digits are text. `?` is text there too, which is why `F1` also opens help. Pasted text goes to that field as one piece, and a newline in it never submits; a paste anywhere else is dropped, so it cannot run as a burst of shortcut keys. A `Ctrl` or `Alt` chord never acts as its plain letter.
 
-While a form is open (the Networks form, Setup, Settings), the status bar shows only `F1 help` and `^c quit`, and the help overlay lists only the keys that still work. `Ctrl+r` does nothing there, so a refresh cannot swap the record being edited. Held down anywhere else, `Ctrl+r` is one refresh, not a queue of them.
+While a form is open (on the Networks screen, in Setup, or in Settings), the status bar shows only `F1 help` and `^c quit`, and the help overlay lists only the keys that still work. `Ctrl+r` does nothing there, so a refresh cannot swap the record being edited. Held down anywhere else, `Ctrl+r` is one refresh, not a queue of them.
 
 ### Jump to Anything
 
@@ -91,12 +91,15 @@ With nothing typed, the palette lists your last four jumps, the screens, and the
 
 `y` copies what the selected row is reached by and `Y` copies its identifier. A toast shows the text that was copied.
 
-| Selected row                   | `y`    | `Y` |
-| ------------------------------ | ------ | --- |
-| Device or client               | IP     | MAC |
-| Network                        | Subnet | ID  |
-| Firewall policy, zone, or rule | Name   | ID  |
-| SSID                           | Name   | ID  |
+| Selected row                   | `y`     | `Y`                  |
+| ------------------------------ | ------- | -------------------- |
+| Device or client               | IP      | MAC                  |
+| Network                        | Subnet  | ID                   |
+| DNS record                     | Name    | What it answers with |
+| VPN                            | Address | ID                   |
+| Voucher                        | Code    | ID                   |
+| Firewall policy, zone, or rule | Name    | ID                   |
+| SSID                           | Name    | ID                   |
 
 The copy goes through your terminal (OSC 52), so it lands on the machine you sit at, over SSH too. The terminal has to allow it. In tmux, set `set-clipboard on` or `allow-passthrough on`. The terminal never confirms a copy, so a refused one cannot be reported.
 
@@ -116,22 +119,22 @@ Tabs, list rows, key hints, dialogs, and dashboard panels take a click, so the T
 
 | Target               | Click or tap                                                                                                                                                                                                                                                              |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Tabs**             | Switches to the tab: the screen tabs along the bottom, the Devices and Clients filters, the Devices detail tabs, the Firewall and WiFi sub-tabs, the Stats periods, and the Events categories                                                                             |
-| **Table rows**       | The first tap selects a row, and a second tap does what `Enter` does there: opens a device, client, or event, or toggles a network, firewall, or WiFi detail                                                                                                              |
+| **Tabs**             | Switches to the tab: the screen tabs along the bottom, the Devices and Clients filters, the Devices detail tabs, the Networks, Firewall, and WiFi sub-tabs, the Stats periods, and the Events categories                                                                  |
+| **Table rows**       | The first tap selects a row, and a second tap does what `Enter` does there: opens a device, client, or event, or toggles the detail on Networks, Firewall, and WiFi                                                                                                       |
 | **Open details**     | A tap on another row moves an open device or client detail to it. The device detail keeps its tab, so stepping from switch to switch stays on their ports. A tap on a port or client row moves its cursor                                                                 |
 | **Key hints**        | Every hint with a key is a button that presses it: `R restart`, `Esc close`, and the status bar's `/ search`, `^r retry`, and `? help`. Toolbar chips that show a key are buttons too: `s sort`, `Space ● live`, `v alarms`. A form hint such as `←/→ pick` is plain text |
 | **Dialogs**          | A confirmation takes `y` and `n` taps, and a tap outside it answers no. A prompt cancels on a tap outside it. Help, About, and the notification history close on a tap outside them                                                                                       |
 | **Notifications**    | A tap dismisses the toast                                                                                                                                                                                                                                                 |
 | **Dashboard panels** | A tap focuses the panel and opens its screen: WAN Traffic opens Stats, Gateway opens the gateway, Health opens Devices, and Networks, WiFi, Top Clients, and Recent Events open their screens. A tapped problem, access point, or client row opens what it names instead  |
 | **Topology**         | A tap selects the device under it, and a second tap opens it on the Devices screen                                                                                                                                                                                        |
-| **Form fields**      | In the Networks form a tap focuses a field and flips an on/off field. Settings and Setup fields take taps too                                                                                                                                                             |
+| **Form fields**      | In the forms on the Networks screen a tap focuses a field and flips an on/off field. Settings and Setup fields take taps too                                                                                                                                              |
 | **WiFi AP focus**    | The `focus ap-atrium ✕` chip on the toolbar clears the focus                                                                                                                                                                                                              |
 
 The wheel moves the selection in lists, and an open device or client detail follows it; over a device's Ports or Clients tab it moves that list instead. On the Dashboard it steps through the problems while the pointer is on them. On Events it moves through the feed, pausing a live feed first when you scroll back. On Topology the wheel scrolls the map, `Ctrl` with the wheel zooms at the pointer, and a drag pans. In the Networks form it steps through the fields. In Settings it scrolls the form, and walks the theme picker when that is open, previewing each theme; a tap outside the picker cancels it.
 
 The TUI captures the mouse, so hold `Shift` while dragging to select text with the terminal.
 
-Typing still needs a keyboard: search, prompts, the Networks form, the Settings fields, and the setup wizard.
+Typing still needs a keyboard: search, prompts, the forms on the Networks screen, the Settings fields, and the setup wizard.
 
 ## Feedback
 
@@ -270,27 +273,59 @@ Try `unifly --demo-fleet --demo-seed 42 clients diagnose handheld-02 --since 7d`
 
 ### Networks
 
+Four sub-tabs: Networks, DNS, VPN, and Vouchers. `h`/`l` or the arrow keys step between them, and each keeps its own cursor, search, and open detail.
+
+| Sub-tab  | Key             | Action                                         |
+| -------- | --------------- | ---------------------------------------------- |
+| All      | `h` / `l`       | Previous / next sub-tab                        |
+| All      | `/`             | Search this sub-tab                            |
+| All      | `Enter` / `Esc` | Show or hide the detail / hide it              |
+| Networks | `e` / `c` / `D` | Edit / create / delete a network               |
+| DNS      | `E` / `c` / `D` | Turn a record on or off / add one / delete one |
+| VPN      | `R`             | Restart a client connection                    |
+| Vouchers | `c` / `D`       | Create vouchers / delete one                   |
+
+Deleting, restarting, and turning a record on or off ask first.
+
+#### VLANs
+
+The list shows each network's VLAN, how many clients are on it, its subnet, and how much of its DHCP pool is taken. **Pool** counts only addresses held by clients that are online now, so leases of devices that are away are not in it.
+
 `Enter` shows or hides a detail panel with the network's status, purpose, zone, gateway and subnet, DHCP range, lease, DNS, and IPv6 settings: the mode, the prefix it serves (for prefix delegation, the one the gateway carved from its WAN's delegation), aliases such as a ULA, how hosts get addresses (SLAAC, DHCPv6 and its range), router advertisement priority, and IPv6 DNS servers where they are overridden. A missing address assignment or router advertisement shows as a warning, since hosts then get no address or no default route. A network that relays DHCP to another server reads `Relay` in the DHCP column, and its detail names the servers.
 
-| Mode | Key                 | Action                                   |
-| ---- | ------------------- | ---------------------------------------- |
-| List | `Enter` / `Esc`     | Show or hide the detail / hide it        |
-| List | `e`                 | Edit the selected network                |
-| List | `c`                 | Create a network                         |
-| List | `D`                 | Delete the selected network (asks first) |
-| Form | `Tab` / `Down`      | Next field                               |
-| Form | `Shift+Tab` / `Up`  | Previous field                           |
-| Form | `Space`             | Flip an on/off field                     |
-| Form | `Left` / `Right`    | Move in the text                         |
-| Form | `Home` / `End`      | Start / end of the text                  |
-| Form | `Ctrl+w` / `Ctrl+u` | Delete a word / delete to the start      |
-| Form | `Enter`             | Save                                     |
-| Form | `Esc`               | Close without saving                     |
+Every form on this screen uses the same keys:
+
+| Key                 | Action                                                                        |
+| ------------------- | ----------------------------------------------------------------------------- |
+| `Tab` / `Down`      | Next field                                                                    |
+| `Shift+Tab` / `Up`  | Previous field                                                                |
+| `Space`             | Flip an on/off field, or step through the choices of a field that offers some |
+| `Left` / `Right`    | Move in the text, or step through the choices                                 |
+| `Home` / `End`      | Start / end of the text                                                       |
+| `Ctrl+w` / `Ctrl+u` | Delete a word / delete to the start                                           |
+| `Enter`             | Save                                                                          |
+| `Esc`               | Close without saving                                                          |
 
 - **The form** creates and edits with the same fields: name, VLAN ID, gateway and prefix, enabled, the DHCP server with its range and DNS servers, isolation, internet access, mDNS forwarding, and IPv6. A network only offers the fields its kind can take, and one whose kind the controller does not report offers name, VLAN ID, and enabled. IPv6 is offered on gateway-managed networks. Turning it on sets up what the controller's own form starts from: a prefix delegated from the WAN the site's other IPv6 networks use, handed out by SLAAC, with router advertisements on. A static prefix, DHCPv6, or a different WAN is set up in the controller's own interface. A validation error sits under the field it is about and moves the focus there.
 - **Limits the form checks**: a VLAN ID from 2 to 4009 (the default network keeps VLAN 1), a prefix from /8 to /30, a DHCP range inside the subnet's usable addresses and clear of the gateway's own, and at most four DNS servers, each an IPv4 address.
 - **Saving** locks the form while the controller has the draft and closes it once the new values are on screen. A save the controller refuses keeps the form open with your draft and the reason. A save that turns a network off, cuts its internet access, isolates it, or changes its VLAN, addressing, DHCP, or IPv6 lists what changes and asks first. Turning the DHCP server off deletes its range, lease time, and options, turning one on replaces a relay, turning IPv6 off deletes its settings, and turning it on says where its prefix comes from; the form and the confirmation both say so.
 - **Deleting** asks the controller what uses the network, and the confirmation names it (`In use by 14 clients, 1 WiFi network`). If you have moved on by the time that check returns, no dialog opens: a toast says to press `D` on the network again. When the check itself fails, the confirmation says the controller refuses the delete if something uses the network. The default network cannot be deleted.
+
+#### DNS
+
+The records the gateway answers itself: A, AAAA, CNAME, MX, TXT, SRV, and domains it forwards to another DNS server. A record that is off is dimmed. The detail names the client that holds a record's address, where one does.
+
+`c` opens a form whose fields follow the record type, and `Left` or `Right` on the type field changes it. It refuses an address of the wrong kind, a name that is not a host name, and a record the site already has. A record the controller manages itself can only be looked at.
+
+#### VPN
+
+Every VPN the site has, with its state: servers with their remote users under them, site-to-site tunnels, Site Magic links, and VPN clients. The detail adds the far end, the subnets behind it, how long it has been up, and its traffic, as far as the controller reports them. The state is read every 30 seconds while the sub-tab is open. `R` restarts a VPN client's connection.
+
+Servers, tunnels, and users are set up with [`unifly vpn`](@/guide/vpn.md). Keys are never shown.
+
+#### Vouchers
+
+Hotspot codes with what they allow and whether anyone used them: `unused`, `in use`, `full`, or `expired`. `c` makes up to 1,000 at once with a time limit, guests per code, and optional data and speed limits. In a `--demo` session the codes are masked too.
 
 ### Firewall
 
@@ -438,7 +473,7 @@ The access point list comes with the devices. SSIDs come from the Integration AP
 
 Every list screen orders its rows the way the CLI does: devices by name, clients by display name, networks by name, and firewall policies grouped by source zone, then destination zone, in the order they apply. The cursor stays on the same device, client, or policy when data refreshes or the order changes, so an action key always targets the row you see highlighted.
 
-`/` opens a search bar on the Devices, Clients, Events, and WiFi screens that filters the list as you type. On Topology it marks the matches on the map instead. `Enter` closes the bar and keeps the filter, which stays on show above the list; `/` reopens the bar on that filter to refine it, and `Esc` clears it. `Up`, `Down`, and the page keys still move the filtered list while the bar is open. The other screens (and the Alarms view and the WiFi Roaming sub-tab) have nothing to filter, so `/` there only says where search works, and their status bar and help overlay leave it out.
+`/` opens a search bar on the Devices, Clients, Networks, Events, and WiFi screens that filters the list as you type. On Topology it marks the matches on the map instead. `Enter` closes the bar and keeps the filter, which stays on show above the list; `/` reopens the bar on that filter to refine it, and `Esc` clears it. `Up`, `Down`, and the page keys still move the filtered list while the bar is open. The other screens (and the Alarms view and the WiFi Roaming sub-tab) have nothing to filter, so `/` there only says where search works, and their status bar and help overlay leave it out.
 
 `Enter` opens a detail in the same place on every screen: beside the list from 140 columns, and right under it on a narrower terminal. The open row stays in view either way.
 
@@ -448,6 +483,8 @@ Columns size themselves to their content. Numbers line up on the right, and a wi
 | ---------------------- | -------------------------------------------------- | --------------------------------------------------------- |
 | **Devices**            | Name, Model, IP, CPU, Mem, TX and RX rates, Uptime | Clients, Uplink, MAC, Ports up; Firmware from 120 columns |
 | **Clients**            | Type, Name, IP, Link, TX and RX totals, Duration   | Network and Uplink, MAC, TX and RX rates, SSID, Radio     |
+| **Networks**           | Name, VLAN, Clients, Subnet, DHCP                  | IPv6, Pool, Gateway, Zone, Type                           |
+| **Networks** VPN       | Name, Kind, Protocol, Status, Address              | TX and RX totals, Subnets                                 |
 | **WiFi** Overview      | AP, Clients, Health, channel per band              | Busy per band, Signal, Model, Uptime                      |
 | **WiFi** SSIDs         | SSID, State, Clients, Security, Bands              | Network, Hidden, Health, TX and RX rates                  |
 | **Firewall** policies  | Name, Action, Protocol, Source, Destination        | Log, States, IP version                                   |
@@ -487,15 +524,15 @@ DS -->|"watch channels"| TUI["TUI Screens"]
 
 The TUI works with every authentication mode. What a screen can read and change follows the APIs the profile reaches, and a screen that lacks one says which, in the panel that would have shown the data.
 
-| What                                                                                            | API Key | Username/Password | Hybrid | Cloud   |
-| ----------------------------------------------------------------------------------------------- | ------- | ----------------- | ------ | ------- |
-| Dashboard, Devices, Clients, Topology                                                           | Yes     | Yes               | Yes    | Partial |
-| Networks; Firewall policies, zones, and ACL rules; WiFi SSIDs (Integration API)                 | Yes     | No                | Yes    | Yes     |
-| Stats, Events, Alarms, NAT rules, WiFi observability, switch port settings (controller session) | Yes     | Yes               | Yes    | No      |
-| Live event stream (WebSocket)                                                                   | Polled  | Live              | Live   | No      |
+| What                                                                                                 | API Key | Username/Password | Hybrid | Cloud   |
+| ---------------------------------------------------------------------------------------------------- | ------- | ----------------- | ------ | ------- |
+| Dashboard, Devices, Clients, Topology                                                                | Yes     | Yes               | Yes    | Partial |
+| Networks, DNS, and Vouchers; Firewall policies, zones, and ACL rules; WiFi SSIDs (Integration API)   | Yes     | No                | Yes    | Yes     |
+| Stats, Events, Alarms, VPN, NAT rules, WiFi observability, switch port settings (controller session) | Yes     | Yes               | Yes    | No      |
+| Live event stream (WebSocket)                                                                        | Polled  | Live              | Live   | No      |
 
 - **API Key** covers both APIs on UniFi OS: the key also signs the session HTTP endpoints. Events arrive by polling, since the WebSocket needs a cookie login.
-- **Username/Password** has no Integration API, so the Networks screen, the Firewall policies, zones, and ACL rules, and the WiFi SSIDs sub-tab ask for an API key.
+- **Username/Password** has no Integration API, so the Networks, DNS, and Vouchers sub-tabs, the Firewall policies, zones, and ACL rules, and the WiFi SSIDs sub-tab ask for an API key.
 - **Hybrid** reaches everything, with live events.
 - **Cloud** routes Integration API traffic through the [Site Manager connector](@/guide/cloud.md), one console at a time, with no controller session. Session-backed screens say so and stay empty, and client rows miss their session enrichment fields.
 
@@ -538,6 +575,8 @@ Most of what the TUI can change plays out in the simulation, with the events and
 - **Devices and ports**: restart, locate, upgrade, provision, speed test, port power cycle, PoE off and on, and port rename. An access point can be removed, after which it waits as a pending device, and adopted again.
 - **Clients**: block, unblock, kick, forget, guest authorization, and fixed IPs.
 - **Networks**: create, edit, and delete, including the refusals (a VLAN in use, a DHCP server without a range).
+- **DNS and vouchers**: add and delete records and vouchers, and turn a record on or off.
+- **VPN**: restart a client connection.
 - **Firewall**: policy enable, logging, delete, and reorder, and ACL and NAT rule toggles and deletes.
 - **WiFi**: SSID enable, hide, rename, passphrase, and delete.
 - **Alarms**: archive one or all.
