@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use secrecy::SecretString;
 use thiserror::Error;
 
 mod decode;
@@ -89,9 +90,9 @@ pub enum Error {
 
     // ── Data ────────────────────────────────────────────────────────
     /// JSON deserialization failed. The message holds no values from the
-    /// answer; `body` is the raw answer, secrets included, so do not log it.
+    /// answer; `body` is the raw answer, passwords and keys included.
     #[error("Deserialization error: {message}")]
-    Deserialization { message: String, body: String },
+    Deserialization { message: String, body: SecretString },
 
     // ── Platform ────────────────────────────────────────────────────
     /// Operation not supported on this controller platform.

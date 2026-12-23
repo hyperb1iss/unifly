@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 // Integration tests for `SessionClient` using wiremock.
 
+use secrecy::ExposeSecret;
 use serde_json::json;
 use url::Url;
 use wiremock::matchers::{body_json, method, path, query_param};
@@ -626,8 +627,8 @@ async fn test_list_nat_rules_rejects_non_array_body() {
     match result {
         Err(Error::Deserialization { ref body, .. }) => {
             assert!(
-                body.contains("unexpected"),
-                "expected the raw body in the error, got: {body}"
+                body.expose_secret().contains("unexpected"),
+                "the error keeps the raw answer"
             );
         }
         other => panic!("expected Deserialization error, got: {other:?}"),

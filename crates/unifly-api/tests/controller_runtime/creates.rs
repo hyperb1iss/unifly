@@ -69,6 +69,11 @@ async fn a_create_with_an_unreadable_answer_is_not_a_failure() {
             json_answer(400, json!({ "statusCode": 400, "message": "no" })),
             false,
         ),
+        (
+            "a wrapped refusal with a success status",
+            json_answer(200, json!({ "error": { "code": 400, "message": "no" } })),
+            false,
+        ),
     ];
     for (what, answer, accepted) in answers {
         let server = MockServer::start().await;
@@ -94,6 +99,55 @@ async fn a_create_with_an_unreadable_answer_is_not_a_failure() {
                 result.is_err()
             };
             assert!(as_expected, "{what} to {name}: {result:?}");
+        }
+        controller.disconnect().await;
+    }
+}
+
+/// Each API has a refusal of its own that comes with HTTP 200 and lacks
+/// what a success has.
+#[tokio::test]
+async fn a_refusal_with_a_success_status_is_not_a_create() {
+    for (answer, integration) in [
+        (
+            json!({ "meta": { "rc": "error", "msg": "api.err.InvalidObject" } }),
+            false,
+        ),
+        (
+            json!({ "statusCode": 400, "code": "api.invalid", "message": "api.err.InvalidObject" }),
+            true,
+        ),
+    ] {
+        let server = MockServer::start().await;
+        mock_api_key_with_legacy(&server).await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&answer))
+            .mount(&server)
+            .await;
+        let controller = Controller::new(base_config(
+            Url::parse(&server.uri()).unwrap(),
+            AuthCredentials::ApiKey(secret("the-key")),
+            LEGACY_SITE_NAME,
+            false,
+        ));
+        controller.connect_lightweight().await.unwrap();
+
+        for create in creates() {
+            let session = matches!(
+                create,
+                Command::CreateNatPolicy(_)
+                    | Command::CreateFirewallGroup(_)
+                    | Command::CreateVpnClientProfile(_)
+            );
+            if session == integration {
+                continue;
+            }
+            let name = format!("{create:?}");
+            let refused = controller.execute(create).await.expect_err(&name);
+            assert!(
+                refused.to_string().contains("api.err.InvalidObject"),
+                "{name}: {refused}"
+            );
         }
         controller.disconnect().await;
     }

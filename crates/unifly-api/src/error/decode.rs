@@ -20,7 +20,7 @@ impl Error {
         };
         Self::Deserialization {
             message: format!("{} (body preview: {held:?})", decode_reason(error)),
-            body: String::from_utf8_lossy(body).into_owned(),
+            body: String::from_utf8_lossy(body).into_owned().into(),
         }
     }
 }
@@ -132,6 +132,14 @@ mod tests {
             assert!(!message.contains("4861409510"), "{message}");
             assert!(!message.contains("Cr"), "{message}");
         }
+    }
+
+    #[test]
+    fn a_debug_print_of_the_error_leaves_the_answer_out() {
+        let body = r#"{"code":"4861409510"}"#;
+        let error = serde_json::from_str::<Voucher>(body).expect_err("does not decode");
+        let printed = format!("{:?}", Error::undecodable(&error, body.as_bytes()));
+        assert!(!printed.contains("4861409510"), "{printed}");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 // Integration tests for `IntegrationClient` using wiremock.
 
+use secrecy::ExposeSecret;
 use std::collections::HashMap;
 
 use serde_json::json;
@@ -881,7 +882,7 @@ async fn test_undecodable_body_with_multibyte_char_at_preview_cut() {
     match err {
         Error::Deserialization { message, body } => {
             assert!(message.contains("body preview"), "message: {message}");
-            assert_eq!(body, non_json_body_split_at_preview_cut());
+            assert_eq!(body.expose_secret(), non_json_body_split_at_preview_cut());
         }
         other => panic!("expected Deserialization, got {other:?}"),
     }

@@ -216,7 +216,7 @@ pub(crate) fn content_identity(entry: &impl Serialize) -> Result<String, Error> 
 pub(crate) fn invalid_history(message: &str) -> Error {
     Error::Deserialization {
         message: message.into(),
-        body: String::new(),
+        body: String::new().into(),
     }
 }
 

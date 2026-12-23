@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use secrecy::ExposeSecret;
+
 use crate::command::{Command, CommandResult};
 use crate::core_error::CoreError;
 use crate::store::DataStore;
@@ -50,7 +52,10 @@ fn accepted<T>(answer: Result<T, crate::Error>) -> Result<Option<T>, CoreError> 
     match answer {
         Ok(created) => Ok(Some(created)),
         Err(crate::Error::Deserialization { message, body })
-            if body.trim().is_empty() || body.trim_start().starts_with(['{', '[']) =>
+            if matches!(
+                body.expose_secret().trim_start().chars().next(),
+                None | Some('{' | '[')
+            ) =>
         {
             tracing::warn!(%message, "the answer to a create could not be read");
             Ok(None)

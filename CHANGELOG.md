@@ -60,7 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   keys. A misspelled key used to be dropped.
 - **Breaking for Rust callers.** `UpdateWireGuardPeerRequest` is its own type
   with an optional `preshared_key`. `enabled` is optional in the VPN requests:
-  left out, a create turns the VPN on and an update leaves it as it is.
+  left out, a create turns the VPN on and an update leaves it as it is. The
+  `body` of `Error::Deserialization` is a `SecretString`.
 - `nat policies create` takes either `--name` or `--description`. They set the
   same label, and the second used to be dropped.
 - In Topology the arrow keys move between devices, the wheel scrolls and
@@ -121,6 +122,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   when the controller answers with an order other than the one asked for.
 - `dns update` refuses a field the record's type does not have, such as a TTL
   on an MX record. It used to report the update as made.
+- `dns create` accepts a CNAME TTL of up to 604800 seconds, as the controller
+  does. It stopped at 86400.
 - `dns list` and `dns get` show whether a record is enabled, and write an SRV
   service as `_ldap._tcp`. The dot was missing.
 - A create the controller accepted with an answer unifly cannot read exits 0
@@ -150,6 +153,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Errors about an answer unifly cannot read name its fields without their
   values. They used to quote the start of the answer, which could hold a VPN
   key or a voucher code.
+- The log of `-vv` names query parameters without their values. A
+  `hotspot purge` filter on a voucher code used to put the code in it.
 
 ## [0.17.0] - 2026-12-22
 

@@ -31,7 +31,7 @@ impl SessionClient {
             .transpose()
             .map_err(|message| Error::Deserialization {
                 message,
-                body: String::new(),
+                body: String::new().into(),
             })
     }
 

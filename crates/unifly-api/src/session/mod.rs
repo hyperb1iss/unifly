@@ -39,7 +39,7 @@ fn expect_list(value: Value, what: &str) -> Result<Vec<Value>, Error> {
         Value::Null => Ok(Vec::new()),
         other => Err(Error::Deserialization {
             message: format!("{what}: the controller did not answer with a list"),
-            body: other.to_string(),
+            body: other.to_string().into(),
         }),
     }
 }

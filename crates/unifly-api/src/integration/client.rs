@@ -39,6 +39,37 @@ struct ErrorResponse {
     code: Option<String>,
 }
 
+/// The refusal in an answer that has a success status: the API's own error,
+/// or the `{"error":{"code":N,"message":"..."}}` UniFi OS puts around some.
+fn refusal(body: &str) -> Option<Error> {
+    let answer: serde_json::Value = serde_json::from_str(body).ok()?;
+    let wrapped = answer.get("error").filter(|error| error.is_object());
+    let refused = wrapped.unwrap_or(&answer);
+    let status = refused
+        .get("statusCode")
+        .or_else(|| refused.get("code"))
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|status| u16::try_from(status).ok());
+    if wrapped.is_none() && status.is_none_or(|status| status < 400) {
+        return None;
+    }
+    Some(Error::Integration {
+        status: status.unwrap_or(200),
+        message: refused
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("the controller refused the request")
+            .to_owned(),
+        code: None,
+    })
+}
+
+/// The names of query parameters, for the log. A filter can hold a voucher
+/// code or an address.
+fn names<'a>(params: &'a [(&str, String)]) -> Vec<&'a str> {
+    params.iter().map(|(name, _)| *name).collect()
+}
+
 // ── Client ───────────────────────────────────────────────────────────
 
 /// Async client for the UniFi Integration API.
@@ -197,7 +228,7 @@ impl IntegrationClient {
         params: &[(&str, String)],
     ) -> Result<T, Error> {
         let url = self.url(path);
-        debug!("GET {url} params={params:?}");
+        debug!("GET {url} params={:?}", names(params));
 
         let resp = self.send(self.http.get(url).query(params)).await?;
         self.handle_response(resp).await
@@ -273,7 +304,7 @@ impl IntegrationClient {
         params: &[(&str, String)],
     ) -> Result<T, Error> {
         let url = self.url(path);
-        debug!("DELETE {url} params={params:?}");
+        debug!("DELETE {url} params={:?}", names(params));
 
         let resp = self.send(self.http.delete(url).query(params)).await?;
         self.handle_response(resp).await
@@ -291,7 +322,9 @@ impl IntegrationClient {
                 .text()
                 .await
                 .map_err(|error| Error::from_transport(error, self.timeout))?;
-            serde_json::from_str(&body).map_err(|error| Error::undecodable(&error, body.as_bytes()))
+            serde_json::from_str(&body).map_err(|error| {
+                refusal(&body).unwrap_or_else(|| Error::undecodable(&error, body.as_bytes()))
+            })
         } else {
             Err(self.parse_error(status, resp).await)
         }
@@ -403,7 +436,7 @@ impl IntegrationClient {
                         page.count,
                         page.total_count
                     ),
-                    body: String::new(),
+                    body: String::new().into(),
                 });
             }
             // Pagination must advance by the number of items the server

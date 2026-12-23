@@ -32,7 +32,7 @@ impl IntegrationClient {
             .map_err(|e| Error::from_transport(e, self.timeout))?;
         serde_json::from_slice(&bytes).map_err(|_| Error::Deserialization {
             message: "invalid hotspot guest response".into(),
-            body: String::new(),
+            body: String::new().into(),
         })
     }
 

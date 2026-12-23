@@ -40,7 +40,9 @@ that need Session.
 Creates print the new record, and `-o json | jq -r .id` captures its ID. The
 exceptions: VPN records call it `_id`, vouchers come as an array, and
 `sites create` and `system backup create` have no record to print. `-o plain`
-prints the bare ID of all that have one.
+prints the bare ID of all that have one. When unifly cannot read the answer, a
+create warns on stderr, prints no record, and exits 0. It went through, so look
+for the record before you send it again.
 
 ## Devices and switch ports
 

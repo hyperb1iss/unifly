@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use secrecy::ExposeSecret;
 use serde_json::json;
 use wiremock::matchers::{body_json, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -178,7 +179,7 @@ async fn test_undecodable_body_with_multibyte_char_at_preview_cut() {
     match err {
         Error::Deserialization { message, body: raw } => {
             assert!(message.contains("body preview"), "message: {message}");
-            assert_eq!(raw, body);
+            assert_eq!(raw.expose_secret(), body);
         }
         other => panic!("expected Deserialization, got {other:?}"),
     }
