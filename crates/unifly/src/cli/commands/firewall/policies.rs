@@ -468,13 +468,16 @@ async fn handle_create(
     };
     let created_id = created.as_ref().map(|policy| policy.id.clone());
 
-    let reorder_err = match (after_system, created_id.clone()) {
+    let placed = match (after_system, created_id.clone()) {
+        (false, _) => Ok(()),
         (true, Some(id)) => {
-            move_policy_after_system(controller, id, source_zone_id, destination_zone_id)
-                .await
-                .err()
+            move_policy_after_system(controller, id, source_zone_id, destination_zone_id).await
         }
-        _ => None,
+        (true, None) => Err(CliError::ApiError {
+            code: String::new(),
+            message: "the controller's answer did not name the new policy".into(),
+            request_id: None,
+        }),
     };
 
     if let Some(policy) = &created {
@@ -486,12 +489,20 @@ async fn handle_create(
         crate::cli::output::warn_unrenderable_create(global.quiet);
     }
 
-    report_create_outcome(
-        global,
-        after_system,
-        reorder_err.as_ref(),
-        created_id.map(|id| id.to_string()).as_deref(),
-    );
+    // Ahead of the system rules a policy can decide other traffic than it
+    // was written for, so this fails even though the policy exists.
+    placed.map_err(|error| CliError::PolicyMisplaced {
+        policy: created_id.map_or_else(|| "The new policy".into(), |id| format!("Policy {id}")),
+        reason: error.to_string(),
+    })?;
+    if !global.quiet {
+        let place = if after_system {
+            " (after system-defined rules)"
+        } else {
+            ""
+        };
+        eprintln!("Firewall policy created{place}");
+    }
     Ok(())
 }
 
@@ -582,32 +593,6 @@ async fn resolve_policy_refs(
         filters.resolve_group_refs(controller)?;
     }
     Ok(())
-}
-
-fn report_create_outcome(
-    global: &GlobalOpts,
-    after_system: bool,
-    reorder_err: Option<&CliError>,
-    created_id: Option<&str>,
-) {
-    if global.quiet {
-        return;
-    }
-    match (after_system, reorder_err, created_id) {
-        (true, Some(err), Some(id)) => {
-            eprintln!(
-                "Firewall policy created (id {id}); reorder after system-defined rules failed: {err}"
-            );
-            eprintln!(
-                "Use `unifly firewall policies reorder --source-zone <ID> --dest-zone <ID> --set ... --after-system` to retry."
-            );
-        }
-        (true, Some(err), None) => {
-            eprintln!("Firewall policy created; reorder after system-defined rules failed: {err}");
-        }
-        (true, None, _) => eprintln!("Firewall policy created (after system-defined rules)"),
-        (false, _, _) => eprintln!("Firewall policy created"),
-    }
 }
 
 #[allow(clippy::too_many_arguments)]

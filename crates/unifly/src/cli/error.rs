@@ -153,6 +153,17 @@ pub enum CliError {
         request_id: Option<String>,
     },
 
+    #[error("{policy} was created, but not moved after the system-defined rules: {reason}")]
+    #[diagnostic(
+        code(unifi::policy_misplaced),
+        help(
+            "It exists, so do not create it again. Move it with:\n\
+             unifly firewall policies reorder --source-zone ZONE --dest-zone ZONE \
+             --after-system --set IDS"
+        )
+    )]
+    PolicyMisplaced { policy: String, reason: String },
+
     // ── Unsupported ──────────────────────────────────────────────────
     #[error("Operation '{operation}' is not supported with the current auth mode")]
     #[diagnostic(
