@@ -213,6 +213,34 @@ async fn disabling_a_firewall_policy_sends_the_rest_of_it_back_unchanged() {
 }
 
 #[tokio::test]
+async fn changing_a_policy_protocol_keeps_its_ip_version() {
+    for (protocol, filter) in [
+        (
+            "tcp_udp",
+            json!({"type": "PRESET", "preset": {"name": "TCP_UDP"}}),
+        ),
+        ("any", serde_json::Value::Null),
+    ] {
+        let id = uuid::Uuid::from_u128(0xf3);
+        let policy = rich_policy(id);
+        let route = integration_route(&format!("firewall/policies/{id}"));
+        let body = written_body(
+            "PUT",
+            &route,
+            &policy,
+            unifly_api::Command::UpdateFirewallPolicy {
+                id: unifly_api::EntityId::Uuid(id),
+                update: serde_json::from_value(json!({"protocol": protocol})).unwrap(),
+            },
+        )
+        .await;
+
+        assert_eq!(body["ipProtocolScope"]["ipVersion"], "IPV4", "{protocol}");
+        assert_eq!(body["ipProtocolScope"]["protocolFilter"], filter);
+    }
+}
+
+#[tokio::test]
 async fn changing_a_policy_ip_version_keeps_its_protocol_filter() {
     let id = uuid::Uuid::from_u128(0xf2);
     let policy = rich_policy(id);

@@ -40,6 +40,8 @@ pub(super) struct CreatePolicyInput {
     #[serde(default)]
     pub ip_version: Option<String>,
     #[serde(default)]
+    pub protocol: Option<String>,
+    #[serde(default)]
     pub connection_states: Option<Vec<String>>,
     #[serde(flatten)]
     pub filters: PolicyFilterInput,
@@ -60,6 +62,7 @@ impl CreatePolicyInput {
             allow_return_traffic: self.allow_return_traffic,
             description: self.description,
             ip_version: self.ip_version,
+            protocol: self.protocol,
             connection_states: self.connection_states,
             source_filter,
             destination_filter,
@@ -81,6 +84,8 @@ pub(super) struct UpdatePolicyInput {
     pub description: Option<String>,
     #[serde(default)]
     pub ip_version: Option<String>,
+    #[serde(default)]
+    pub protocol: Option<String>,
     #[serde(default)]
     pub connection_states: Option<Vec<String>>,
     #[serde(default, alias = "logging")]
@@ -105,6 +110,7 @@ impl UpdatePolicyInput {
             enabled: self.enabled,
             description: self.description,
             ip_version: self.ip_version,
+            protocol: self.protocol,
             connection_states: self.connection_states,
             logging_enabled: self.logging_enabled,
             report_flow_enabled: self.report_flow_enabled,
@@ -185,7 +191,10 @@ impl PolicyFilterInput {
         if let Some(key) = self.unknown.keys().next() {
             return Err(CliError::Validation {
                 field: "from-file".into(),
-                reason: format!("unknown firewall policy field {key:?}"),
+                reason: format!(
+                    "unknown firewall policy field {key:?}; `unifly skill examples \
+                     firewall-block-iot.json` prints a whole policy file"
+                ),
             });
         }
         // Only a complete filter in a file requests a wholesale replacement.

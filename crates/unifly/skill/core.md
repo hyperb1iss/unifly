@@ -48,7 +48,8 @@ format. Add `-p PROFILE` or `-s SITE` when the user names a controller or site.
 - What depends on this record? `networks refs`, `firewall zones refs`, or
   `traffic-lists refs`.
 - What would this change do? `--dry-run` on `devices port-set`,
-  `acl create|update`, and `firewall policies create|update`.
+  `acl create|update`, and `firewall policies create|update`. No other write has
+  a preview, `nat` and `dns` included.
 - What can this profile reach? `doctor`.
 
 Names match exactly, ignoring case. A device takes a name, ID, IP, or MAC; a

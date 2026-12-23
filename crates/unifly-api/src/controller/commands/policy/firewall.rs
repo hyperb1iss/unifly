@@ -14,6 +14,9 @@ use super::super::{
 };
 use super::{ensure_reordered, same_order};
 
+mod scope;
+use scope::ip_protocol_scope;
+
 /// Whether the controller answered with the policies where they were asked
 /// for, each in one half only.
 fn ordered_as_asked(asked: &FirewallPolicyOrdering, kept: &FirewallPolicyOrdering) -> bool {
@@ -221,17 +224,6 @@ fn policy_action(
     Ok(action)
 }
 
-fn ip_version(value: &str) -> Result<&str, CoreError> {
-    match value {
-        "IPV4_ONLY" | "IPV4" => Ok("IPV4"),
-        "IPV6_ONLY" | "IPV6" => Ok("IPV6"),
-        "IPV4_AND_IPV6" => Ok("IPV4_AND_IPV6"),
-        _ => Err(CoreError::ValidationFailed {
-            message: "firewall IP version must be IPV4, IPV6 or IPV4_AND_IPV6".into(),
-        }),
-    }
-}
-
 fn create_body(req: CreateFirewallPolicyRequest) -> Result<FirewallPolicyCreateUpdate, CoreError> {
     let source = build_endpoint_json(
         &require_uuid(&req.source_zone_id)?.to_string(),
@@ -241,7 +233,8 @@ fn create_body(req: CreateFirewallPolicyRequest) -> Result<FirewallPolicyCreateU
         &require_uuid(&req.destination_zone_id)?.to_string(),
         req.destination_filter.as_ref(),
     )?;
-    let version = ip_version(req.ip_version.as_deref().unwrap_or("IPV4_AND_IPV6"))?;
+    let ip_protocol_scope =
+        ip_protocol_scope(None, req.ip_version.as_deref(), req.protocol.as_deref())?;
     Ok(FirewallPolicyCreateUpdate {
         name: req.name,
         description: req.description,
@@ -249,7 +242,7 @@ fn create_body(req: CreateFirewallPolicyRequest) -> Result<FirewallPolicyCreateU
         action: policy_action(action_name(req.action), req.allow_return_traffic, None)?,
         source,
         destination,
-        ip_protocol_scope: serde_json::json!({ "ipVersion": version }),
+        ip_protocol_scope,
         logging_enabled: req.logging_enabled,
         report_flow_enabled: req.report_flow_enabled,
         ipsec_filter: None,
@@ -302,21 +295,11 @@ fn update_body(
     let kind = if kind == "DROP" { "BLOCK" } else { kind };
     let action = policy_action(kind, update.allow_return_traffic, Some(&existing.action))?;
 
-    // A new IP version is set on the scope as fetched. The scope also
-    // carries the policy's protocol filter, and replacing it whole would
-    // widen a single-protocol policy to every protocol.
-    let mut ip_protocol_scope = existing
-        .ip_protocol_scope
-        .unwrap_or_else(|| serde_json::json!({ "ipVersion": "IPV4_AND_IPV6" }));
-    if let Some(version) = update.ip_version.as_deref() {
-        let version = ip_version(version)?;
-        match ip_protocol_scope.as_object_mut() {
-            Some(scope) => {
-                scope.insert("ipVersion".into(), serde_json::json!(version));
-            }
-            None => ip_protocol_scope = serde_json::json!({ "ipVersion": version }),
-        }
-    }
+    let ip_protocol_scope = ip_protocol_scope(
+        existing.ip_protocol_scope,
+        update.ip_version.as_deref(),
+        update.protocol.as_deref(),
+    )?;
 
     let connection_state_filter = update.connection_states.or_else(|| {
         existing

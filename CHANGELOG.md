@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   as well as UUIDs, in flags and in files.
 - `dns update` takes `--enabled`, `--value`, `--domain`, `--ttl` and
   `--priority`, so a record can be switched off or moved without a file.
+- `firewall policies create` and `update` take `--protocol`: `tcp`, `udp`,
+  `tcp_udp`, `icmp`, another name, a number, or `any`.
 - `nat policies` accepts a network's name for `--interface-id`.
 - `events list` and `alarms list` accept `--all`. `vpn servers` and
   `vpn tunnels` accept `list`, like the other groups.
@@ -79,6 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   2.43 and do not start on Ubuntu 24.04 or Debian 13.
 - The install script checks the binary it installed and reports one that
   cannot run. It used to report success.
+- Firewall policies show the protocol and schedule they are limited to. The TUI
+  said `Any` and `Always` for every policy, and JSON left both empty.
 - Closing the terminal window while the TUI runs no longer crashes it.
 - A TUI confirmation takes `y` only once all of it has been on screen, and
   never from a key held down since before. A long one scrolls.

@@ -25,6 +25,10 @@ pub struct CreateFirewallPolicyRequest {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ip_version: Option<String>,
+    /// A protocol by name (`tcp`, `udp`, `tcp_udp`, `icmp`) or number, or
+    /// `any`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection_states: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -58,6 +62,10 @@ pub struct UpdateFirewallPolicyRequest {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ip_version: Option<String>,
+    /// A protocol by name (`tcp`, `udp`, `tcp_udp`, `icmp`) or number, or
+    /// `any`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection_states: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]

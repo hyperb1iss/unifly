@@ -81,15 +81,18 @@ comparable with `git diff`.
 
 `block`, `unblock`, and `kick` go over Session HTTP whenever the profile has it.
 Integration-only access can act only on clients that are connected now, and
-Network 11 documents no such action there, so expect a refusal. Those three, `forget`, `set-ip`, and `remove-ip` take a MAC, while `authorize` and
+Network 11 documents no such action there, so expect a refusal. Those three,
+`forget`, `set-ip`, and `remove-ip` take a MAC, while `authorize` and
 `unauthorize` take the client's ID. `-o plain` prints IDs, so read `mac` from
 JSON.
 
 `roams`, `wifi`, reservations, `forget`, and guest authorization need Session
 HTTP. `diagnose` also answers without it, from the current connection alone, and
-lists what it could not read under `unavailable_sources`. For a client that is offline, pass its MAC to `diagnose` or
-`roams`; `wifi` needs an IPv4 address or a connected client. `roams` returns 50
-events by default, and each row nests its details, for example
+lists what it could not read under `unavailable_sources`. The controller's log
+can start later than `--since`, so an empty timeline does not prove there were no
+drops. For a client that is offline, pass its MAC to `diagnose` or `roams`;
+`wifi` needs an IPv4 address or a connected client. `roams` returns 50 events by
+default, and each row nests its details, for example
 `.parameters.DEVICE_FROM.name`, with `timestamp` in epoch milliseconds.
 
 `set-ip` picks the network whose subnet holds the address unless you name one.
@@ -146,6 +149,9 @@ policy, its default verdict is unknown: say so rather than assume one.
   side opened. Use `NEW` to stop only new connections.
 - An omitted `ip_version` means IPv4 and IPv6, but an IPv4 address filter does
   nothing for a host's IPv6 addresses.
+- An omitted `protocol` matches every protocol, ports or not. `--protocol` takes
+  `tcp`, `udp`, `tcp_udp`, another name, a number, or `any`. `icmp` needs
+  `--ip-version IPV4` and `icmpv6` needs `IPV6`.
 - An allow policy creates no mirrored return policy unless you pass
   `--allow-return-traffic true`.
 - Output describes a filter by `kind`; file payloads use `type`. The two shapes
@@ -170,7 +176,8 @@ It takes the network's name (`Internet 1`) or the ID another rule on that WAN
 shows. `wans list` prints a different kind of ID, meant for `--ipv6-wan`. This
 lists every name and ID, and the WANs are those whose `purpose` is `wan`. Keep the
 filter: the raw records hold VPN keys. A forward does not prove the traffic is
-admitted: look for a firewall policy that allows it.
+admitted: look for a firewall policy that allows it, and check the reverse zone
+pair, where a block with empty `connection_states` also matches the replies.
 
 ```bash
 unifly api api/s/SITE/rest/networkconf | jq '.data[] | {_id, name, purpose}'

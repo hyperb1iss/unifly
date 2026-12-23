@@ -236,8 +236,9 @@ pub struct FirewallPolicy {
     pub source_summary: Option<String>,
     pub destination_summary: Option<String>,
 
-    // Protocol and schedule display fields
+    /// The protocol the policy is limited to; `None` matches them all.
     pub protocol_summary: Option<String>,
+    /// When the policy applies; `None` is always.
     pub schedule: Option<String>,
     pub ipsec_mode: Option<String>,
 

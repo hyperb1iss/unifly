@@ -63,6 +63,14 @@ fn policy_detail(policy: &Arc<FirewallPolicy>) -> String {
         format!("Action:      {:?}", policy.action),
         format!("IP Version:  {:?}", policy.ip_version),
         format!(
+            "Protocol:    {}",
+            policy.protocol_summary.as_deref().unwrap_or("any")
+        ),
+        format!(
+            "Schedule:    {}",
+            policy.schedule.as_deref().unwrap_or("always")
+        ),
+        format!(
             "Src Zone:    {}",
             policy
                 .source
@@ -159,6 +167,7 @@ pub(super) async fn handle(
             dst_address_group,
             states,
             ip_version,
+            protocol,
             after_system,
         } => {
             handle_create(
@@ -187,6 +196,7 @@ pub(super) async fn handle(
                 dst_address_group,
                 states,
                 ip_version,
+                protocol,
                 after_system,
             )
             .await
@@ -210,6 +220,7 @@ pub(super) async fn handle(
             dst_address_group,
             states,
             ip_version,
+            protocol,
         } => {
             handle_update(
                 controller,
@@ -231,6 +242,7 @@ pub(super) async fn handle(
                 dst_address_group,
                 states,
                 ip_version,
+                protocol,
             )
             .await
         }
@@ -417,6 +429,7 @@ async fn handle_create(
     dst_address_group: Option<String>,
     states: Option<Vec<String>>,
     ip_version: Option<String>,
+    protocol: Option<String>,
     after_system: bool,
 ) -> Result<(), CliError> {
     let req = build_create_request(
@@ -443,6 +456,7 @@ async fn handle_create(
         dst_address_group,
         states,
         ip_version,
+        protocol,
     )
     .await?;
 
@@ -534,6 +548,7 @@ async fn build_create_request(
     dst_address_group: Option<String>,
     states: Option<Vec<String>>,
     ip_version: Option<String>,
+    protocol: Option<String>,
 ) -> Result<CreateFirewallPolicyRequest, CliError> {
     if let Some(path) = from_file.as_ref() {
         let mut input: CreatePolicyInput = serde_json::from_value(util::read_json_file(path)?)?;
@@ -576,6 +591,7 @@ async fn build_create_request(
             report_flow_enabled,
             description,
             ip_version,
+            protocol,
             connection_states: states,
             source_filter,
             destination_filter,
@@ -616,6 +632,7 @@ async fn handle_update(
     dst_address_group: Option<String>,
     states: Option<Vec<String>>,
     ip_version: Option<String>,
+    protocol: Option<String>,
 ) -> Result<(), CliError> {
     let update = if let Some(path) = from_file.as_ref() {
         let mut input: UpdatePolicyInput = serde_json::from_value(util::read_json_file(path)?)?;
@@ -642,6 +659,7 @@ async fn handle_update(
             filters,
             connection_states: states,
             ip_version,
+            protocol,
             ..UpdatePolicyInput::default()
         }
         .into_request()
@@ -656,6 +674,7 @@ async fn handle_update(
         && update.description.is_none()
         && update.connection_states.is_none()
         && update.ip_version.is_none()
+        && update.protocol.is_none()
         && update.source_filter.is_none()
         && update.destination_filter.is_none()
     {

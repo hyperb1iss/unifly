@@ -150,6 +150,7 @@ unifly devices port-set SWITCH -F ports.jsonc --dry-run -o json
      "dest_zone": "Internal",
      "logging_enabled": true,
      "ip_version": "IPV4",
+     "protocol": "tcp_udp",
      "destination_filter": { "type": "ip_address", "addresses": ["10.0.20.5"] }
    }
    ```

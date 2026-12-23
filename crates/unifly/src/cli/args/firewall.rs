@@ -143,12 +143,16 @@ pub enum FirewallPoliciesCommand {
         #[arg(long)]
         ip_version: Option<String>,
 
+        /// Protocol: any, tcp, udp, tcp_udp, icmp (needs --ip-version IPV4), another name, or a number
+        #[arg(long)]
+        protocol: Option<String>,
+
         /// Create from JSON file (complex policies)
         #[arg(long, short = 'F', conflicts_with_all = &[
             "name", "action", "source_zone", "dest_zone", "enabled", "logging", "description",
             "allow_return_traffic", "src_network", "src_ip", "src_port", "dst_network", "dst_ip",
             "dst_port", "src_port_group", "dst_port_group", "src_address_group", "dst_address_group",
-            "states", "ip_version",
+            "states", "ip_version", "protocol",
         ])]
         from_file: Option<PathBuf>,
 
@@ -222,11 +226,15 @@ pub enum FirewallPoliciesCommand {
         #[arg(long)]
         ip_version: Option<String>,
 
+        /// Protocol: any, tcp, udp, tcp_udp, icmp (needs --ip-version IPV4), another name, or a number
+        #[arg(long)]
+        protocol: Option<String>,
+
         /// Load changes from a JSON file
         #[arg(long, short = 'F', conflicts_with_all = &[
             "allow_return_traffic", "src_network", "src_ip", "src_port", "dst_network", "dst_ip",
             "dst_port", "src_port_group", "dst_port_group", "src_address_group", "dst_address_group",
-            "states", "ip_version",
+            "states", "ip_version", "protocol",
         ])]
         from_file: Option<PathBuf>,
 

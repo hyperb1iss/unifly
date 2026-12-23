@@ -227,6 +227,9 @@ unifly firewall policies list
 unifly firewall policies get <ID|NAME>
 unifly firewall policies create --name "Block IoT" --action block \
   --source-zone <ID> --dest-zone <ID>
+unifly firewall policies create --name "Studio to NAS" --action allow \
+  --source-zone Internal --dest-zone Servers \
+  --protocol tcp --dst-port 22,445
 unifly firewall policies create -F policy.json --dry-run
 unifly firewall policies update <ID> --report-flow true --dry-run -o json
 unifly firewall policies update <ID> -F policy.json
@@ -249,7 +252,7 @@ With `--after-system`, placement happens separately after creation. If it
 fails, the command exits 1 and names the policy: it exists, ahead of the
 system rules, so move it with `reorder` rather than create it again.
 
-Gotchas: `patch` changes `--enabled`, `--logging`, or `--report-flow`, and nothing else. `--enabled` reads the policy and writes it back whole, because the controller's own patch takes only logging and flow reporting. `update` flags cover traffic filters, connection states, and IP version; to rename a policy or change its action, use a file.
+Gotchas: `patch` changes `--enabled`, `--logging`, or `--report-flow`, and nothing else. `--enabled` reads the policy and writes it back whole, because the controller's own patch takes only logging and flow reporting. `update` flags cover traffic filters, connection states, IP version, and protocol; to rename a policy or change its action, use a file.
 
 Order matters because the first match wins. `reorder --get` shows the current order for a zone pair. `--set` replaces the policies that run before the system-defined rules, or the ones after them with `--after-system`. `policies` commands and `firewall audit` take zones by name or ID. `firewall zones create` and `update` need network IDs.
 
