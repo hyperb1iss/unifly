@@ -3,7 +3,8 @@
 //! Wraps the crossterm + ratatui terminal lifecycle so the rest of the app
 //! never has to think about raw mode or alternate screen.
 
-use std::io::{Stdout, Write, stdout};
+use std::io::{Stdout, Write, stderr, stdout};
+use std::mem::ManuallyDrop;
 
 use color_eyre::eyre::Result;
 use crossterm::{
@@ -20,14 +21,17 @@ pub type Backend = CrosstermBackend<Stdout>;
 
 /// Terminal wrapper that handles setup, teardown, and panic recovery.
 pub struct Tui {
-    pub terminal: Terminal<Backend>,
+    /// Never dropped. ratatui shows the cursor on drop, which [`restore`] has
+    /// done by then, and prints to stderr if it cannot. Once the terminal
+    /// window is closed that print panics, and quitting would dump core.
+    pub terminal: ManuallyDrop<Terminal<Backend>>,
 }
 
 impl Tui {
     /// Create a new terminal instance (does NOT enter raw mode yet).
     pub fn new() -> Result<Self> {
         let backend = CrosstermBackend::new(stdout());
-        let terminal = Terminal::new(backend)?;
+        let terminal = ManuallyDrop::new(Terminal::new(backend)?);
         Ok(Self { terminal })
     }
 
@@ -158,8 +162,11 @@ pub fn install_hooks() -> Result<()> {
     std::panic::set_hook(Box::new(move |info| {
         restore();
 
-        // Now print the panic with full context
-        panic_hook(info);
+        // Now print the panic with full context. The report panics in turn
+        // when nothing can read it, as after the terminal window closed.
+        if writeln!(stderr()).is_ok() {
+            panic_hook(info);
+        }
     }));
 
     Ok(())

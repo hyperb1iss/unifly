@@ -1,5 +1,7 @@
 //! `unifly` — kubectl-style CLI for managing UniFi Network controllers.
 
+use std::io::Write as _;
+
 use clap::parser::ValueSource;
 use clap::{CommandFactory, FromArgMatches, ValueEnum};
 use tracing_subscriber::EnvFilter;
@@ -35,7 +37,8 @@ fn main() {
         .and_then(|()| runtime.block_on(run(cli, &command_path)))
     {
         let code = err.exit_code();
-        eprintln!("{:?}", miette::Report::new(err));
+        // Not eprintln!, which panics once the terminal window is gone.
+        let _ = writeln!(std::io::stderr(), "{:?}", miette::Report::new(err));
         std::process::exit(code);
     }
 }
