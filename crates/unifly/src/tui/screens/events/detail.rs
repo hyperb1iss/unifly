@@ -13,7 +13,8 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use unifly_api::{Client, Device, Event, MacAddress};
 
 use super::EventsScreen;
-use super::render::{category_label, severity_color, severity_label};
+use super::render::{category_label, clip, message_style, severity_color, severity_label};
+use crate::cli::event_name::event_name;
 use crate::tui::theme;
 use crate::tui::widgets::wrap;
 
@@ -23,7 +24,7 @@ const LABEL_COLUMNS: usize = 10;
 const MESSAGE_LINES: usize = 6;
 
 /// How long ago `seconds` was, in the largest unit that fits.
-fn age(seconds: i64) -> String {
+pub(super) fn age(seconds: i64) -> String {
     match seconds {
         ..60 => "just now".into(),
         60..3_600 => format!("{} min ago", seconds / 60),
@@ -63,10 +64,6 @@ impl EventsScreen {
                     severity_label(event.severity),
                     Style::default().fg(severity_color(event.severity)),
                 ),
-            ]),
-            Line::from(vec![
-                label("Type"),
-                Span::styled(super::render::clip(&event.event_type, value_columns), plain),
             ]),
         ];
 
@@ -119,7 +116,7 @@ impl EventsScreen {
         for (index, text) in message.into_iter().enumerate() {
             lines.push(Line::from(vec![
                 label(if index == 0 { "Message" } else { "" }),
-                Span::styled(text, Style::default().fg(severity_color(event.severity))),
+                Span::styled(text, message_style(event.severity)),
             ]));
         }
         Some(lines)
@@ -153,9 +150,17 @@ impl EventsScreen {
             .collect()
     }
 
-    pub(super) fn render_detail(frame: &mut Frame, area: Rect, lines: Vec<Line<'static>>) {
+    pub(super) fn render_detail(
+        frame: &mut Frame,
+        area: Rect,
+        event: &Event,
+        lines: Vec<Line<'static>>,
+    ) {
+        let name = event_name(&event.event_type);
+        let name = if name.is_empty() { "Event" } else { &name };
+        let room = usize::from(area.width).saturating_sub(4);
         let block = Block::default()
-            .title(" Event ")
+            .title(format!(" {} ", clip(name, room)))
             .title_style(theme::title_style())
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)

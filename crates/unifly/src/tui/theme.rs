@@ -33,9 +33,11 @@ pub fn derive_tokens(theme: &mut opaline::Theme) {
     theme.register_default_token("unifly.wifi.your_ap", theme.color(tokens::ACCENT_PRIMARY));
     theme.register_default_token("unifly.wifi.neighbor", theme.color(tokens::TEXT_MUTED));
     theme.register_default_token("unifly.wifi.conflict", theme.color(tokens::WARNING));
+    // One hue: the cells are drawn in ever denser shades, and a busy hour
+    // is not a warning.
     theme.register_default_token("unifly.events.density.low", accent_secondary);
-    theme.register_default_token("unifly.events.density.mid", accent_tertiary);
-    theme.register_default_token("unifly.events.density.high", theme.color(tokens::WARNING));
+    theme.register_default_token("unifly.events.density.mid", accent_secondary);
+    theme.register_default_token("unifly.events.density.high", accent_secondary);
 }
 
 /// Initialize the theme subsystem. Call early in `main()`, before any rendering.
