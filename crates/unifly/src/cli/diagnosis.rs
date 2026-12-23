@@ -738,4 +738,123 @@ mod tests {
         let current = Current::new(&client, &[]);
         assert!(current.summary().contains("2001:db8::1"));
     }
+
+    const SITE: &str = "550e8400-e29b-41d4-a716-446655440000";
+
+    /// A controller with one client on `ap-east`, an empty event log, and
+    /// this roam history.
+    async fn studio(server: &wiremock::MockServer, roams: Value) -> Controller {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, ResponseTemplate};
+
+        let list = |items: Value| {
+            let count = items.as_array().map_or(0, Vec::len);
+            json!({"offset":0, "limit":200, "count":count, "totalCount":count, "data":items})
+        };
+        let inventory = |name: &str| format!("/proxy/network/integration/v1/sites/{SITE}/{name}");
+        let legacy = |rows: Value| json!({"meta":{"rc":"ok"}, "data":rows});
+        for (verb, route, body) in [
+            (
+                "GET",
+                "/proxy/network/integration/v1/sites".to_owned(),
+                list(json!([
+                    {"id":SITE, "internalReference":"default", "name":"Default"}
+                ])),
+            ),
+            (
+                "GET",
+                inventory("devices"),
+                list(json!([{
+                    "id":"550e8400-e29b-41d4-a716-446655440010", "name":"ap-east", "model":"U7 Pro",
+                    "macAddress":"02:00:00:00:10:01", "ipAddress":"10.0.0.10", "state":"ONLINE",
+                    "supported":true, "firmwareUpdatable":false, "features":["accessPoint"], "interfaces":["radios"]
+                }])),
+            ),
+            (
+                "GET",
+                inventory("clients"),
+                list(json!([{
+                    "id":"550e8400-e29b-41d4-a716-446655440020", "name":"laptop", "type":"WIRELESS",
+                    "macAddress":"02:00:00:00:00:01", "ipAddress":"10.0.0.20",
+                    "uplinkDeviceId":"550e8400-e29b-41d4-a716-446655440010",
+                    "access":{"type":"DEFAULT"}
+                }])),
+            ),
+            ("GET", inventory("networks"), list(json!([]))),
+            ("GET", inventory("wifi/broadcasts"), list(json!([]))),
+            ("GET", inventory("traffic-matching-lists"), list(json!([]))),
+            (
+                "GET",
+                "/proxy/network/api/s/default/stat/sta".to_owned(),
+                legacy(json!([{
+                    "_id":"laptop", "mac":"02:00:00:00:00:01", "ip":"10.0.0.20", "hostname":"laptop",
+                    "ap_mac":"02:00:00:00:10:01", "essid":"Studio", "signal":-52, "is_wired":false
+                }])),
+            ),
+            (
+                "POST",
+                "/proxy/network/v2/api/site/default/system-log/all".to_owned(),
+                json!({
+                    "data":[], "page_number":0, "total_page_count":0, "total_element_count":0
+                }),
+            ),
+            (
+                "GET",
+                "/proxy/network/v2/api/site/default/system-log/client-connection/02:00:00:00:00:01"
+                    .to_owned(),
+                roams,
+            ),
+        ] {
+            Mock::given(method(verb))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(server)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path("/api/auth/login"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(server)
+            .await;
+        let controller = Controller::new(unifly_api::ControllerConfig {
+            url: server.uri().parse().expect("mock server URL"),
+            auth: unifly_api::AuthCredentials::ApiKey("test-key".to_owned().into()),
+            site: "default".into(),
+            websocket_enabled: false,
+            refresh_interval_secs: 0,
+            polling_interval_secs: 0,
+            ..unifly_api::ControllerConfig::default()
+        });
+        controller.connect_inventory().await.expect("inventory");
+        controller
+    }
+
+    #[tokio::test]
+    async fn a_trail_that_ends_at_another_ap_is_reported_as_broken() {
+        for (last_stop, broken) in [("ap-west", true), ("ap-east", false)] {
+            let server = wiremock::MockServer::start().await;
+            let hour = |ago: i64| (Timestamp::now() - SignedDuration::from_hours(ago)).as_second();
+            // Newest first, as the controller lists them.
+            let roams = json!([
+                {"timestamp":hour(1), "key":"CLIENT_ROAMED", "parameters":{
+                    "DEVICE_FROM":{"name":"ap-north"}, "DEVICE_TO":{"name":last_stop}}},
+                {"timestamp":hour(2), "key":"CLIENT_ROAMED", "parameters":{
+                    "DEVICE_FROM":{"name":"ap-east"}, "DEVICE_TO":{"name":"ap-north"}}},
+            ]);
+            let controller = studio(&server, roams).await;
+            let mac = MacAddress::new("02:00:00:00:00:01");
+            let report = collect(&controller, mac, 24, None).await;
+
+            let current = report.current.as_ref().expect("connected");
+            assert_eq!(current.link.uplink.as_deref(), Some("ap-east"));
+            assert_eq!(report.unavailable_sources, Vec::<String>::new());
+            assert_eq!(report.timeline.len(), 2);
+            let gaps: Vec<String> = report.gaps.iter().map(ToString::to_string).collect();
+            let expected = "Roam history ends at ap-west. \
+                            It does not show how this client reached ap-east.";
+            assert_eq!(gaps, if broken { vec![expected] } else { vec![] });
+            assert_eq!(report.lines().contains(&expected.to_owned()), broken);
+            controller.disconnect().await;
+        }
+    }
 }
