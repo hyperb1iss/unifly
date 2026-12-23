@@ -921,6 +921,59 @@ async fn test_timeout_reports_the_configured_duration() {
     );
 }
 
+/// A call that returns nothing, or that would read any object, hears a
+/// refusal that comes with a success status.
+#[tokio::test]
+async fn a_refusal_with_a_success_status_is_heard_on_every_call() {
+    for answer in [
+        json!({ "error": { "code": 403, "message": "denied" } }),
+        json!({ "statusCode": 403, "code": "api.denied", "message": "denied" }),
+        json!({ "statusName": "FORBIDDEN", "code": "api.denied", "message": "denied" }),
+    ] {
+        let (server, client) = setup().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(&answer))
+            .mount(&server)
+            .await;
+        let (site, id) = (Uuid::nil(), Uuid::new_v4());
+        for refused in [
+            client.delete_firewall_policy(&site, &id).await.err(),
+            client.revoke_guest_password(&site, &id).await.err(),
+            client.delete_voucher(&site, &id).await.err(),
+            client.purge_vouchers(&site, "code.eq('1')").await.err(),
+            client.get_voucher(&site, &id).await.err(),
+        ] {
+            assert!(
+                matches!(refused, Some(Error::Integration { .. })),
+                "{answer}: {refused:?}"
+            );
+        }
+    }
+}
+
+/// The error of a request that never arrived names where it went, not the
+/// filter, which can hold a voucher code.
+#[tokio::test]
+async fn a_failed_request_does_not_show_its_filter() {
+    unifly_api::transport::ensure_crypto_provider();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let free = listener.local_addr().unwrap().port().to_string();
+    drop(listener);
+    let client = IntegrationClient::from_reqwest(
+        &format!("http://127.0.0.1:{free}"),
+        reqwest::Client::new(),
+        ControllerPlatform::ClassicController,
+    )
+    .unwrap();
+    let error = client
+        .purge_vouchers(&Uuid::nil(), "code.eq('4861409510')")
+        .await
+        .expect_err("nobody listens");
+    let core = format!("{:?}", unifly_api::CoreError::from(error));
+    assert!(core.contains(&free) && core.contains("vouchers"), "{core}");
+    assert!(!core.contains("4861409510"), "{core}");
+}
+
 #[tokio::test]
 async fn guest_password_never_appears_in_debug_json_or_errors() {
     let (server, client) = setup().await;

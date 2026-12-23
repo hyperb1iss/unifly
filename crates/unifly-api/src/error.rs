@@ -38,7 +38,7 @@ pub enum Error {
     // ── Transport ───────────────────────────────────────────────────
     /// HTTP transport error (connection refused, DNS failure, etc.)
     #[error("HTTP transport error: {0}")]
-    Transport(#[from] reqwest::Error),
+    Transport(#[source] reqwest::Error),
 
     /// URL parsing error.
     #[error("Invalid URL: {0}")]
@@ -100,6 +100,17 @@ pub enum Error {
     UnsupportedOperation(&'static str),
 }
 
+impl From<reqwest::Error> for Error {
+    /// The URL stays for the message, without its query: a filter can hold a
+    /// voucher code or an address.
+    fn from(mut error: reqwest::Error) -> Self {
+        if let Some(url) = error.url_mut() {
+            url.set_query(None);
+        }
+        Self::Transport(error)
+    }
+}
+
 impl Error {
     /// Wrap a reqwest failure from a client whose requests time out after
     /// `timeout`, so a timeout reports that limit. Clients built around a
@@ -112,7 +123,7 @@ impl Error {
                     .as_secs()
                     .saturating_add(u64::from(timeout.subsec_nanos() > 0)),
             },
-            _ => Self::Transport(error),
+            _ => error.into(),
         }
     }
 

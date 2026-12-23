@@ -117,6 +117,21 @@ async fn a_refusal_with_a_success_status_is_not_a_create() {
             json!({ "statusCode": 400, "code": "api.invalid", "message": "api.err.InvalidObject" }),
             true,
         ),
+        // The same two with what must not hide them, and with no status.
+        (
+            json!({
+                "meta": { "rc": "error", "msg": "api.err.InvalidObject" },
+                "error": "denied", "data": [],
+            }),
+            false,
+        ),
+        (
+            json!({
+                "statusName": "BAD_REQUEST", "code": "api.invalid",
+                "message": "api.err.InvalidObject",
+            }),
+            true,
+        ),
     ] {
         let server = MockServer::start().await;
         mock_api_key_with_legacy(&server).await;

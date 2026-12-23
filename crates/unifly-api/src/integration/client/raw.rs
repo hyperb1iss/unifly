@@ -25,14 +25,7 @@ impl IntegrationClient {
             self.handle_empty(response).await?;
             return Ok(Value::Null);
         }
-        let status = response.status();
-        if !status.is_success() {
-            return Err(self.parse_error(status, response).await);
-        }
-        let body = response
-            .text()
-            .await
-            .map_err(|error| Error::from_transport(error, self.timeout))?;
+        let body = self.accepted_body(response).await?;
         if body.trim().is_empty() {
             return Ok(Value::Null);
         }

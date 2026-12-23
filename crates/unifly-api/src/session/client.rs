@@ -24,10 +24,11 @@ mod read_queries;
 /// The two ways an answer with HTTP 200 can say no: UniFi OS wraps some
 /// errors as `{"error":{"code":N,"message":"..."}}`, and the Network
 /// application answers `{"meta":{"rc":"error","msg":"..."}}`, often without
-/// the `data` a success has.
+/// the `data` a success has. Each is read on its own, so that a field of
+/// another shape beside it cannot hide a refusal.
 #[derive(serde::Deserialize)]
 struct Refusal {
-    error: Option<UnifiOsErrorInner>,
+    error: Option<serde_json::Value>,
     meta: Option<serde_json::Value>,
 }
 
@@ -867,7 +868,10 @@ impl SessionClient {
             return None;
         }
         let refusal = serde_json::from_slice::<Refusal>(body).ok()?;
-        let Some(err) = refusal.error else {
+        let wrapped = refusal
+            .error
+            .and_then(|error| serde_json::from_value::<UnifiOsErrorInner>(error).ok());
+        let Some(err) = wrapped else {
             let meta: Meta = serde_json::from_value(refusal.meta?).ok()?;
             return (meta.rc != "ok").then(|| Error::SessionApi {
                 message: meta.msg.unwrap_or_else(|| format!("rc={}", meta.rc)),

@@ -98,13 +98,7 @@ impl IntegrationClient {
         body: &types::FirewallPolicyOrdering,
     ) -> Result<types::FirewallPolicyOrdering, Error> {
         let url = self.url(&format!("v1/sites/{site_id}/firewall/policies/ordering"));
-        debug!(
-            "PUT {url} params={:?}",
-            &[
-                ("sourceFirewallZoneId", source_zone_id.to_string()),
-                ("destinationFirewallZoneId", destination_zone_id.to_string(),),
-            ]
-        );
+        debug!("PUT {url}");
 
         let envelope = types::FirewallPolicyOrderingEnvelope {
             ordered_firewall_policy_ids: body.clone(),
