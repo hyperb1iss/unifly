@@ -2,30 +2,20 @@
 //! checked against what the controller reports afterwards: it can accept
 //! a change and not make it, and a toast must not claim otherwise.
 
+mod dns;
+
 use std::sync::Arc;
 
 use color_eyre::eyre::Result;
 use tracing::warn;
 
-use unifly_api::model::{DnsPolicy, Voucher};
-use unifly_api::{
-    Command, CommandResult, Controller, CreateDnsPolicyRequest, CreateVouchersRequest, EntityId,
-    UpdateDnsPolicyRequest,
-};
+use unifly_api::model::Voucher;
+use unifly_api::{Command, CommandResult, Controller, CreateVouchersRequest, EntityId};
 
 use super::App;
 use super::networks_firewall::accepts_writes;
 use crate::tui::action::{Action, Notification, ServiceWrite};
 use crate::tui::screen::ScreenId;
-use crate::tui::screens::networks::dns_record_name;
-
-fn dns_record(controller: &Controller, id: &EntityId) -> Option<Arc<DnsPolicy>> {
-    controller
-        .dns_policies_snapshot()
-        .iter()
-        .find(|record| &record.id == id)
-        .cloned()
-}
 
 fn voucher(controller: &Controller, id: &EntityId) -> Option<Arc<Voucher>> {
     controller
@@ -38,6 +28,21 @@ fn voucher(controller: &Controller, id: &EntityId) -> Option<Arc<Voucher>> {
 fn vouchers(count: u32) -> String {
     let plural = if count == 1 { "" } else { "s" };
     format!("{count} voucher{plural}")
+}
+
+/// Whether the controller kept what a request asked for. A field that was
+/// left out is the controller's to fill in.
+fn kept<T: Copy + PartialEq>(asked: Option<T>, held: Option<T>) -> bool {
+    asked.is_none() || asked == held
+}
+
+/// Whether a voucher has every limit `request` asked for.
+fn as_asked(request: &CreateVouchersRequest, held: &Voucher) -> bool {
+    kept(request.time_limit_minutes, held.time_limit_minutes)
+        && kept(request.authorized_guest_limit, held.authorized_guest_limit)
+        && kept(request.data_usage_limit_mb, held.data_usage_limit_mb)
+        && kept(request.rx_rate_limit_kbps, held.rx_rate_limit_kbps)
+        && kept(request.tx_rate_limit_kbps, held.tx_rate_limit_kbps)
 }
 
 /// What to say when a write went through and reading its result did not.
@@ -127,125 +132,17 @@ impl App {
         self.process_action(&Action::VouchersUpdated(vouchers))
     }
 
-    /// The controller and the record a key was pressed on, or a toast that
-    /// says which of them is gone.
-    fn dns_target(&mut self, id: &EntityId) -> Option<(Controller, String)> {
-        let Some(controller) = self.controller.clone() else {
-            self.show_notification(Notification::error("Not connected"));
-            return None;
-        };
-        let Some(record) = dns_record(&controller, id) else {
-            self.report_gone("That DNS record");
-            return None;
-        };
-        let name = self.shown_text(&dns_record_name(&record));
-        Some((controller, name))
-    }
-
-    fn set_dns_enabled(&mut self, id: &EntityId, on: bool) {
-        let Some((controller, name)) = self.dns_target(id) else {
-            return;
-        };
-        let (doing, done, still) = if on {
-            ("Enabling", "Enabled", "disabled")
-        } else {
-            ("Disabling", "Disabled", "enabled")
-        };
-        let id = id.clone();
-        self.spawn_op(&format!("{doing} {name}\u{2026}"), async move {
-            let command = Command::UpdateDnsPolicy {
-                id: id.clone(),
-                update: UpdateDnsPolicyRequest {
-                    enabled: Some(on),
-                    ..UpdateDnsPolicyRequest::default()
-                },
-            };
-            if let Err(error) = controller.execute(command).await {
-                warn!(%error, "DNS record switch failed");
-                return Notification::error(error.to_string());
-            }
-            if let Err(error) = controller.refresh_dns_policies().await {
-                return unread(&format!("The change to {name} was sent"), &error);
-            }
-            match dns_record(&controller, &id) {
-                Some(record) if record.enabled == on => {
-                    Notification::success(format!("{done} {name}"))
-                }
-                Some(_) => Notification::error(format!(
-                    "The controller accepted the change, but {name} is still {still}"
-                )),
-                None => Notification::warning(format!("{name} is no longer on the controller")),
-            }
-        });
-    }
-
-    fn delete_dns_record(&mut self, id: &EntityId) {
-        let Some((controller, name)) = self.dns_target(id) else {
-            return;
-        };
-        let id = id.clone();
-        self.spawn_op(&format!("Deleting {name}\u{2026}"), async move {
-            let command = Command::DeleteDnsPolicy { id: id.clone() };
-            if let Err(error) = controller.execute(command).await {
-                warn!(%error, "deleting a DNS record failed");
-                return Notification::error(error.to_string());
-            }
-            if let Err(error) = controller.refresh_dns_policies().await {
-                return unread(&format!("Deleting {name} was sent"), &error);
-            }
-            if dns_record(&controller, &id).is_some() {
-                return Notification::error(format!(
-                    "The controller accepted the delete, but {name} is still there"
-                ));
-            }
-            Notification::success(format!("Deleted {name}"))
-        });
-    }
-
-    /// Send the open form's record. The form hears how it went as
-    /// [`Action::ServiceCreated`]: it closes over the new record, or keeps
-    /// the draft with the reason.
-    fn create_dns_record(&mut self, request: &CreateDnsPolicyRequest) {
-        let Some(controller) = self.create_target() else {
-            return;
-        };
-        let name = self.shown_text(&request.name);
-        let command = Command::CreateDnsPolicy(request.clone());
-        let reply = self.reply();
-        tokio::spawn(async move {
-            let created = match controller.execute(command).await {
-                Ok(CommandResult::DnsPolicy(record)) => Some(record.id),
-                Ok(_) => None,
-                Err(error) => {
-                    warn!(%error, "creating a DNS record failed");
-                    reply(Action::ServiceCreated(Err(error.to_string())));
-                    return;
-                }
-            };
-            let toast = match controller.refresh_dns_policies().await {
-                Err(error) => unread(&format!("{name} was created"), &error),
-                Ok(()) => match &created {
-                    Some(id) if dns_record(&controller, id).is_none() => Notification::warning(
-                        format!("The controller accepted {name}, but does not list it"),
-                    ),
-                    _ => Notification::success(format!("Created {name}")),
-                },
-            };
-            reply(Action::ServiceCreated(Ok(created)));
-            reply(Action::Notify(toast));
-        });
-    }
-
     /// Send the open form's vouchers. The form hears how it went like the
     /// one for a DNS record does.
     fn create_vouchers(&mut self, request: &CreateVouchersRequest) {
         let Some(controller) = self.create_target() else {
             return;
         };
-        let asked = request.count;
-        let command = Command::CreateVouchers(request.clone());
+        let request = request.clone();
         let reply = self.reply();
         tokio::spawn(async move {
+            let asked = vouchers(request.count);
+            let command = Command::CreateVouchers(request.clone());
             let created = match controller.execute(command).await {
                 Ok(CommandResult::Vouchers(created)) => created,
                 Ok(_) => Vec::new(),
@@ -256,18 +153,23 @@ impl App {
                 }
             };
             let toast = if let Err(error) = controller.refresh_vouchers().await {
-                unread(&format!("{} created", vouchers(asked)), &error)
+                unread(&format!("The controller accepted {asked}"), &error)
             } else {
-                let listed = created
+                let listed: Vec<Arc<Voucher>> = created
                     .iter()
-                    .filter(|made| voucher(&controller, &made.id).is_some())
-                    .count();
-                if u32::try_from(listed) == Ok(asked) {
-                    Notification::success(format!("Created {}", vouchers(asked)))
+                    .filter_map(|made| voucher(&controller, &made.id))
+                    .collect();
+                if u32::try_from(listed.len()) != Ok(request.count) {
+                    Notification::warning(format!(
+                        "The controller accepted {asked}, but lists {} of them",
+                        listed.len()
+                    ))
+                } else if listed.iter().all(|held| as_asked(&request, held)) {
+                    Notification::success(format!("Created {asked}"))
                 } else {
                     Notification::warning(format!(
-                        "The controller accepted {}, but lists {listed} of them",
-                        vouchers(asked)
+                        "The controller added {asked} with other limits than you set. Check \
+                         them before handing one out."
                     ))
                 }
             };

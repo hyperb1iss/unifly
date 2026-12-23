@@ -37,7 +37,7 @@ fn answer(action: Action) -> Action {
 }
 
 /// Process queued actions until one carries a toast, and return it.
-async fn toast(app: &mut App) -> Notification {
+pub(super) async fn toast(app: &mut App) -> Notification {
     loop {
         let action = tokio::time::timeout(Duration::from_secs(10), app.action_rx.recv())
             .await
@@ -52,13 +52,13 @@ async fn toast(app: &mut App) -> Notification {
     }
 }
 
-fn write(app: &mut App, write: ServiceWrite) {
+pub(super) fn write(app: &mut App, write: ServiceWrite) {
     app.process_action(&Action::ServiceWrite(write))
         .expect("write");
 }
 
 /// The Networks screen on `sub_tab`, as a connected app shows it.
-fn open(app: &mut App, sub_tab: NetworksSubTab) {
+pub(super) fn open(app: &mut App, sub_tab: NetworksSubTab) {
     app.process_action(&Action::SwitchScreen(ScreenId::Networks))
         .expect("screen");
     app.process_action(&Action::AccessUpdated(Access {
@@ -72,7 +72,7 @@ fn open(app: &mut App, sub_tab: NetworksSubTab) {
 }
 
 /// Press keys on the active screen, processing what each returns.
-fn press(app: &mut App, keys: impl IntoIterator<Item = KeyCode>) {
+pub(super) fn press(app: &mut App, keys: impl IntoIterator<Item = KeyCode>) {
     for code in keys {
         let action = app
             .handle_key_event(KeyEvent::new(code, KeyModifiers::NONE))
@@ -87,7 +87,7 @@ fn type_text(app: &mut App, text: &str) {
     press(app, text.chars().map(KeyCode::Char));
 }
 
-fn drawn(app: &App) -> String {
+pub(super) fn drawn(app: &App) -> String {
     let screen = app
         .screens
         .get(&ScreenId::Networks)
@@ -95,7 +95,7 @@ fn drawn(app: &App) -> String {
     render_lines(120, 30, |frame, area| screen.render(frame, area)).join("\n")
 }
 
-fn a_record(domain: &str, address: &str) -> CreateDnsPolicyRequest {
+pub(super) fn a_record(domain: &str, address: &str) -> CreateDnsPolicyRequest {
     serde_json::from_value(json!({
         "name": domain, "policy_type": "A", "enabled": true, "domain": domain,
         "value": address, "ttl_seconds": 3600,
@@ -443,6 +443,50 @@ async fn new_vouchers_are_listed_and_one_can_be_deleted() {
         .iter()
         .filter(|voucher| voucher.name.as_deref() == Some("Wrap party"));
     assert_eq!(party.count(), 2, "{}", notification.message);
+}
+
+/// A code without the limit it was asked to have lets in more guests than
+/// whoever hands it out thinks.
+#[tokio::test]
+async fn vouchers_kept_with_other_limits_are_not_reported_as_created() {
+    let server = MockServer::start().await;
+    let controller = controller(&server).await;
+    mount_refresh(&server).await;
+    let held = json!({
+        "id": Uuid::from_u128(0x0c0d), "code": "4861409510", "name": "Press day",
+        "expired": false, "createdAt": "2026-05-01T09:00:00Z", "timeLimitMinutes": 60,
+        "authorizedGuestCount": 0,
+    });
+    let list = format!("/proxy/network/integration/v1/sites/{SITE}/hotspot/vouchers");
+    Mock::given(method("POST"))
+        .and(path(list.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "vouchers": [held] })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(list))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(std::slice::from_ref(&held))))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let mut app = App::new(Some(controller), None, false, true);
+    for (limits, level) in [
+        (
+            json!({ "count": 1, "time_limit_minutes": 60 }),
+            NotificationLevel::Success,
+        ),
+        (
+            json!({ "count": 1, "time_limit_minutes": 60, "authorized_guest_limit": 1 }),
+            NotificationLevel::Warning,
+        ),
+    ] {
+        let request: CreateVouchersRequest =
+            serde_json::from_value(limits).expect("a voucher request");
+        write(&mut app, ServiceWrite::CreateVouchers(Box::new(request)));
+        let said = toast(&mut app).await;
+        assert_eq!(said.level, level, "{}", said.message);
+        assert!(!said.message.contains("4861409510"), "{}", said.message);
+    }
 }
 
 /// The controller takes the delete and keeps the voucher. Its code would
