@@ -198,8 +198,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   serial numbers, addresses joined to a name, as in `WAN_8.8.4.1`, a hostname
   made from the device's MAC, as in `BRW1C2D3E4F5A6B`, and a network named after
   its SSID.
-- Events and alarms under `--demo` replace a whole name, as the lists do, and
-  follow `keep_names`. They used to replace only the listed word.
+- Events and alarms under `--demo` show a name from a list as the list does,
+  replaced whole or kept by `keep_names`. They used to replace only the listed
+  word and never kept one.
 - Errors about an answer unifly cannot read name its fields without their
   values. They used to quote the start of the answer, which could hold a VPN
   key or a voucher code.

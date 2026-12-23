@@ -125,8 +125,8 @@ fn names_notice(sanitizer: Option<&Sanitizer>) -> Option<String> {
     sanitizer
         .filter(|sanitizer| !sanitizer.hides_names())
         .map(|_| {
-            "Names still show: devices, clients, networks, rules, VPNs and people. List words \
-             from them as redact_names under [demo] in the config file"
+            "Names still show: devices, clients, networks, rules, DNS records, VPNs and \
+             people. List words from them as redact_names under [demo] in the config file"
                 .into()
         })
 }

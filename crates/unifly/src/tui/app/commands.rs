@@ -287,9 +287,9 @@ impl App {
     }
 
     /// The app's own words as they may be drawn. The names in them are the
-    /// ones the screens show, and looking for names again would replace a
-    /// word inside one that stays, such as the SSID `Guest` in the client
-    /// `Guest phone`. Addresses are replaced wherever they stand.
+    /// ones the screens show, and looking for names again would take the
+    /// client `Guest` for the SSID `Guest` and call it by that one's
+    /// stand-in. Addresses are replaced wherever they stand.
     pub(super) fn shown_message(&self, text: &str) -> String {
         self.sanitizer.as_ref().map_or_else(
             || text.to_owned(),
@@ -729,9 +729,9 @@ mod tests {
         assert_hidden(&mut app, &secrets, "an error toast");
     }
 
-    /// A name can be an SSID too, or hold a word to redact and stay for one
-    /// to keep. The question and the toasts call the record what its row
-    /// does, or they would name another one.
+    /// A name the screens show as it is can be the same word as an SSID or
+    /// hold a redacted one. The question and the toasts call the record what
+    /// its row does, or they would name another one.
     #[test]
     fn a_question_and_its_toasts_name_the_record_as_the_screens_do() {
         use crate::tui::screens::devices::fixtures::client;
@@ -744,12 +744,8 @@ mod tests {
             },
         ));
         assert_eq!(sanitizer.sanitize_ssid("Guest"), "NeonWave");
-        let mut app = App::new(None, Some(std::sync::Arc::clone(&sanitizer)), false, true);
-        for (n, name, row) in [
-            (1, "Guest", "NeonWave"),
-            (2, "Alice and Bliss", "Alice and Bliss"),
-        ] {
-            assert_eq!(sanitizer.sanitize_name(name), row);
+        let mut app = App::new(None, Some(sanitizer), false, true);
+        for (n, name) in [(1, "Guest"), (2, "Alice and Bliss")] {
             let mut held = (*client(n, name, &serde_json::json!({}))).clone();
             held.blocked = true;
             let id = held.id.clone();
@@ -761,14 +757,14 @@ mod tests {
             let ask = app.action_rx.try_recv().expect("a question");
             app.process_action(&ask).expect("ask");
             let question = app.asked().expect("it is open").clone();
-            assert_eq!(question.prompt, format!("Unblock {row}?"));
+            assert_eq!(question.prompt, format!("Unblock {name}?"));
             app.overlay = None;
             let Action::Run { notice, .. } = *question.action else {
                 panic!("yes runs the unblock");
             };
             app.show_notification(Notification::success(notice.done));
             let toast = app.notices.latest().expect("a toast").message.clone();
-            assert_eq!(toast, format!("Unblocked {row}"));
+            assert_eq!(toast, format!("Unblocked {name}"));
         }
 
         // What the controller says is no name off a screen, and an address

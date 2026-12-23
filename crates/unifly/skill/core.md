@@ -102,7 +102,8 @@ client.wireless: ssid bssid channel frequency_ghz signal_dbm noise_dbm
   satisfaction tx_rate_kbps rx_rate_kbps
 event: id timestamp category severity event_type raw_key message
   device_mac client_mac site_id
-alarm: id timestamp category severity message archived device_mac site_id
+alarm: id timestamp category severity message archived device_mac client_mac
+  site_id
 health[]: subsystem status num_adopted num_sta tx_bytes_r rx_bytes_r
   latency wan_ip gateways extra
 wan: id name ip gateway dns

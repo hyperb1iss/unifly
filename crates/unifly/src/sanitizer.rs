@@ -50,9 +50,13 @@ pub struct Sanitizer {
     redact_macs: bool,
     redact_isp: bool,
     name_map: DashMap<String, String>,
-    /// The same names as they are written, for finding them in text.
-    names_as_written: DashMap<String, String>,
+    /// What the lists show for each name that holds a word to redact, a
+    /// stand-in or the name itself, by the name as it is written. Text that
+    /// holds one shows the same.
+    listed_names: DashMap<String, String>,
     ssid_map: DashMap<String, String>,
+    /// The SSIDs of this site, not those of its neighbors.
+    own_ssids: DashMap<String, ()>,
     ip_map: DashMap<Ipv4Addr, Ipv4Addr>,
     ipv6_map: DashMap<Ipv6Addr, Ipv6Addr>,
     /// The address each stand-in was handed out for, the first one should
@@ -126,8 +130,9 @@ impl Sanitizer {
             redact_macs: hides(DemoShow::Macs),
             redact_isp: hides(DemoShow::Isp),
             name_map: DashMap::new(),
-            names_as_written: DashMap::new(),
+            listed_names: DashMap::new(),
             ssid_map: DashMap::new(),
+            own_ssids: DashMap::new(),
             ip_map: DashMap::new(),
             ipv6_map: DashMap::new(),
             real_ips: DashMap::new(),
@@ -153,27 +158,48 @@ impl Sanitizer {
         !self.redact_patterns.is_empty()
     }
 
-    /// Give each SSID its stand-in before anything named after it is shown.
+    /// Learn what a name can be made of before any is shown: the site's
+    /// SSIDs, and the MACs of its clients. Returns whether an SSID is new,
+    /// since a name already on screen may be that one.
     #[cfg(feature = "tui")]
-    pub(crate) fn learn_ssids(&self, broadcasts: &[Arc<WifiBroadcast>]) {
-        for wifi in broadcasts {
-            self.sanitize_ssid(&wifi.name);
+    pub(crate) fn learn(&self, broadcasts: &[Arc<WifiBroadcast>], clients: &[Arc<Client>]) -> bool {
+        for mac in clients.iter().filter_map(|client| client.hardware_mac()) {
+            self.sanitize_mac(mac);
         }
+        // The WiFi list is empty for a profile without the Integration API,
+        // so the clients' SSIDs count as well.
+        let used = clients
+            .iter()
+            .filter_map(|client| client.wireless.as_ref()?.ssid.as_deref());
+        let mut new = false;
+        for ssid in broadcasts.iter().map(|wifi| wifi.name.as_str()).chain(used) {
+            if self.redact_ssids && !ssid.trim().is_empty() && !self.own_ssids.contains_key(ssid) {
+                self.own_ssids.insert(ssid.to_owned(), ());
+                new = true;
+            }
+        }
+        new
     }
 
-    /// The stand-in for a whole name when it holds a word to redact, or is
-    /// an SSID too, as a network's often is. A name can also be an address,
-    /// or be labeled with one, so one that stays still has those redacted.
+    /// The stand-in for a whole name when it is one of the site's SSIDs, as
+    /// a network's or an access point's often is, or holds a word to redact.
+    /// A name can also be an address, or be labeled with one, so one that
+    /// stays still has those redacted.
     pub fn sanitize_name(&self, name: &str) -> String {
+        if self.own_ssids.contains_key(name) {
+            return self.sanitize_ssid(name);
+        }
         let lower = name.to_lowercase();
         let holds = |word: &String| lower.contains(word.as_str());
-        if self.redact_patterns.iter().any(holds) && !self.keep_patterns.iter().any(holds) {
+        if !self.redact_patterns.iter().any(holds) {
+            return self.redact_addresses(name);
+        }
+        if !self.keep_patterns.iter().any(holds) {
             return self.deterministic_name(name);
         }
-        if let Some(ssid) = self.ssid_map.get(name) {
-            return ssid.clone();
-        }
-        self.redact_addresses(name)
+        let shown = self.redact_addresses(name);
+        self.listed_names.insert(name.to_owned(), shown.clone());
+        shown
     }
 
     pub fn sanitize_name_opt(&self, name: &Option<String>) -> Option<String> {
@@ -351,37 +377,35 @@ impl Sanitizer {
             })
     }
 
-    /// Sanitize free text, such as an event message. SSIDs
-    /// the sanitizer has mapped become their stand-ins first, then names,
-    /// WAN addresses, and MACs are redacted as their settings say.
+    /// Sanitize free text, such as an event message. SSIDs the sanitizer has
+    /// mapped become their stand-ins first. A name from a list then reads as
+    /// it does there, and every other word to redact is replaced by itself,
+    /// also in a name that a list would keep: text does not say where a name
+    /// ends. WAN addresses and MACs are redacted as their settings say.
     pub fn sanitize_text(&self, text: &str) -> String {
         if self.redact_ssids {
             for quoted in self.quoted_ssid.captures_iter(text) {
                 self.sanitize_ssid(&quoted[1]);
             }
         }
-        let mut result = replace_known(text, &self.ssid_map, &[]);
+        let stand_ins = spans_of(&self.ssid_stand_ins, text);
+        let (mut result, _) = replace_known(text, &self.ssid_map, &stand_ins, str::eq);
 
         if let Some(ref re) = self.name_regex
             && re.is_match(&result)
         {
-            // A name a list has shown goes whole. What is left of the words
-            // to redact goes by itself.
             let stand_ins = self.stand_in_spans(&result);
-            result = replace_known(&result, &self.names_as_written, &stand_ins);
-            let stand_ins = self.stand_in_spans(&result);
-            let shown = result.clone();
-            let kept = |found: &Range<usize>| {
-                let word = word_around(&shown, found).to_lowercase();
-                self.keep_patterns.iter().any(|keep| word.contains(keep))
-            };
+            let (named, mut settled) = replace_known(
+                &result,
+                &self.listed_names,
+                &stand_ins,
+                str::eq_ignore_ascii_case,
+            );
+            settled.extend(self.stand_in_spans(&named));
             result = re
-                .replace_all(&result, |caps: &regex::Captures| {
+                .replace_all(&named, |caps: &regex::Captures| {
                     let found = caps.get(0).map_or(0..0, |found| found.range());
-                    let inside = stand_ins
-                        .iter()
-                        .any(|span| span.start <= found.start && found.end <= span.end);
-                    if inside || kept(&found) {
+                    if within(&settled, &found) {
                         caps[0].to_owned()
                     } else {
                         self.deterministic_name(&caps[0])
@@ -477,7 +501,7 @@ impl Sanitizer {
         }
         let key = original.to_lowercase();
         if let Some(mapped) = self.name_map.get(&key) {
-            self.names_as_written
+            self.listed_names
                 .insert(original.to_owned(), mapped.clone());
             return mapped.clone();
         }
@@ -490,7 +514,7 @@ impl Sanitizer {
             format!("{cute}-{}", idx / CUTE_NAMES.len() + 1)
         };
         self.name_map.insert(key, replacement.clone());
-        self.names_as_written
+        self.listed_names
             .insert(original.to_owned(), replacement.clone());
         self.name_stand_ins.insert(replacement.clone(), ());
         replacement
@@ -499,16 +523,9 @@ impl Sanitizer {
     /// Where stand-ins already sit in `text`. A redacted word found inside
     /// one is part of the stand-in, not a real name.
     fn stand_in_spans(&self, text: &str) -> Vec<Range<usize>> {
-        self.name_stand_ins
-            .iter()
-            .chain(self.ssid_stand_ins.iter())
-            .flat_map(|stand_in| {
-                let len = stand_in.key().len();
-                text.match_indices(stand_in.key().as_str())
-                    .map(move |(start, _)| start..start + len)
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+        let mut spans = spans_of(&self.name_stand_ins, text);
+        spans.extend(spans_of(&self.ssid_stand_ins, text));
+        spans
     }
 
     /// Whether `text` holds anything handed out as a stand-in, also inside a
@@ -675,6 +692,7 @@ impl Sanitizer {
         a.ssid = a.ssid.as_deref().map(|ssid| self.sanitize_ssid(ssid));
         if self.redact_macs {
             a.device_mac = self.sanitize_mac_opt(&a.device_mac);
+            a.client_mac = self.sanitize_mac_opt(&a.client_mac);
         }
         a.message = self.sanitize_text(&a.message);
         a
@@ -1213,13 +1231,38 @@ fn replace_whole(
     out
 }
 
-/// `text` with every key of `known` that stands in it as a whole word
-/// replaced by its stand-in. Longer keys win, a stand-in once written is not
-/// scanned again, and nothing inside `written`, the stand-ins the text came
-/// with, is touched.
-fn replace_known(text: &str, known: &DashMap<String, String>, written: &[Range<usize>]) -> String {
+/// Where `text` holds any of `words`.
+fn spans_of(words: &DashMap<String, ()>, text: &str) -> Vec<Range<usize>> {
+    words
+        .iter()
+        .flat_map(|word| {
+            let len = word.key().len();
+            text.match_indices(word.key().as_str())
+                .map(move |(start, _)| start..start + len)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Whether `found` lies inside one of `spans`.
+fn within(spans: &[Range<usize>], found: &Range<usize>) -> bool {
+    spans
+        .iter()
+        .any(|span| span.start <= found.start && found.end <= span.end)
+}
+
+/// `text` with every key of `known` that stands in it as a whole word, as
+/// `same` compares them, replaced by its value, and where those values now
+/// are. Longer keys win, a value once written is not scanned again, and
+/// nothing inside `written`, the stand-ins the text came with, is touched.
+fn replace_known(
+    text: &str,
+    known: &DashMap<String, String>,
+    written: &[Range<usize>],
+    same: fn(&str, &str) -> bool,
+) -> (String, Vec<Range<usize>>) {
     if known.is_empty() {
-        return text.to_owned();
+        return (text.to_owned(), Vec::new());
     }
     let mut known: Vec<(String, String)> = known
         .iter()
@@ -1230,41 +1273,38 @@ fn replace_known(text: &str, known: &DashMap<String, String>, written: &[Range<u
 
     let word_edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
     let mut out = String::with_capacity(text.len());
+    let mut replaced = Vec::new();
     let mut rest = text;
     let mut before = None;
-    'scan: while let Some(next) = rest.chars().next() {
+    while let Some(next) = rest.chars().next() {
         let at = text.len() - rest.len();
-        if word_edge(before) && !written.iter().any(|span| span.contains(&at)) {
-            for (real, stand_in) in &known {
-                if let Some(after) = rest.strip_prefix(real.as_str())
-                    && word_edge(after.chars().next())
-                {
-                    out.push_str(stand_in);
-                    before = real.chars().last();
-                    rest = after;
-                    continue 'scan;
-                }
-            }
-        }
-        out.push(next);
-        before = Some(next);
-        rest = rest.get(next.len_utf8()..).unwrap_or_default();
+        let found = known.iter().find(|(real, _)| {
+            word_edge(before)
+                && rest.get(..real.len()).is_some_and(|head| same(head, real))
+                && word_edge(
+                    rest.get(real.len()..)
+                        .and_then(|after| after.chars().next()),
+                )
+                && !within(written, &(at..at + real.len()))
+        });
+        let taken = if let Some((real, value)) = found {
+            replaced.push(out.len()..out.len() + value.len());
+            out.push_str(value);
+            before = real.chars().last();
+            real.len()
+        } else {
+            out.push(next);
+            before = Some(next);
+            next.len_utf8()
+        };
+        rest = rest.get(taken..).unwrap_or_default();
     }
-    out
+    (out, replaced)
 }
 
 /// A MAC as hostnames spell it, without separators.
 fn bare_mac(mac: &str) -> String {
     mac.replace(':', "")
-}
-
-/// The word `span` is in, up to the white space on either side.
-fn word_around<'a>(text: &'a str, span: &Range<usize>) -> &'a str {
-    let before = text.get(..span.start).unwrap_or_default();
-    let after = text.get(span.end..).unwrap_or_default();
-    let start = before.trim_end_matches(|c: char| !c.is_whitespace()).len();
-    let end = text.len() - after.trim_start_matches(|c: char| !c.is_whitespace()).len();
-    text.get(start..end).unwrap_or_default()
 }
 
 /// Whether the MAC-shaped text at `span` is only part of something longer: a
@@ -1949,31 +1989,89 @@ mod tests {
     }
 
     #[test]
-    fn text_shows_a_name_as_the_lists_do() {
+    fn text_shows_a_listed_name_as_the_lists_do() {
         let s = Sanitizer::new(&DemoConfig {
             redact_names: vec!["alice".into()],
             keep_names: vec!["printer".into()],
             ..DemoConfig::default()
         });
         let shown = s.sanitize_name("Alice Smith's iPhone");
+        for text in ["Alice Smith's iPhone roamed", "alice smith's iphone roamed"] {
+            assert_eq!(s.sanitize_text(text), format!("{shown} roamed"));
+        }
+
+        // A name to keep is one only a list can tell.
+        let unlisted = s.sanitize_text("Alice Printer is offline");
+        assert!(!unlisted.contains("Alice"), "{unlisted}");
+        assert_eq!(s.sanitize_name("Alice Printer"), "Alice Printer");
+        s.sanitize_name("alice");
         assert_eq!(
-            s.sanitize_text("Alice Smith's iPhone roamed"),
-            format!("{shown} roamed")
+            s.sanitize_text("Alice Printer is offline"),
+            "Alice Printer is offline"
         );
-        assert_eq!(
-            s.sanitize_text("alice-printer is offline"),
-            "alice-printer is offline"
-        );
-        let unseen = s.sanitize_text("alice-tablet is offline");
-        assert!(!unseen.contains("alice"), "{unseen}");
     }
 
     #[test]
-    fn a_network_named_like_its_ssid_shares_the_stand_in() {
+    fn a_word_to_keep_nearby_does_not_show_another_name() {
+        let s = Sanitizer::new(&DemoConfig {
+            redact_names: vec!["alice".into(), "bob".into()],
+            keep_names: vec!["printer".into(), "pixel".into()],
+            ..DemoConfig::default()
+        });
+        s.sanitize_name("alice-printer");
+        for text in [
+            "client=alice-phone,ap=printer-room",
+            r#"{"name":"alice-phone","group":"printer"}"#,
+            "https://portal/alice?from=printer",
+            "alice-phoneがprinterに接続しました",
+            "bob/alice",
+            "alice-printer2 joined",
+        ] {
+            let shown = s.sanitize_text(text);
+            assert!(!shown.contains("alice"), "{shown}");
+        }
+    }
+
+    #[cfg(feature = "tui")]
+    #[test]
+    fn a_network_named_like_a_site_ssid_shares_the_stand_in() {
+        let on = |ssid: &str| {
+            let mut held = (*client("Phone", "", "1c:2d:3e:4f:5a:6b", None)).clone();
+            held.wireless =
+                Some(serde_json::from_value(json!({ "ssid": ssid })).expect("wireless"));
+            Arc::new(held)
+        };
         let s = Sanitizer::new(&DemoConfig::default());
+        s.sanitize_ssid("IoT");
+        assert_eq!(s.sanitize_name("IoT"), "IoT", "a neighbor's SSID");
+
+        assert!(s.learn(&[], &[on("Smith Family WiFi")]));
+        assert!(!s.learn(&[], &[on("Smith Family WiFi")]));
         let ssid = s.sanitize_ssid("Smith Family WiFi");
         assert_eq!(s.sanitize_name("Smith Family WiFi"), ssid);
         assert_eq!(s.sanitize_name("Cameras"), "Cameras");
+
+        let shown = Sanitizer::new(&DemoConfig {
+            show: vec![DemoShow::Ssids],
+            ..DemoConfig::default()
+        });
+        assert!(!shown.learn(&[], &[on("Smith Family WiFi")]));
+        assert_eq!(
+            shown.sanitize_name("Smith Family WiFi"),
+            "Smith Family WiFi"
+        );
+    }
+
+    #[test]
+    fn an_ssid_stand_in_in_text_is_not_mapped_again() {
+        let s = Sanitizer::new(&DemoConfig::default());
+        let (shown, word) = (0..20)
+            .map(|n| s.sanitize_ssid(&format!("office-{n}")))
+            .find_map(|shown| Some((shown.clone(), shown.split_once(' ')?.0.to_owned())))
+            .expect("a stand-in of two words");
+        // Another network goes by a word of that stand-in.
+        assert_ne!(s.sanitize_ssid(&word), word);
+        assert_eq!(s.sanitize_text(&shown), shown);
     }
 
     #[test]

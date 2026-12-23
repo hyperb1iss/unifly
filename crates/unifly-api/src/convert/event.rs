@@ -89,6 +89,7 @@ impl From<SessionAlarm> for Alarm {
             message: a.msg.unwrap_or_default(),
             archived: a.archived.unwrap_or(false),
             device_mac: None,
+            client_mac: None,
             site_id: None,
             ssid,
         }

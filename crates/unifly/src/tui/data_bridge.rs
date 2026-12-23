@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
-use unifly_api::{ConnectionState, Controller, Event, HealthSummary};
+use unifly_api::{Client, ConnectionState, Controller, Event, HealthSummary};
 
 use crate::sanitizer::Sanitizer;
 use crate::tui::action::Action;
@@ -189,55 +189,60 @@ pub async fn spawn_data_bridge(
         };
     }
 
-    // Networks and access points are often named after an SSID, and arrive
-    // first.
-    let learn_ssids = || {
-        if let Some(sanitizer) = &sanitizer {
-            sanitizer.learn_ssids(&controller.wifi_broadcasts_snapshot());
-        }
+    // A network or an access point is often named after an SSID, and a port
+    // after the client on it. Both reach the screens before those do.
+    let learn = |clients: &[Arc<Client>]| {
+        sanitizer
+            .as_ref()
+            .is_some_and(|s| s.learn(&controller.wifi_broadcasts_snapshot(), clients))
     };
-    learn_ssids();
+    learn(clients.current());
 
-    deliveries.send(Action::DevicesUpdated(san_vec!(
-        devices.current(),
-        sanitize_devices
-    )));
-    deliveries.send(Action::ClientsUpdated(san_vec!(
-        clients.current(),
-        sanitize_clients
-    )));
-    deliveries.send(Action::NetworksUpdated(san_vec!(
-        networks.current(),
-        sanitize_networks
-    )));
-    deliveries.send(Action::FirewallPoliciesUpdated(san_vec!(
-        fw_policies.current(),
-        sanitize_firewall_policies
-    )));
-    deliveries.send(Action::FirewallZonesUpdated(san_vec!(
-        fw_zones.current(),
-        sanitize_firewall_zones
-    )));
-    deliveries.send(Action::AclRulesUpdated(san_vec!(
-        acl_rules.current(),
-        sanitize_acl_rules
-    )));
-    deliveries.send(Action::NatPoliciesUpdated(san_vec!(
-        nat_policies.current(),
-        sanitize_nat_policies
-    )));
-    deliveries.send(Action::DnsPoliciesUpdated(san_vec!(
-        dns_policies.current(),
-        sanitize_dns_policies
-    )));
-    deliveries.send(Action::VouchersUpdated(san_vec!(
-        vouchers.current(),
-        sanitize_vouchers
-    )));
-    deliveries.send(Action::WifiBroadcastsUpdated(san_vec!(
-        wifi.current(),
-        sanitize_wifi_broadcasts
-    )));
+    macro_rules! send_lists {
+        () => {
+            deliveries.send(Action::DevicesUpdated(san_vec!(
+                devices.current(),
+                sanitize_devices
+            )));
+            deliveries.send(Action::ClientsUpdated(san_vec!(
+                clients.current(),
+                sanitize_clients
+            )));
+            deliveries.send(Action::NetworksUpdated(san_vec!(
+                networks.current(),
+                sanitize_networks
+            )));
+            deliveries.send(Action::FirewallPoliciesUpdated(san_vec!(
+                fw_policies.current(),
+                sanitize_firewall_policies
+            )));
+            deliveries.send(Action::FirewallZonesUpdated(san_vec!(
+                fw_zones.current(),
+                sanitize_firewall_zones
+            )));
+            deliveries.send(Action::AclRulesUpdated(san_vec!(
+                acl_rules.current(),
+                sanitize_acl_rules
+            )));
+            deliveries.send(Action::NatPoliciesUpdated(san_vec!(
+                nat_policies.current(),
+                sanitize_nat_policies
+            )));
+            deliveries.send(Action::DnsPoliciesUpdated(san_vec!(
+                dns_policies.current(),
+                sanitize_dns_policies
+            )));
+            deliveries.send(Action::VouchersUpdated(san_vec!(
+                vouchers.current(),
+                sanitize_vouchers
+            )));
+            deliveries.send(Action::WifiBroadcastsUpdated(san_vec!(
+                wifi.current(),
+                sanitize_wifi_broadcasts
+            )));
+        };
+    }
+    send_lists!();
 
     // Push initial events from the DataStore snapshot (the broadcast channel
     // fires during connect(), before we subscribe, so those are lost).
@@ -275,11 +280,14 @@ pub async fn spawn_data_bridge(
                 deliveries.send(Action::DevicesUpdated(d));
             }
             Some(c) = clients.changed() => {
-                let c = san_vec!(c, sanitize_clients);
-                deliveries.send(Action::ClientsUpdated(c));
+                if learn(&c) {
+                    send_lists!();
+                } else {
+                    let c = san_vec!(c, sanitize_clients);
+                    deliveries.send(Action::ClientsUpdated(c));
+                }
             }
             Some(n) = networks.changed() => {
-                learn_ssids();
                 let n = san_vec!(n, sanitize_networks);
                 deliveries.send(Action::NetworksUpdated(n));
             }
@@ -308,8 +316,12 @@ pub async fn spawn_data_bridge(
                 deliveries.send(Action::VouchersUpdated(v));
             }
             Some(w) = wifi.changed() => {
-                let w = san_vec!(w, sanitize_wifi_broadcasts);
-                deliveries.send(Action::WifiBroadcastsUpdated(w));
+                if learn(&[]) {
+                    send_lists!();
+                } else {
+                    let w = san_vec!(w, sanitize_wifi_broadcasts);
+                    deliveries.send(Action::WifiBroadcastsUpdated(w));
+                }
             }
             Ok(event) = events.recv() => {
                 let event = match &sanitizer {
@@ -491,44 +503,63 @@ mod tests {
         bridge.await.expect("bridge task");
     }
 
-    /// Devices arrive before the SSIDs that some of them are named after.
+    /// Devices reach the screens before the SSIDs some are named after. A
+    /// name on screen that turns into an SSID later changes there, also in a
+    /// list with nothing else new, as the zones are.
     #[tokio::test]
-    async fn an_access_point_named_like_its_ssid_never_shows_it() {
+    async fn a_record_named_like_an_ssid_never_shows_it() {
         let controller = Controller::demo(unifly_api::DemoFleetOptions::default());
         controller.connect().await.expect("demo");
-        let ssid = controller.devices_snapshot()[0].name.clone();
-        let rename = unifly_api::Command::UpdateWifiBroadcast {
-            id: controller.wifi_broadcasts_snapshot()[0].id.clone(),
-            update: unifly_api::UpdateWifiBroadcastRequest {
-                name: ssid.clone(),
-                ..Default::default()
-            },
+        let rename_ssid = async |name: &str| {
+            let rename = unifly_api::Command::UpdateWifiBroadcast {
+                id: controller.wifi_broadcasts_snapshot()[0].id.clone(),
+                update: unifly_api::UpdateWifiBroadcastRequest {
+                    name: Some(name.to_owned()),
+                    ..Default::default()
+                },
+            };
+            controller.execute(rename).await.expect("rename");
+            controller.full_refresh().await.expect("refresh");
         };
-        controller.execute(rename).await.expect("rename");
-        controller.full_refresh().await.expect("refresh");
+        let device = controller.devices_snapshot()[0].name.clone();
+        let device = device.expect("a named device");
+        let zone = controller.firewall_zones_snapshot()[0].name.clone();
+        rename_ssid(&device).await;
 
         let (deliveries, mut rx) = deliveries();
         let cancel = CancellationToken::new();
         let bridge = tokio::spawn(Box::pin(spawn_data_bridge(
-            controller,
+            controller.clone(),
             deliveries,
             cancel.clone(),
             Some(Arc::new(Sanitizer::new(
                 &crate::config::DemoConfig::default(),
             ))),
         )));
-        loop {
-            let action = tokio::time::timeout(Duration::from_secs(10), rx.recv())
-                .await
-                .expect("the devices arrive")
-                .expect("the bridge is still running");
-            if let Action::DevicesUpdated(devices) = action.inner()
-                && !devices.is_empty()
-            {
-                assert!(devices.iter().all(|device| device.name != ssid));
-                break;
+        let mut zone_shows = async |shown: bool| loop {
+            let action = rx.recv().await.expect("the bridge is still running");
+            match action.inner() {
+                Action::DevicesUpdated(devices) => assert!(
+                    devices
+                        .iter()
+                        .all(|held| held.name.as_ref() != Some(&device))
+                ),
+                Action::FirewallZonesUpdated(zones)
+                    if zones.iter().any(|held| held.name == zone) == shown =>
+                {
+                    break;
+                }
+                _ => {}
             }
-        }
+        };
+        // The demo never stops sending, so the deadline is for all of it.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            zone_shows(true).await;
+            rename_ssid(&zone).await;
+            zone_shows(false).await;
+        })
+        .await
+        .expect("the zones are sent again under their new name");
 
         cancel.cancel();
         bridge.await.expect("bridge task");

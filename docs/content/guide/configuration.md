@@ -259,6 +259,8 @@ redact_names = ["alice", "smith"]  # hide every name that holds one of these wor
 keep_names = ["printer"]           # but keep a name that holds one of these
 ```
 
+A network or an access point with the same name as one of your SSIDs is hidden along with it. One that adds to it, such as `Home WiFi IoT`, is a name like any other, so list a word from it. In event and alarm text, `keep_names` keeps a name that one of the lists shows; any other name with a listed word is hidden.
+
 While `redact_names` is empty, the TUI says at launch that names still show. To show something that is hidden, name it in `show`, for example `show = ["isp", "macs"]`. It takes `ssids`, `macs`, `isp`, and `wan_ips`.
 
 The `redact_ssids`, `redact_macs`, `redact_isp`, and `redact_wan_ips` switches from 0.17 and earlier are no longer read. Those releases wrote most of them into new config files as `false`, so you may have them without having chosen it. You can delete the lines.
