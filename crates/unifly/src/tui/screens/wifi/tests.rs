@@ -802,6 +802,32 @@ fn scores_kept_from_an_earlier_refresh_are_marked() {
 }
 
 #[test]
+fn an_aps_clients_line_up_whatever_their_names_are() {
+    let named = |id, name: &str| {
+        with(&wireless_client(id, AP_A, 80), |client| {
+            client.name = Some(name.to_owned());
+        })
+    };
+    let mut screen = site();
+    screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![
+        named(1, "tv"),
+        named(2, "\u{4F1A}\u{8B70}\u{5BA4}\u{306E}\u{7121}\u{7DDA}"),
+        named(3, "the-projector-in-the-small-meeting-room"),
+    ])));
+    screen.handle_key_input(key(KeyCode::Enter));
+
+    let shown = render_lines(120, 40, |frame, area| screen.render(frame, area));
+    let listed = shown
+        .iter()
+        .skip_while(|line| !line.contains("Clients (3)"));
+    let columns: Vec<usize> = listed
+        .filter_map(|line| line.find("80%").map(|at| line[..at].chars().count()))
+        .collect();
+    assert_eq!(columns.len(), 3, "{shown:#?}");
+    assert!(columns.iter().all(|at| *at == columns[0]), "{shown:#?}");
+}
+
+#[test]
 fn an_ap_says_which_kind_of_nothing_it_has_to_score() {
     let mut screen = WifiScreen::new();
     screen.apply_action(&full_access());

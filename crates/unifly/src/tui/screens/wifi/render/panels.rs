@@ -26,6 +26,7 @@ use crate::tui::theme;
 use crate::tui::widgets::bytes_fmt;
 use crate::tui::widgets::hyperchart::{HeatmapCell, HyperHeatmap};
 use crate::tui::widgets::signal_bars;
+use crate::tui::widgets::wrap::truncate;
 
 /// Rows a panel of `lines` takes with its frame.
 fn framed(lines: usize) -> u16 {
@@ -498,20 +499,17 @@ fn client_lines(
     let names: Vec<String> = clients
         .iter()
         .take(shown)
-        .map(|client| display_client_name(client))
+        .map(|client| truncate(&display_client_name(client), 24))
         .collect();
-    let name_width = names
-        .iter()
-        .map(|name| Span::raw(name.as_str()).width())
-        .max()
-        .unwrap_or(0)
-        .min(24);
+    let cells = |name: &str| Span::raw(name).width();
+    let name_width = names.iter().map(|name| cells(name)).max().unwrap_or(0);
     for (client, name) in clients.iter().zip(names) {
         let wireless = client.wireless.as_ref();
         let signal = wireless.and_then(|wireless| wireless.signal_dbm);
         let health = wireless.and_then(|wireless| wireless.satisfaction);
         lines.push(Line::from(vec![
-            Span::styled(format!("  {name:<name_width$}  "), secondary()),
+            Span::styled(format!("  {name}"), secondary()),
+            Span::raw(" ".repeat(name_width - cells(&name) + 2)),
             signal_bars::signal_span(signal),
             Span::styled(
                 health.map_or_else(String::new, |health| format!("  {health}%")),
