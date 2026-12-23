@@ -457,7 +457,6 @@ impl WifiScreen {
         } else {
             lines.extend(rows.iter().map(|row| Line::from(pair(row).to_vec())));
         }
-        lines.push(Line::from(pair(&("ID", ssid.id.to_string())).to_vec()));
         lines
     }
 }
@@ -511,6 +510,15 @@ fn client_lines(clients: &[std::sync::Arc<unifly_api::Client>], room: usize) -> 
     lines
 }
 
+/// A radio protocol code as the radio list names standards.
+fn standard_name(code: &str) -> String {
+    let amendment = match code {
+        "ng" | "na" => "n",
+        other => other,
+    };
+    format!("802.11{amendment}")
+}
+
 /// A client's live link, from the controller's WiFi experience record.
 fn experience_lines(detail: &serde_json::Value) -> Vec<Line<'static>> {
     let signal = json_i32(detail, &["signal"]);
@@ -519,7 +527,8 @@ fn experience_lines(detail: &serde_json::Value) -> Vec<Line<'static>> {
     let width = json_u64(detail, &["channel_width"]);
     let band = json_string(detail, &["wlan_band", "band"])
         .map_or_else(|| "─".to_string(), |band| band_name(&band));
-    let protocol = json_string(detail, &["radio_protocol"]).unwrap_or_else(|| "─".to_string());
+    let standard = json_string(detail, &["radio_protocol"])
+        .map_or_else(String::new, |code| format!("  {}", standard_name(&code)));
     let experience = json_u64(detail, &["experience", "wifi_experience"]);
     let tx = json_u64(detail, &["link_upload_rate_kbps"]);
     let rx = json_u64(detail, &["link_download_rate_kbps"]);
@@ -553,8 +562,7 @@ fn experience_lines(detail: &serde_json::Value) -> Vec<Line<'static>> {
                 ),
                 secondary(),
             ),
-            Span::styled("  Proto ", muted()),
-            Span::styled(protocol, secondary()),
+            Span::styled(standard, secondary()),
         ]),
         Line::from(vec![
             Span::styled(" TX/RX  ", muted()),

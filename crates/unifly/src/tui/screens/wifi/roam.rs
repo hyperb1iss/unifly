@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 
 use crate::cli::diagnosis::{parameter, roam_millis};
-use crate::cli::event_name::event_name;
+use crate::cli::event_name::{ConnectionChange, connection_change, event_name};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::Value;
 
@@ -14,9 +14,11 @@ pub(super) struct ParsedRoamRow {
     pub at: Option<i64>,
     pub time: String,
     pub event: String,
+    pub change: Option<ConnectionChange>,
     pub from_ap: String,
     pub to_ap: String,
-    pub signal: String,
+    /// In dBm.
+    pub signal: Option<i32>,
     pub radio: String,
 }
 
@@ -49,17 +51,18 @@ fn parse_roam_row(event: &Value, timezone: &TimeZone) -> ParsedRoamRow {
         (None, None) => dash(),
     };
 
+    let key = json_string(event, &["key", "event_type", "eventType", "event"]);
     ParsedRoamRow {
         at,
         time: at
             .and_then(|millis| local_time(millis, timezone))
             .unwrap_or_else(dash),
-        event: json_string(event, &["key", "event_type", "eventType", "event"])
-            .map_or_else(dash, |key| event_name(&key)),
+        change: key.as_deref().and_then(connection_change),
+        event: key.map_or_else(dash, |key| event_name(&key)),
         from_ap: parameter(parameters, &["DEVICE_FROM", "from_ap"]).unwrap_or_else(dash),
         to_ap: parameter(parameters, &["DEVICE_TO", "to_ap", "ap_mac"]).unwrap_or_else(dash),
         signal: parameter(parameters, &["SIGNAL_STRENGTH", "signal"])
-            .map_or_else(dash, |value| format!("{value} dBm")),
+            .and_then(|value| value.parse().ok()),
         radio,
     }
 }
@@ -185,7 +188,7 @@ mod tests {
         let events: Vec<_> = rows.iter().map(|row| row.event.as_str()).collect();
         assert_eq!(events, ["Connected", "Roamed", "Roamed"]);
         assert_eq!(rows[0].radio, "5 GHz · ch 36");
-        assert_eq!(rows[0].signal, "-61 dBm");
+        assert_eq!(rows[0].signal, Some(-61));
     }
 
     #[test]
@@ -196,6 +199,7 @@ mod tests {
         })]);
 
         assert_eq!(rows[0].event, "Roamed");
+        assert_eq!(rows[0].signal, None);
         assert_eq!(rows[0].from_ap, "─");
         assert_eq!(rows[0].to_ap, "ap-roof");
         assert_eq!(rows[0].time, "─");

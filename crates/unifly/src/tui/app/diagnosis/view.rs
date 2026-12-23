@@ -13,6 +13,7 @@ use crate::tui::theme;
 use crate::tui::widgets::bytes_fmt::fmt_uptime;
 use crate::tui::widgets::detail_grid::DetailGrid;
 use crate::tui::widgets::signal_bars::{signal_span, signal_word};
+use crate::tui::widgets::status_indicator::change_mark;
 use crate::tui::widgets::wrap::{wrap, wrap_clamped};
 
 /// How far apart, in seconds, the two logs may stamp the same happening.
@@ -396,10 +397,7 @@ impl<'a> View<'a> {
         let name = event_name(&item.event_type);
         let own = item.client_mac.as_ref() == Some(&self.report.mac);
         let (glyph, color) = match connection_change(&item.event_type) {
-            Some(ConnectionChange::Connected) => ("\u{25CF}", theme::success()),
-            Some(ConnectionChange::Disconnected) => ("\u{25CB}", theme::error()),
-            Some(ConnectionChange::Roamed) => ("\u{2192}", theme::accent_secondary()),
-            Some(ConnectionChange::Removed) => ("\u{2298}", theme::warning()),
+            Some(change) => change_mark(change),
             // The only records of a device rather than a client are the
             // uplink failures that came before a disconnect.
             None if item.client_mac.is_none() => ("\u{25B2}", theme::error()),

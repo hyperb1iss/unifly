@@ -15,6 +15,7 @@ use super::{OverviewPanel, WifiScreen};
 use crate::tui::action::{Access, Action, WifiBand, WifiSortField, WifiSubTab};
 use crate::tui::component::{Component, LIST_HELP};
 use crate::tui::table::render_lines;
+use crate::tui::theme;
 use crate::tui::widgets::click::hint_text;
 
 fn access_point(id: &str, name: &str) -> Arc<Device> {
@@ -877,6 +878,7 @@ fn the_client_detail_reads_either_shape_of_a_neighbors_signal() {
         data: Arc::new(json!({
             "signal": -47,
             "wlan_band": "5g",
+            "radio_protocol": "be",
             "nearest_neighbors": [
                 { "display_name": "ap-courtyard", "channel": 36,
                   "signal": [{ "signal": -67, "signal_type": "AP_AP" }] },
@@ -887,6 +889,7 @@ fn the_client_detail_reads_either_shape_of_a_neighbors_signal() {
     });
 
     let shown = rendered(&screen);
+    assert!(shown.contains("802.11be"), "{shown}");
     let column = |name: &str| {
         let line = shown.lines().find(|line| line.contains(name));
         line.unwrap_or_else(|| panic!("{name} is missing:\n{shown}"))
@@ -1167,6 +1170,48 @@ fn roams_loaded(mac: &str, from_ap: &str) -> Action {
             }
         })]),
     }
+}
+
+#[test]
+fn a_roam_history_colors_only_the_rows_that_are_not_roams() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let mut screen = roaming_screen();
+    let event = |at: i64, event: &str, signal: i32| {
+        json!({
+            "timestamp": 1_760_000_000_000_i64 + at,
+            "key": event,
+            "parameters": { "SIGNAL_STRENGTH": { "name": signal.to_string() } }
+        })
+    };
+    screen.apply_action(&Action::WifiRoamHistoryLoaded {
+        mac: FIRST_MAC.to_owned(),
+        events: Arc::new(vec![
+            event(3, "CLIENT_ROAMED", -44),
+            event(2, "CLIENT_DISCONNECTED_WIRELESS", -82),
+            event(1, "CLIENT_ROAMED", -52),
+        ]),
+    });
+
+    let mut terminal = Terminal::new(TestBackend::new(100, 20)).expect("terminal");
+    terminal
+        .draw(|frame| screen.render(frame, frame.area()))
+        .expect("draw");
+    let buffer = terminal.backend().buffer();
+    let color_of = |word: &str, row_with: &str| {
+        (0..20)
+            .find_map(|y| {
+                let row: String = (0..100).map(|x| buffer[(x, y)].symbol()).collect();
+                let at = row.contains(row_with).then(|| row.find(word)).flatten()?;
+                let x = u16::try_from(row[..at].chars().count()).ok()?;
+                Some(buffer[(x, y)].fg)
+            })
+            .unwrap_or_else(|| panic!("no {word} on a row with {row_with}"))
+    };
+    assert_eq!(color_of("Disconnected", "-82"), theme::error());
+    assert_ne!(color_of("Roamed", "-52"), theme::error());
+    assert_eq!(color_of("Roamed", "-52"), color_of("-52", "-52"));
 }
 
 #[test]
@@ -1683,9 +1728,11 @@ fn a_short_ssid_detail_folds_into_two_columns() {
     screen.handle_key_input(key(KeyCode::Enter));
 
     let shown = rendered_at(&screen, 80, 20);
-    for expected in ["State", "Passphrase", "not shown", "Hotspot", "MLO", "ID"] {
+    for expected in ["State", "Passphrase", "not shown", "Hotspot", "MLO"] {
         assert!(shown.contains(expected), "missing {expected:?}:\n{shown}");
     }
+    let id = screen.selected_ssid().map(|ssid| ssid.id.to_string());
+    assert!(id.is_some_and(|id| !shown.contains(&id)), "{shown}");
     assert!(
         shown
             .lines()

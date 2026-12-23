@@ -13,6 +13,7 @@ use unifly_api::{Device, DeviceState};
 
 use super::panels::{bands_label, busy_color, enabled_label, security_label};
 use super::{health_color, render_notice, state_color, state_label};
+use crate::cli::event_name::ConnectionChange;
 use crate::tui::action::{WifiBand, WifiSortField};
 use crate::tui::screens::wifi::WifiScreen;
 use crate::tui::screens::wifi::ssid_detail::Setting;
@@ -23,6 +24,7 @@ use crate::tui::table::{Sheet, known, marker};
 use crate::tui::theme;
 use crate::tui::widgets::bytes_fmt::{fmt_bits_short, fmt_uptime};
 use crate::tui::widgets::signal_bars::signal_reading;
+use crate::tui::widgets::status_indicator::change_mark;
 
 /// Panel width below which the AP table folds its three band columns into
 /// one compact Channels column.
@@ -448,7 +450,14 @@ impl WifiScreen {
             marked(row == selected, roams[row].time.clone(), Style::default())
         });
         sheet
-            .column("Event", |row| roams[row].event.clone())
+            .column("Event", |row| {
+                let event = Span::raw(roams[row].event.clone());
+                // A roam is the ordinary row here, so it stays quiet.
+                match roams[row].change {
+                    None | Some(ConnectionChange::Roamed) => event,
+                    Some(change) => event.style(Style::default().fg(change_mark(change).1)),
+                }
+            })
             .max(24)
             .shrink_to(8);
         sheet
@@ -460,7 +469,7 @@ impl WifiScreen {
             .max(24)
             .shrink_to(8);
         sheet
-            .column("Signal", |row| roams[row].signal.clone())
+            .column("Signal", |row| known(roams[row].signal.map(signal_reading)))
             .number();
         sheet.column("Radio", |row| roams[row].radio.clone());
 
