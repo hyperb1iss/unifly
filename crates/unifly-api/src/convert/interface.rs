@@ -164,7 +164,8 @@ pub(crate) fn parse_session_ports(ports: &[SessionPortEntry]) -> Vec<Port> {
         .collect()
 }
 
-fn session_radio_freq(band: &str) -> Option<f32> {
+/// The band behind a session radio token, in GHz.
+pub(super) fn session_radio_freq(band: &str) -> Option<f32> {
     match band {
         "ng" => Some(2.4),
         "na" => Some(5.0),

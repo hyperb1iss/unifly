@@ -7,9 +7,12 @@ use crate::model::entity_id::{EntityId, MacAddress};
 use crate::session::models::{SessionClientEntry, SessionUserEntry};
 
 use super::helpers::{parse_ip, parse_ipv6_list, parse_iso, whole_rate};
+use super::interface::session_radio_freq;
 
 // ── Session API ──────────────────────────────────────────────────
 
+/// The band a channel number suggests. 6 GHz numbers its channels from 1
+/// again, so this only stands in where the radio is not reported.
 fn channel_to_frequency(channel: Option<i32>) -> Option<f32> {
     channel.map(|ch| match ch {
         1..=14 => 2.4,
@@ -48,7 +51,11 @@ impl From<SessionClientEntry> for Client {
                 ssid: c.essid.clone(),
                 bssid: c.bssid.as_deref().map(MacAddress::new),
                 channel: c.channel.and_then(|ch| ch.try_into().ok()),
-                frequency_ghz: channel_to_frequency(c.channel),
+                frequency_ghz: c
+                    .radio
+                    .as_deref()
+                    .and_then(session_radio_freq)
+                    .or_else(|| channel_to_frequency(c.channel)),
                 signal_dbm: c.signal.or(c.rssi),
                 noise_dbm: c.noise,
                 satisfaction: c.satisfaction.and_then(|s| s.try_into().ok()),
@@ -257,6 +264,24 @@ mod tests {
         serde_json::from_value::<SessionClientEntry>(entry)
             .expect("session client")
             .into()
+    }
+
+    #[test]
+    fn a_stations_radio_names_its_band_and_the_channel_only_stands_in() {
+        // Channel 5 is a 6 GHz channel as well as a 2.4 GHz one, and 37 to
+        // 177 name channels in both of the upper bands.
+        for (radio, channel, band) in [
+            (Some("6e"), 5, 6.0),
+            (Some("6e"), 37, 6.0),
+            (Some("na"), 36, 5.0),
+            (Some("ng"), 5, 2.4),
+            (Some("new"), 36, 5.0),
+            (None, 5, 2.4),
+        ] {
+            let client = station(&serde_json::json!({ "radio": radio, "channel": channel }));
+            let wireless = client.wireless.expect("wireless");
+            assert_eq!(wireless.frequency_ghz, Some(band), "{radio:?} {channel}");
+        }
     }
 
     #[test]
