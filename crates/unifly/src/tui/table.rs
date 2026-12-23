@@ -9,6 +9,7 @@ mod selection;
 mod sheet;
 
 use std::cell::Cell;
+use std::ops::Range;
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -19,7 +20,7 @@ pub use columns::{Column, plan_columns};
 pub use groups::{day_label, group_row};
 pub use placement::place_detail;
 pub use selection::reselect;
-pub use sheet::{Laid, Sheet, known};
+pub use sheet::{Laid, Rows, Sheet, known};
 
 use crate::tui::theme;
 
@@ -49,6 +50,21 @@ pub fn marker(is_selected: bool) -> Span<'static> {
 pub struct TableScroll(Cell<usize>);
 
 impl TableScroll {
+    /// The rows of `len` that a view of `body` rows shows: from where the
+    /// last frame was, scrolled only as far as `selected` needs, the way
+    /// [`Self::render`] does it.
+    fn window(&self, body: usize, selected: Option<usize>, len: usize) -> Range<usize> {
+        let mut first = self.0.get().min(len.saturating_sub(body));
+        if body == 0 {
+            return first..first;
+        }
+        if let Some(selected) = selected.map(|at| at.min(len.saturating_sub(1))) {
+            first = first.min(selected).max((selected + 1).saturating_sub(body));
+        }
+        self.0.set(first);
+        first..len.min(first + body)
+    }
+
     /// Draw `table`, holding `len` one-line rows under a one-line header,
     /// with the selection in `state`, starting from where the last frame
     /// scrolled to, and keep this frame's scroll position. Returns the

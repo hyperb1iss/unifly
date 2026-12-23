@@ -6,13 +6,17 @@
 //! right, and closes a cut cell with an ellipsis, so every table settles
 //! those the same way.
 
-use ratatui::layout::Constraint;
+use std::cell::RefCell;
+use std::ops::{Deref, Range};
+
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Row, Table};
+use ratatui::widgets::{Cell, Row, Table, TableState};
 
 use super::columns::{Column, plan_columns};
-use super::header_row;
+use super::{TableScroll, header_row};
 use crate::tui::theme;
 use crate::tui::widgets::detail_grid::NONE;
 use crate::tui::widgets::wrap::truncate;
@@ -80,6 +84,45 @@ impl SheetColumn<'_> {
     }
 }
 
+/// The rows of a long table, in the order they are drawn, with how wide
+/// the values of each column turned out to be, so [`Sheet::draw`] measures
+/// them once and not every frame.
+///
+/// The rows cannot be changed in place, so a width never outlives the rows
+/// it was measured on. A cell that also reads something else, such as the
+/// name of a device a row points at, needs a new list when that changes.
+#[derive(Debug)]
+pub struct Rows<T> {
+    rows: Vec<T>,
+    widths: Widths,
+}
+
+/// The widest value of each column, once the column has been drawn.
+type Widths = RefCell<Vec<Option<u16>>>;
+
+impl<T> From<Vec<T>> for Rows<T> {
+    fn from(rows: Vec<T>) -> Self {
+        Self {
+            rows,
+            widths: Widths::default(),
+        }
+    }
+}
+
+impl<T> Default for Rows<T> {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
+
+impl<T> Deref for Rows<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.rows
+    }
+}
+
 /// A table being described.
 pub struct Sheet<'a> {
     rows: usize,
@@ -131,13 +174,47 @@ impl<'a> Sheet<'a> {
         &mut self.columns[at]
     }
 
+    /// Draw the table over `rows`, building only the ones on screen and
+    /// starting from where the last frame scrolled to. The columns are
+    /// sized to every row, so they hold still while the list scrolls. A
+    /// table drawn this way describes the same columns in every frame.
+    /// Returns the state as drawn, whose offset is the first row on screen.
+    pub fn draw<T>(
+        self,
+        frame: &mut Frame,
+        area: Rect,
+        scroll: &TableScroll,
+        rows: &Rows<T>,
+    ) -> TableState {
+        debug_assert_eq!(self.rows, rows.len(), "the sheet describes these rows");
+        let body = usize::from(area.height.saturating_sub(1));
+        let shown = scroll.window(body, self.selected, self.rows);
+        let drawn = TableState::new()
+            .with_offset(shown.start)
+            .with_selected(self.selected);
+        let table = self
+            .lay_out_rows(area.width, shown, &rows.widths)
+            .into_table();
+        frame.render_widget(table, area);
+        drawn
+    }
+
     /// Pick the columns that fit `width`, and size and draw them.
     pub fn lay_out(self, width: u16) -> Laid<'a> {
+        let every_row = 0..self.rows;
+        self.lay_out_rows(width, every_row, &Widths::default())
+    }
+
+    fn lay_out_rows(self, width: u16, shown: Range<usize>, widths: &Widths) -> Laid<'a> {
         let Self {
             rows,
             selected,
             columns,
         } = self;
+        let mut measured = widths.borrow_mut();
+        if measured.len() != columns.len() {
+            *measured = vec![None; columns.len()];
+        }
         let mut drawn: Vec<Option<Drawn<'a>>> = columns.iter().map(|_| None).collect();
         let mut used = 0_u16;
         let mut order: Vec<usize> = (0..columns.len()).collect();
@@ -156,7 +233,7 @@ impl<'a> Sheet<'a> {
             }
             let cells: Vec<Drawn<'a>> = group
                 .iter()
-                .map(|at| Drawn::new(&columns[*at], rows))
+                .map(|at| Drawn::new(&columns[*at], rows, &shown, &mut measured[*at]))
                 .collect();
             let needs = used_with(&mut cells.iter().map(|cells| cells.plan.want()));
             if optional && needs > width {
@@ -168,16 +245,16 @@ impl<'a> Sheet<'a> {
             }
         }
 
-        let shown: Vec<Drawn<'a>> = drawn.into_iter().flatten().collect();
-        let plan: Vec<Column> = shown.iter().map(|column| column.plan).collect();
+        let drawn: Vec<Drawn<'a>> = drawn.into_iter().flatten().collect();
+        let plan: Vec<Column> = drawn.iter().map(|column| column.plan).collect();
         // The cursor keeps the first column off the left border; a table
         // with a cell to spare keeps the last one off the right.
         let wanted = plan.iter().map(|column| column.want().saturating_add(1));
         let margin = u16::from(wanted.fold(0, u16::saturating_add) <= width);
         let widths = plan_columns(&plan, width - margin);
-        let mut body: Vec<Vec<Cell<'a>>> = (0..rows).map(|_| Vec::new()).collect();
+        let mut body: Vec<Vec<Cell<'a>>> = shown.clone().map(|_| Vec::new()).collect();
         let mut headers = Vec::new();
-        for (column, room) in shown.into_iter().zip(&widths) {
+        for (column, room) in drawn.into_iter().zip(&widths) {
             let want = column.plan.want();
             let room = match room {
                 Constraint::Length(room) => (*room).min(want),
@@ -199,8 +276,8 @@ impl<'a> Sheet<'a> {
 
         let rows = body
             .into_iter()
-            .enumerate()
-            .map(|(index, cells)| Row::new(cells).style(theme::row_style(selected == Some(index))))
+            .zip(shown)
+            .map(|(cells, index)| Row::new(cells).style(theme::row_style(selected == Some(index))))
             .collect();
         Laid {
             header: header_row(headers),
@@ -210,7 +287,7 @@ impl<'a> Sheet<'a> {
     }
 }
 
-/// A column with its cells drawn and its width request known.
+/// A column with the cells that show drawn and its width request known.
 struct Drawn<'a> {
     header: String,
     number: bool,
@@ -219,12 +296,25 @@ struct Drawn<'a> {
 }
 
 impl<'a> Drawn<'a> {
-    fn new(column: &SheetColumn<'a>, rows: usize) -> Self {
-        let cells: Vec<Line<'a>> = (0..rows).map(|row| (column.cell)(row)).collect();
-        let widest = cells
-            .iter()
-            .map(line_width)
-            .fold(text_width(&column.header), u16::max);
+    /// Draw the rows in `shown`. The first time, when `measured` has no
+    /// width yet, it takes drawing all `rows` to find the widest.
+    fn new(
+        column: &SheetColumn<'a>,
+        rows: usize,
+        shown: &Range<usize>,
+        measured: &mut Option<u16>,
+    ) -> Self {
+        let draw = |rows: Range<usize>| rows.map(|row| (column.cell)(row)).collect();
+        let (cells, values): (Vec<Line<'a>>, u16) = if let Some(values) = *measured {
+            (draw(shown.clone()), values)
+        } else {
+            let mut every: Vec<Line<'a>> = draw(0..rows);
+            let values = every.iter().map(line_width).max().unwrap_or(0);
+            every.truncate(shown.end);
+            (every.split_off(shown.start.min(every.len())), values)
+        };
+        *measured = Some(values);
+        let widest = values.max(text_width(&column.header));
         let mut plan = Column::fixed(widest.min(column.max).max(column.at_least));
         if let Some(floor) = column.floor {
             plan = plan.shrink_to(floor);
@@ -283,12 +373,15 @@ pub fn known<T: Into<Line<'static>>>(value: Option<T>) -> Line<'static> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
+    use pretty_assertions::assert_eq;
     use ratatui::text::Line;
+    use ratatui::widgets::TableState;
 
-    use super::Sheet;
-    use crate::tui::table::render_lines;
+    use super::{Rows, Sheet};
+    use crate::tui::table::{TableScroll, marker, render_lines};
+    use crate::tui::widgets::click::{Click, HitMap, left_click};
 
     const NAMES: [&str; 2] = ["ap-atrium", "a-long-name-for-a-switch"];
     const CLIENTS: [&str; 2] = ["7", "142"];
@@ -383,5 +476,137 @@ mod tests {
         assert!(!one_fits.contains("TX"), "{one_fits}");
         let both = header(38);
         assert!(both.contains("TX") && both.contains("RX"), "{both}");
+    }
+
+    /// A list of names with the cursor on `selected`.
+    fn listing(names: &Rows<String>, selected: usize) -> Sheet<'_> {
+        let mut sheet = Sheet::new(names.len(), Some(selected));
+        sheet.column(" Name", move |row| {
+            Line::from(vec![
+                marker(row == selected),
+                names[row].as_str().to_owned().into(),
+            ])
+        });
+        sheet.column("Row", |row| row.to_string()).number();
+        sheet
+    }
+
+    fn numbered(count: usize) -> Rows<String> {
+        let names: Vec<String> = (0..count).map(|row| format!("client-{row}")).collect();
+        names.into()
+    }
+
+    #[test]
+    fn drawing_the_rows_on_screen_looks_like_drawing_them_all() {
+        for count in [0, 1, 2, 3, 12] {
+            let rows = numbered(count);
+            let (by_window, whole) = (TableScroll::default(), TableScroll::default());
+            // Down the list and back up at every height, short ones too.
+            let walk: Vec<usize> = (0..count).chain((0..count).rev()).collect();
+            for height in (0..=6).chain([14, 2, 0, 5]) {
+                for selected in &walk {
+                    let mut offsets = (0, 0);
+                    let drawn = render_lines(30, height, |frame, area| {
+                        let sheet = listing(&rows, *selected);
+                        offsets.0 = sheet.draw(frame, area, &by_window, &rows).offset();
+                    });
+                    let expected = render_lines(30, height, |frame, area| {
+                        let table = listing(&rows, *selected).lay_out(area.width).into_table();
+                        let state = TableState::new().with_selected(Some(*selected));
+                        offsets.1 = whole.render(frame, table, area, &state, count).offset();
+                    });
+                    assert_eq!(drawn, expected, "row {selected} of {count} in {height}");
+                    if height > 1 {
+                        assert_eq!(offsets.0, offsets.1, "row {selected} of {count}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_selected_row_is_on_screen_and_takes_its_click_at_every_height() {
+        let rows = numbered(40);
+        let scroll = TableScroll::default();
+        for selected in [0, 39, 20, 21, 5, 38] {
+            // Two rows hold the header and the selected one. With fewer
+            // there is no row to show, and the scroll waits for more.
+            for height in [0, 1, 2, 3, 4, 10, 1, 0, 3, 2] {
+                let hits = RefCell::new(HitMap::default());
+                let drawn = render_lines(30, height, |frame, area| {
+                    let state = listing(&rows, selected).draw(frame, area, &scroll, &rows);
+                    hits.borrow_mut().push_table_rows(area, &state, rows.len());
+                });
+                let marked = drawn.iter().position(|row| row.starts_with('\u{25B8}'));
+                if height < 2 {
+                    assert_eq!(marked, None, "{drawn:#?}");
+                    continue;
+                }
+                let at = marked.unwrap_or_else(|| panic!("row {selected} in {height}: {drawn:#?}"));
+                assert!(
+                    drawn[at].contains(&format!("client-{selected} ")),
+                    "{drawn:#?}"
+                );
+                let click = left_click(3, u16::try_from(at).expect("a row on screen"));
+                let hit = hits.borrow().clicked(click);
+                assert!(
+                    matches!(hit, Some(Click::Row(row)) if row == selected),
+                    "row {selected} in {height}: {hit:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_list_is_measured_once_and_its_columns_hold_still() {
+        let mut names: Vec<String> = (0..500).map(|row| format!("c{row}")).collect();
+        names[400] = "the-widest-name-of-them-all".to_owned();
+        let rows = Rows::from(names);
+        let scroll = TableScroll::default();
+        let drawn = Cell::new(0);
+        let frame = |selected: usize| {
+            drawn.set(0);
+            let lines = render_lines(60, 11, |frame, area| {
+                let mut sheet = Sheet::new(rows.len(), Some(selected));
+                sheet.column("Name", |row| {
+                    drawn.set(drawn.get() + 1);
+                    rows[row].clone()
+                });
+                sheet.column("Row", |row| row.to_string());
+                sheet.draw(frame, area, &scroll, &rows);
+            });
+            lines[0].find("Row").expect("the second column")
+        };
+        let place = frame(0);
+        assert!(place > 27, "sized to a name that is off screen: {place}");
+        for selected in [1, 40, 400, 499] {
+            assert_eq!(frame(selected), place, "row {selected}");
+            assert_eq!(drawn.get(), 10, "only the rows on screen are drawn");
+        }
+    }
+
+    #[test]
+    fn rows_that_change_are_measured_again() {
+        let scroll = TableScroll::default();
+        let frame = |rows: &Rows<String>| {
+            render_lines(60, 4, |frame, area| {
+                listing(rows, 0).draw(frame, area, &scroll, rows);
+            })
+        };
+        let place = |lines: &[String]| lines[0].find("Row").expect("the second column");
+        let named =
+            |names: &[&str]| Rows::from(names.iter().map(|&n| n.to_owned()).collect::<Vec<_>>());
+
+        let all = named(&["ap", "an-access-point-with-a-long-name"]);
+        let wide = place(&frame(&all));
+        // A filter that leaves the short one gives the width back, and one
+        // that lets a longer name in makes room for all of it.
+        let short = named(&["ap"]);
+        assert!(place(&frame(&short)) < wide);
+        let longest = "an-access-point-with-a-very-long-name-indeed";
+        let longer = frame(&named(&["ap", longest]));
+        assert!(place(&longer) > wide, "{longer:#?}");
+        assert!(longer[2].contains(longest), "{longer:#?}");
+        assert_eq!(place(&frame(&all)), wide);
     }
 }
