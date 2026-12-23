@@ -436,6 +436,8 @@ pub enum Action {
     ShowDevice(EntityId),
     /// Switch to the Clients screen with this client's detail open.
     ShowClient(EntityId),
+    /// Switch to the Events screen's Alarms view, on this alarm if given.
+    ShowAlarms(Option<EntityId>),
     /// Inspect a site-scoped MAC without changing the current screen.
     DiagnoseClient(unifly_api::MacAddress),
     /// Press a key as if it were typed, for a tapped key hint.
@@ -453,8 +455,6 @@ pub enum Action {
     ShowSsid(EntityId),
     /// Select this row of a Firewall sub-tab, with its detail open.
     ShowFirewallRule(FirewallSubTab, EntityId),
-    /// Show the alarms on the Events screen.
-    ShowAlarms,
 
     /// Copy what the selection offers: its first value, or the one after.
     CopySelection(usize),

@@ -293,9 +293,9 @@ impl App {
             // screen the user is on.
             Target::Device(id) => return self.process_action(&Action::ShowDevice(id)),
             Target::Client(id) => return self.process_action(&Action::ShowClient(id)),
+            Target::Alarms => return self.process_action(&Action::ShowAlarms(None)),
             Target::FirewallTab(tab) => (ScreenId::Firewall, Action::FirewallSubTab(tab)),
             Target::WifiTab(tab) => (ScreenId::Wifi, Action::WifiSubTab(tab)),
-            Target::Alarms => (ScreenId::Events, Action::ShowAlarms),
             Target::Network(id) => (ScreenId::Networks, Action::ShowNetwork(id)),
             Target::Ssid(id) => (ScreenId::Wifi, Action::ShowSsid(id)),
             Target::Rule(tab, id) => (ScreenId::Firewall, Action::ShowFirewallRule(tab, id)),

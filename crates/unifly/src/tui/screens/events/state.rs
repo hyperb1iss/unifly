@@ -248,9 +248,7 @@ impl EventsScreen {
                 }
             }
             Action::ToggleEventPause => self.toggle_pause(),
-            Action::ShowAlarms if self.view == super::View::Feed => {
-                return Some(self.toggle_alarms());
-            }
+            Action::ShowAlarms(alarm) => return Some(self.show_alarms(alarm.as_ref())),
             Action::AlarmsLoaded(alarms) => self.alarms.loaded(alarms),
             Action::AlarmsFailed(message) => self.alarms.failed(message),
             Action::SearchInput(query) => {

@@ -429,6 +429,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn showing_alarms_opens_them_on_the_events_screen() {
+        let mut app = demo_app().await;
+        app.active_screen = ScreenId::Dashboard;
+        app.process_action(&Action::Connected).expect("connected");
+        app.process_action(&Action::AccessUpdated(FULL_ACCESS))
+            .expect("access");
+        app.process_action(&Action::ShowAlarms(None)).expect("show");
+
+        assert_eq!(app.active_screen, ScreenId::Events);
+        assert_eq!(app.previous_screen, Some(ScreenId::Dashboard));
+        pump(&mut app, |action| matches!(action, Action::AlarmsLoaded(_))).await;
+    }
+
+    #[tokio::test]
     async fn archives_started_back_to_back_both_leave_the_list() {
         let mut app = demo_app().await;
         app.process_action(&Action::Connected).expect("connected");

@@ -1475,6 +1475,30 @@ fn the_alarm_cursor_stays_on_its_alarm_when_the_list_changes() {
 }
 
 #[test]
+fn an_alarm_opened_from_elsewhere_is_under_the_cursor() {
+    let mut screen = with_alarms();
+    let cursor_row = |screen: &EventsScreen| {
+        let rows = draw(screen);
+        let row = rows.iter().find(|row| row.contains('\u{25B8}'));
+        row.cloned().unwrap_or_default()
+    };
+    for (alarm, shown) in [
+        (Some("alarm-old"), "ap-dock lost contact"),
+        // One that has been archived since leaves the newest selected, and
+        // the view already being open does not close it.
+        (Some("alarm-done"), "sw-core port 12 lost PoE"),
+        (None, "sw-core port 12 lost PoE"),
+    ] {
+        let read = screen
+            .update(&Action::ShowAlarms(alarm.map(Into::into)))
+            .expect("show");
+        assert!(matches!(read, Some(Action::RequestAlarms)), "{read:?}");
+        let row = cursor_row(&screen);
+        assert!(row.contains(shown), "{alarm:?}: {row}");
+    }
+}
+
+#[test]
 fn enter_opens_the_device_an_alarm_names() {
     let mut screen = with_alarms();
     let core = device("dev-core", "aa:bb:cc:dd:ee:01", "sw-core");

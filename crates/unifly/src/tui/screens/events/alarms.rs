@@ -10,8 +10,8 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use unifly_api::Command;
 use unifly_api::model::Alarm;
+use unifly_api::{Command, EntityId};
 
 use super::render::{category_label, clip, severity_color, severity_label};
 use super::{EventsScreen, View};
@@ -130,6 +130,19 @@ impl EventsScreen {
             return Action::Invalidate;
         }
         self.view = View::Alarms;
+        self.reload_alarms()
+    }
+
+    /// Open the Alarms view with the cursor on `alarm`, or on the newest
+    /// when it is not given or no longer listed.
+    pub(super) fn show_alarms(&mut self, alarm: Option<&EntityId>) -> Action {
+        self.view = View::Alarms;
+        self.alarms.cursor = alarm
+            .and_then(|id| {
+                let active = self.alarms.active();
+                active.iter().position(|listed| listed.id == *id)
+            })
+            .unwrap_or(0);
         self.reload_alarms()
     }
 

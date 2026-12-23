@@ -61,6 +61,10 @@ impl App {
             Action::Refresh => self.refresh_now(),
             Action::ShowDevice(_) => self.show_entity(ScreenId::Devices, action)?,
             Action::ShowClient(_) => self.show_entity(ScreenId::Clients, action)?,
+            Action::ShowAlarms(_) => {
+                self.switch_screen(ScreenId::Events)?;
+                self.forward_to_screen(ScreenId::Events, action)?;
+            }
             Action::DiagnoseClient(mac) => self.diagnose_client(mac),
             Action::TogglePalette => self.toggle_palette(),
             Action::CopySelection(index) => self.copy_selection(*index),
