@@ -434,6 +434,15 @@ fits, and `number()` aligns values on the right. `table::place_detail`
 puts an open detail beside the list from 140 columns and under it below
 that. Do not place a detail by hand.
 
+**Dialogs** draw through `widgets/modal.rs`, which owns the frame, the
+size, and the key line, so a new one looks and closes like the rest.
+
+**Needs attention** (`screens/dashboard/attention.rs`) turns data the
+Dashboard already holds into rows, one per problem. A new check goes
+there, with a `Topic` that keeps the cursor on it across refreshes. Every
+source a check reads must also count in `coverage()`, because `All clear`
+may show only when everything was read.
+
 **Writes** never touch the Controller from a screen. A screen returns
 an action and the App runs it:
 
@@ -444,10 +453,9 @@ an action and the App runs it:
 - `Action::ShowConfirm(ConfirmRequest)` asks first. The request carries
   the prompt, a `detail` line saying what yes costs, and the action to
   dispatch on yes. `open_confirm` never replaces a pending confirm and
-  never opens over a prompt, the search bar, or the diagnosis panel: a
-  confirm that arrives
-  late, from background work, is dropped with a toast to press the key
-  again.
+  never opens over a prompt, the search bar, or the diagnosis view: a
+  confirm that arrives late, from background work, is dropped with a
+  toast to press the key again.
 - `Action::OpenPrompt(PromptRequest)` asks for one value. The answer
   comes back to the asking screen as `Action::PromptSubmitted`; the
   screen remembers what it asked for, and reopens the prompt with a
