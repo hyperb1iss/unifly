@@ -731,8 +731,7 @@ mod tests {
         let (mut app, sanitizer) = sanitized_app(demo, &[&client_name]);
 
         // The WiFi detail payload is what the WiFi screen's panel draws.
-        let ip = client.ip.map(|ip| ip.to_string()).unwrap_or_default();
-        app.process_action(&Action::RequestWifiClientDetail(ip))
+        app.process_action(&Action::RequestWifiClientDetail(client.id.clone()))
             .expect("detail request");
         let loaded = next_wifi_answer(&mut app).await;
         let Action::WifiClientDetailLoaded { data, .. } = loaded else {

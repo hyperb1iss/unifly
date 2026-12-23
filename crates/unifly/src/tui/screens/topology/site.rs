@@ -7,11 +7,18 @@
 //! usable uplink is a stray: it is kept apart instead of being guessed
 //! under the gateway.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use unifly_api::{Client, Device, DeviceState, DeviceType, EntityId, PortState, UplinkMedium};
+use unifly_api::{
+    Client, ClientType, Device, DeviceState, DeviceType, EntityId, MacAddress, PortState,
+    UplinkMedium,
+};
 
+use super::face::Level;
+use super::layout::{Map, lay_out};
+use super::panel;
 use crate::tui::search::address_matches;
 
 /// How a device reaches its parent.
@@ -36,6 +43,13 @@ pub(super) struct Site {
     pub strays: Vec<usize>,
     /// Client list positions by the device each client attaches to.
     attached: Vec<Vec<usize>>,
+    /// Whether some connected client is on no device known here, so a
+    /// device that shows none may still have it.
+    unplaced: bool,
+    /// Columns the widest client on any device takes in the panel.
+    pub client_width: usize,
+    /// The maps of this very site drawn so far, by level and width.
+    maps: RefCell<Vec<(Level, i32, Arc<Map>)>>,
 }
 
 impl Site {
@@ -75,6 +89,7 @@ impl Site {
     fn attach_clients(&mut self) {
         let (by_mac, by_id) = lookups(&self.devices);
         let mut attached = vec![Vec::new(); self.devices.len()];
+        let (mut unplaced, mut client_width) = (false, 1);
         for (index, client) in self.clients.iter().enumerate() {
             let bssid = || client.wireless.as_ref()?.bssid.as_ref();
             let device = match (&client.uplink_device_mac, &client.uplink_device_id) {
@@ -84,6 +99,12 @@ impl Site {
             };
             if let Some(device) = device {
                 attached[*device].push(index);
+                client_width = client_width.max(panel::client_width(client));
+            } else {
+                // A VPN client is on no device, and neither is a blocked
+                // one the controller only remembers.
+                let remote = [ClientType::Vpn, ClientType::Teleport];
+                unplaced |= !remote.contains(&client.client_type) && !client.blocked;
             }
         }
         for list in &mut attached {
@@ -93,6 +114,22 @@ impl Site {
             });
         }
         self.attached = attached;
+        self.unplaced = unplaced;
+        self.client_width = client_width;
+        self.maps.get_mut().clear();
+    }
+
+    /// The map at `level` in at most `columns` columns. It is laid out once
+    /// and lasts until the site changes or the map gets another width.
+    pub(super) fn map(&self, level: Level, columns: i32) -> Arc<Map> {
+        let mut maps = self.maps.borrow_mut();
+        maps.retain(|(_, width, _)| *width == columns);
+        if let Some((.., map)) = maps.iter().find(|(at, ..)| *at == level) {
+            return Arc::clone(map);
+        }
+        let map = Arc::new(lay_out(self, level, columns));
+        maps.push((level, columns, Arc::clone(&map)));
+        map
     }
 
     pub(super) fn uplink(&self, index: usize) -> Option<(usize, LinkKind)> {
@@ -123,7 +160,7 @@ impl Site {
         self.attached.iter().map(Vec::len).max().unwrap_or(0)
     }
 
-    /// The devices a lowercased `query` names, by name, model, or address.
+    /// The devices a lowercased `query` names, by name, model, IP, or MAC.
     /// Where it names none, the ones serving a client it does, which is how
     /// to see where a client is connected.
     pub(super) fn find(&self, query: &str) -> Found {
@@ -133,26 +170,36 @@ impl Site {
                 || given(device.model.as_ref())
                     .is_some_and(|model| model.to_lowercase().contains(query))
                 || address_matches(device.addresses(), query)
+                || mac_matches(&device.mac, query)
         };
         let serves = |index: &usize| {
             self.clients_of(*index)
                 .any(|client| client_matches(client, query))
         };
         let devices: Vec<usize> = (0..self.devices.len()).filter(named).collect();
-        let by_client = devices.is_empty();
-        Found {
-            devices: if by_client {
-                (0..self.devices.len()).filter(serves).collect()
-            } else {
-                devices
-            },
-            by_client,
+        if !devices.is_empty() {
+            return Found {
+                devices,
+                by_client: false,
+            };
         }
+        let devices: Vec<usize> = (0..self.devices.len()).filter(serves).collect();
+        Found {
+            by_client: !devices.is_empty(),
+            devices,
+        }
+    }
+
+    /// Clients on a device and on every device under it.
+    fn clients_below(&self, index: usize) -> usize {
+        let below = self.children(index).iter();
+        self.attached[index].len() + below.map(|child| self.clients_below(*child)).sum::<usize>()
     }
 
     /// How many clients a device serves: the controller's own count, else
     /// the ones the client list places on it. A gateway carries every
-    /// client under it. `None` when neither source says.
+    /// client under it. `None` when neither source says, or when a client
+    /// the list does not place could make the count wrong.
     pub(super) fn client_count(&self, index: usize) -> Option<usize> {
         let device = self.devices.get(index)?;
         if let Some(count) = device.client_count {
@@ -162,15 +209,17 @@ impl Site {
             return None;
         }
         if device.device_type != DeviceType::Gateway {
-            return Some(self.attached[index].len());
+            let count = self.attached[index].len();
+            return (count > 0 || !self.unplaced).then_some(count);
         }
-        let mut count = 0;
-        let mut branch = vec![index];
-        while let Some(at) = branch.pop() {
-            count += self.attached[at].len();
-            branch.extend(self.children(at));
-        }
-        Some(count)
+        // A device with no known uplink may hang under the gateway too.
+        let stray = self.strays.iter().any(|each| self.clients_below(*each) > 0);
+        (!stray && !self.unplaced).then(|| self.clients_below(index))
+    }
+
+    /// Whether the client list has anyone on it.
+    pub(super) fn has_clients(&self) -> bool {
+        !self.clients.is_empty()
     }
 
     /// Clients on the whole site, once anything has reported them.
@@ -302,9 +351,18 @@ pub(super) fn client_name(client: &Client) -> String {
         .map_or_else(|| client.mac.to_string(), str::to_owned)
 }
 
-/// Whether a lowercased `query` names a client, by name or address.
+/// Whether a lowercased `query` names a client, by name, IP, or MAC.
 pub(super) fn client_matches(client: &Client, query: &str) -> bool {
-    client_name(client).to_lowercase().contains(query) || address_matches(client.addresses(), query)
+    client_name(client).to_lowercase().contains(query)
+        || address_matches(client.addresses(), query)
+        || mac_matches(&client.mac, query)
+}
+
+/// Whether a lowercased `query` is part of a MAC. The start of a name is
+/// often a hex pair as well, and most sites hold every pair somewhere, so
+/// it takes more than one.
+fn mac_matches(mac: &MacAddress, query: &str) -> bool {
+    query.len() > 2 && mac.as_str().contains(query)
 }
 
 pub(super) fn kind_label(device_type: DeviceType) -> &'static str {

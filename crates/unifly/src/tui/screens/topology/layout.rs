@@ -8,7 +8,7 @@
 
 use ratatui::text::Span;
 
-use super::face::{FaceRow, Level, face};
+use super::face::{Level, face_size};
 use super::site::{LinkKind, Site};
 
 /// Columns between neighboring subtrees.
@@ -28,13 +28,13 @@ pub(super) fn cells(count: usize) -> i32 {
 /// A cell position on the map: columns across, then rows down.
 pub(super) type Cell = (i32, i32);
 
-/// One device on the map.
+/// Where one device is on the map. What it shows there is drawn anew every
+/// frame, in the colors of the theme.
 pub(super) struct Node {
     pub x: i32,
     pub y: i32,
     pub width: i32,
     pub height: i32,
-    pub rows: Vec<FaceRow>,
 }
 
 impl Node {
@@ -98,22 +98,20 @@ fn level_gap(level: Level) -> i32 {
 }
 
 /// Lay the site out at `level` in at most `columns` columns.
-pub(super) fn lay_out(site: &Site, level: Level, selected: Option<usize>, columns: i32) -> Map {
+pub(super) fn lay_out(site: &Site, level: Level, columns: i32) -> Map {
     let nodes = (0..site.devices.len())
         .map(|index| {
-            let rows = face(site, index, level, selected == Some(index));
-            let text = rows.iter().map(FaceRow::width).max().map_or(0, cells);
+            let (text, rows) = face_size(site, index, level);
             let (width, border) = if level.boxed() {
-                ((text + BOX_EDGES).max(BOX_MIN), 2)
+                ((cells(text) + BOX_EDGES).max(BOX_MIN), 2)
             } else {
-                (text, 0)
+                (cells(text), 0)
             };
             Node {
                 x: 0,
                 y: 0,
                 width,
-                height: cells(rows.len()) + border,
-                rows,
+                height: cells(rows) + border,
             }
         })
         .collect::<Vec<_>>();

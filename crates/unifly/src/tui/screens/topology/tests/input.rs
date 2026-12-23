@@ -278,6 +278,35 @@ fn a_tap_selects_a_device_and_a_second_tap_opens_it() {
 }
 
 #[test]
+fn a_refresh_during_a_tap_cannot_change_what_it_lands_on() {
+    let refresh = |screen: &mut TopologyScreen, devices: Vec<Arc<Device>>| {
+        screen.apply_action(&Action::DevicesUpdated(Arc::new(devices)));
+    };
+    let down = |(column, row)| mouse(MouseEventKind::Down(MouseButton::Left), column, row);
+
+    // The device under the finger leaves the site before it lifts.
+    let mut screen = at(Level::Compact, "core", screen_with(harbor()));
+    let (column, row) = place(&screen, "edge");
+    screen.handle_mouse_input(down((column, row)));
+    let mut devices = harbor();
+    devices.retain(|device| device.name.as_deref() != Some("edge"));
+    refresh(&mut screen, devices);
+    let action = release(&mut screen, column, row);
+    assert!(action.is_none(), "{action:?}");
+    assert_eq!(selected(&screen), "core");
+
+    // The list comes back in another order, before the press and again
+    // before the release, with no frame drawn in between.
+    let mut screen = at(Level::Compact, "core", screen_with(harbor()));
+    let (column, row) = place(&screen, "ap-hall");
+    refresh(&mut screen, harbor().into_iter().rev().collect());
+    screen.handle_mouse_input(down((column, row)));
+    refresh(&mut screen, harbor());
+    release(&mut screen, column, row);
+    assert_eq!(selected(&screen), "ap-hall");
+}
+
+#[test]
 fn a_cursor_whose_device_leaves_the_site_goes_with_it() {
     let mut screen = at(Level::Compact, "ap-hall", screen_with(harbor()));
     let mut devices = harbor();
@@ -296,7 +325,8 @@ fn another_controller_starts_from_a_clean_map() {
     screen.apply_action(&Action::SearchInput("ap".into()));
     screen.apply_action(&Action::ControllerChanged);
     assert!(screen.site.devices.is_empty() && screen.selected.is_none());
-    assert!(screen.level.is_none() && screen.query.is_empty() && !screen.clients_open);
+    assert!(screen.level.is_none() && screen.query.is_empty());
+    assert_eq!(screen.clients, ClientList::Closed);
     assert!(screen.focused());
 }
 
@@ -341,6 +371,60 @@ fn searching_for_a_client_goes_to_the_device_it_is_on() {
 
     screen.apply_action(&Action::CloseSearch);
     assert!(!draw(&screen, 80, 40).join("\n").contains("printer"));
+}
+
+#[test]
+fn a_mac_finds_its_device_or_the_one_its_client_is_on() {
+    let clients = vec![wired(9, "printer", 3)];
+    let mut screen = with_clients(at(Level::Compact, "", screen_with(harbor())), clients);
+    draw(&screen, 100, 40);
+    screen.apply_action(&Action::SearchInput(mac(4).to_uppercase()));
+    assert_eq!(selected(&screen), "ap-hall");
+    let title = draw(&screen, 100, 40)[0].clone();
+    assert!(title.contains("1 match"), "{title}");
+
+    screen.apply_action(&Action::SearchInput("82:8b:02:66:7c:09".into()));
+    assert_eq!(selected(&screen), "edge");
+    let text = draw(&screen, 100, 40).join("\n");
+    assert!(text.contains("client on 1 device"), "{text}");
+    assert!(text.contains("printer"), "{text}");
+
+    // Two letters of a name are not a piece of every address.
+    screen.apply_action(&Action::SearchInput("ee".into()));
+    let title = draw(&screen, 100, 40)[0].clone();
+    assert!(title.contains("no match"), "{title}");
+}
+
+#[test]
+fn the_client_list_a_search_opened_closes_with_its_key() {
+    let clients = vec![wired(9, "printer", 3), wired(10, "desk", 3)];
+    let mut screen = with_clients(at(Level::Compact, "", screen_with(harbor())), clients);
+    let listed = |screen: &TopologyScreen| draw(screen, 100, 40).join("\n").contains("desk");
+    let label = |screen: &TopologyScreen| {
+        let hints = hint_text(&screen.status_hints());
+        if hints.contains("c hide clients") {
+            "hide"
+        } else {
+            "show"
+        }
+    };
+    draw(&screen, 100, 40);
+
+    screen.apply_action(&Action::SearchInput("print".into()));
+    for (key, shown) in [("", true), ("c", false), ("c", true), ("c", false)] {
+        press_all(&mut screen, key);
+        assert_eq!(listed(&screen), shown, "after {key:?}");
+        assert_eq!(label(&screen), if shown { "hide" } else { "show" });
+    }
+
+    // A search that finds nothing has no client to show.
+    screen.apply_action(&Action::SearchInput("printers".into()));
+    assert!(!listed(&screen));
+    // A list opened by hand is not the search's to close.
+    press_all(&mut screen, "c");
+    screen.apply_action(&Action::SearchInput("print".into()));
+    screen.apply_action(&Action::CloseSearch);
+    assert!(listed(&screen));
 }
 
 #[test]

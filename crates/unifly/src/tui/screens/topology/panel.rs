@@ -8,15 +8,13 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use unifly_api::{Client, Device, DeviceState, DeviceType};
+use unifly_api::{Client, ClientType, Device, DeviceState, DeviceType};
 
-use super::TopologyScreen;
 use super::face::{cell_width, fit_cells, speed_label, state_style, traffic};
 use super::site::{LinkKind, client_matches, client_name, full_name, kind_label, trouble};
-use crate::tui::action::Action;
+use super::{Target, TopologyScreen};
 use crate::tui::theme;
 use crate::tui::widgets::bytes_fmt::{fmt_rate, fmt_uptime};
-use crate::tui::widgets::click::Click;
 use crate::tui::widgets::status_indicator::status_span;
 
 /// Width from which one row holds a device's facts; below it they take two.
@@ -72,26 +70,32 @@ fn flow(facts: Vec<Fact>, width: usize, rows: usize) -> Vec<Line<'static>> {
 }
 
 /// How a client is connected: its signal, or the port it is plugged into.
+/// Neither is always reported, and then its type says what is known.
 fn client_link(client: &Client) -> Span<'static> {
-    let quiet = Style::default().fg(theme::text_muted());
-    if let Some(wireless) = &client.wireless {
-        return wireless.signal_dbm.map_or_else(
-            || Span::styled("WiFi", quiet),
-            |dbm| {
-                let color = match dbm {
-                    -49.. => theme::success(),
-                    -69.. => theme::accent_secondary(),
-                    -79.. => theme::warning(),
-                    _ => theme::error(),
-                };
-                Span::styled(format!("{dbm} dBm"), Style::default().fg(color))
-            },
-        );
+    let signal = client.wireless.as_ref().and_then(|wifi| wifi.signal_dbm);
+    if let Some(dbm) = signal {
+        let color = match dbm {
+            -49.. => theme::success(),
+            -69.. => theme::accent_secondary(),
+            -79.. => theme::warning(),
+            _ => theme::error(),
+        };
+        return Span::styled(format!("{dbm} dBm"), Style::default().fg(color));
     }
-    let link = client
-        .switch_port
-        .map_or_else(|| "wired".to_owned(), |port| format!("port {port}"));
-    Span::styled(link, quiet)
+    let link = match (client.client_type, client.switch_port) {
+        (ClientType::Wireless, _) => "WiFi".to_owned(),
+        (_, Some(port)) => format!("port {port}"),
+        (ClientType::Wired, None) => "wired".to_owned(),
+        _ => "\u{2500}".to_owned(),
+    };
+    Span::styled(link, Style::default().fg(theme::text_muted()))
+}
+
+/// Columns a client takes in the list: its name, cut where it is long, and
+/// how it is connected.
+pub(super) fn client_width(client: &Client) -> usize {
+    let name = cell_width(&client_name(client)).min(CLIENT_NAME_MAX);
+    name + 1 + client_link(client).width()
 }
 
 impl TopologyScreen {
@@ -114,14 +118,7 @@ impl TopologyScreen {
 
     /// How many columns of clients fit `width`, and how wide each is.
     fn client_columns(&self, width: u16) -> (usize, usize) {
-        let widest = (0..self.site.devices.len())
-            .flat_map(|index| self.site.clients_of(index))
-            .map(|client| {
-                let name = cell_width(&client_name(client)).min(CLIENT_NAME_MAX);
-                name + 1 + client_link(client).width()
-            })
-            .max()
-            .unwrap_or(1);
+        let widest = self.site.client_width;
         let room = usize::from(width).saturating_sub(2 * INDENT) + GAP;
         ((room / (widest + GAP)).max(1), widest)
     }
@@ -308,23 +305,23 @@ impl TopologyScreen {
     }
 
     /// The device's clients in columns, read down and then across. A click
-    /// on one opens it.
+    /// on one opens it, and one on the count of those left out opens the
+    /// device.
     fn render_clients(&self, frame: &mut Frame, area: Rect, index: usize) {
         if area.is_empty() {
             return;
         }
         // What the search found by client comes first, where a cut list
         // cannot hide it.
-        let needle = self
-            .needle()
-            .filter(|query| self.site.find(query).by_client);
+        let by_client = self.found.as_ref().is_some_and(|found| found.by_client);
+        let needle = self.needle().filter(|_| by_client);
         let mut clients: Vec<_> = self.site.clients_of(index).collect();
         let sought = |client: &Client| {
             needle
                 .as_ref()
                 .is_none_or(|query| client_matches(client, query))
         };
-        clients.sort_by_key(|client| !sought(client));
+        clients.sort_by_cached_key(|client| !sought(client));
         let total = clients.len();
         if total == 0 {
             let note = Line::from(vec![
@@ -365,10 +362,7 @@ impl TopologyScreen {
             });
             let entry = Line::from(vec![Span::styled(name, style), Span::raw(pad), link]);
             frame.render_widget(Paragraph::new(entry), cell(at));
-            hits.push(
-                cell(at),
-                Click::Action(Action::ShowClient(client.id.clone())),
-            );
+            hits.push(cell(at), Target::Client(client.id.clone()));
         }
         if shown < total {
             let more = Span::styled(
@@ -378,6 +372,9 @@ impl TopologyScreen {
                     .add_modifier(Modifier::BOLD),
             );
             frame.render_widget(Paragraph::new(more), cell(shown));
+            // The device's own screen lists every one of them.
+            let device = self.site.devices[index].id.clone();
+            hits.push(cell(shown), Target::Device(device));
         }
     }
 
@@ -389,8 +386,8 @@ impl TopologyScreen {
             Some(_) if site.devices[index].device_type == DeviceType::Gateway => {
                 "every client reaches the gateway through another device"
             }
-            Some(_) => "the client list does not say which clients are on this device",
-            None => "clients have not been reported yet",
+            None if !site.has_clients() => "clients have not been reported yet",
+            _ => "the client list does not say which clients are on this device",
         }
     }
 }

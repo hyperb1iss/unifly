@@ -27,17 +27,34 @@ use crate::tui::action::Action;
 use crate::tui::component::Component;
 use crate::tui::copy::Copyable;
 use crate::tui::screens::link::Link;
-use crate::tui::widgets::click::{Click, Hint, HitMap};
+use crate::tui::widgets::click::{Hint, HitMap};
+
+/// What is under the pointer. By ID, so a refresh that reorders the lists
+/// cannot turn a tap into one on something else.
+#[derive(Debug, Clone)]
+enum Target {
+    Device(EntityId),
+    Client(EntityId),
+}
 
 /// A left press that has not been released yet.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 struct Press {
     /// The cell the pointer last reached.
     at: (u16, u16),
-    /// The device the press landed on, by position in the device list.
-    node: Option<usize>,
+    /// The device the press landed on.
+    device: Option<EntityId>,
     /// Whether the pointer moved since, making it a drag and not a tap.
     dragged: bool,
+}
+
+/// Whether the panel lists the selected device's clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClientList {
+    Closed,
+    Open,
+    /// Opened by a search, to show the client it found.
+    ForSearch,
 }
 
 pub struct TopologyScreen {
@@ -51,15 +68,16 @@ pub struct TopologyScreen {
     scroll: layout::Cell,
     /// The device under the cursor.
     selected: Option<EntityId>,
-    /// Whether the panel lists the selected device's clients.
-    clients_open: bool,
+    clients: ClientList,
     /// What to find on the map.
     query: String,
+    /// What the query finds, while there is one.
+    found: Option<site::Found>,
     link: Link,
     /// The inside of the frame as last drawn, so input works in its cells.
     area: Cell<Rect>,
     /// What the last frame drew where, for clicks.
-    hits: RefCell<HitMap<Click>>,
+    hits: RefCell<HitMap<Target>>,
     /// The left press under way, when there is one.
     press: Option<Press>,
 }

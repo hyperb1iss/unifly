@@ -1,5 +1,4 @@
 mod channels;
-mod client_index;
 mod fetch;
 mod input;
 mod keys;
@@ -8,6 +7,7 @@ mod roam;
 mod ssid_detail;
 mod ssids;
 mod state;
+mod stations;
 #[cfg(test)]
 mod tests;
 
@@ -31,7 +31,7 @@ use unifly_api::{Client, Device, EntityId, MacAddress};
 use crate::tui::action::{Access, Action, WifiBand, WifiSortField, WifiSubTab};
 use crate::tui::component::Component;
 use crate::tui::copy::Copyable;
-use crate::tui::table::TableScroll;
+use crate::tui::table::{Rows, TableScroll};
 use crate::tui::widgets::click::{Click, Hint, HitMap};
 
 /// What the Overview draws beside the AP table. One panel at a time, so
@@ -60,9 +60,10 @@ struct RoamTarget {
     label: String,
 }
 
-/// The WiFi detail on hand, and whose it is.
+/// The WiFi detail on hand, and whose it is. By ID, since an address goes
+/// to another client once its lease runs out.
 struct ClientDetail {
-    ip: String,
+    id: EntityId,
     data: Arc<Value>,
     loaded_at: Instant,
 }
@@ -102,7 +103,12 @@ pub struct WifiScreen {
     network_names: HashMap<EntityId, String>,
     /// AP names by MAC, for the client and neighbor tables.
     ap_names: HashMap<MacAddress, String>,
-    ap_clients: client_index::ApClients,
+    stations: stations::Stations,
+    /// The rows of the two tables that get long, filtered and sorted when
+    /// something they depend on changes: see `prepare_rows`.
+    client_rows: Rows<Arc<Client>>,
+    /// Positions in `neighbors`.
+    neighbor_rows: Rows<usize>,
     ap_table_state: TableState,
     client_table_state: TableState,
     ssid_table_state: TableState,
@@ -136,8 +142,8 @@ pub struct WifiScreen {
     channels: Arc<Vec<ChannelAvailability>>,
     channels_error: Option<String>,
     client_detail: Option<ClientDetail>,
-    client_detail_pending_ip: Option<String>,
-    /// Failed detail fetches by client IP.
+    client_detail_pending: Option<EntityId>,
+    /// Failed detail fetches by client ID.
     client_detail_failures: HashMap<String, Failure>,
     /// When the client cursor last moved, so a scroll through the list
     /// fetches only the detail it settles on.

@@ -16,6 +16,7 @@ use crate::tui::widgets::click::{self, Click, ClickLine};
 use crate::tui::widgets::wrap::wrap;
 use crate::tui::widgets::{sub_tabs, toolbar};
 
+use super::stations::Links;
 use super::{OverviewPanel, WifiScreen};
 
 /// Rows a panel takes, frame included, when all it has to say is one
@@ -241,26 +242,28 @@ impl WifiScreen {
         ))
     }
 
-    /// The note that the rows on screen outlived a failed refresh, so
-    /// they are not read as fresh.
+    /// The note that what is on screen outlived a failed refresh, or is
+    /// missing for want of one, so it is not read as fresh.
     fn stale_chip(&self) -> Option<ClickLine<'static, Click>> {
-        let stale = match self.sub_tab {
-            WifiSubTab::Neighbors => {
-                self.neighbors_error.is_some() && self.neighbors_loaded_at.is_some()
-            }
-            WifiSubTab::Roaming => {
-                !self.roam_rows.is_empty() && self.roam_history_error().is_some()
-            }
-            _ => false,
-        };
-        stale.then(|| {
-            let mut chip = ClickLine::default();
-            chip.push_gap(Span::styled(
-                "refresh failed",
-                Style::default().fg(theme::warning()),
-            ));
-            chip
-        })
+        let note = match self.sub_tab {
+            WifiSubTab::Neighbors => (self.neighbors_error.is_some()
+                && self.neighbors_loaded_at.is_some())
+            .then_some("refresh failed"),
+            WifiSubTab::Roaming => (!self.roam_rows.is_empty()
+                && self.roam_history_error().is_some())
+            .then_some("refresh failed"),
+            // These name the clients, since the APs and SSIDs beside them
+            // are current. Without a session there is nothing to refresh.
+            _ if self.session_missing() => None,
+            _ => match self.stations.links {
+                Links::Current => None,
+                Links::Kept => Some("client refresh failed"),
+                Links::Unread => Some("no client signals yet"),
+            },
+        }?;
+        let mut chip = ClickLine::default();
+        chip.push_gap(Span::styled(note, Style::default().fg(theme::warning())));
+        Some(chip)
     }
 
     /// One line on the state of the site's access points. It claims

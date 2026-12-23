@@ -166,7 +166,7 @@ fn each_layout(check: impl Fn(&TopologyScreen, &super::super::layout::Map, &str)
         let screen = screen_with(devices);
         for level in EVERY_LEVEL {
             for columns in [76, 116, 181] {
-                let map = lay_out(&screen.site, level, None, columns);
+                let map = lay_out(&screen.site, level, columns);
                 let what = format!("{shape} at {} in {columns}", level.label());
                 check(&screen, &map, &what);
             }
@@ -218,13 +218,13 @@ fn large_sites_scroll_one_way_only() {
         let screen = screen_with(devices);
         for level in EVERY_LEVEL {
             for columns in [76, 116, 181] {
-                let map = lay_out(&screen.site, level, None, columns);
+                let map = lay_out(&screen.site, level, columns);
                 assert!(map.width <= columns, "{} in {columns}", level.label());
             }
         }
     }
     // Where the levels nest too deep for that, bare names still fit.
-    let map = lay_out(&screen_with(deep(32)).site, Level::Names, None, 76);
+    let map = lay_out(&screen_with(deep(32)).site, Level::Names, 76);
     assert!(map.width <= 76, "{}", map.width);
 }
 
@@ -347,6 +347,33 @@ async fn the_demo_fleet_shows_every_device_at_common_sizes() {
 }
 
 #[test]
+fn the_map_follows_a_refresh() {
+    let bare = json!({ "client_count": null });
+    let site = |ap: &str| {
+        vec![
+            node(1, "gw", GATEWAY, None, &bare),
+            node(2, ap, ACCESS_POINT, Some(1), &bare),
+        ]
+    };
+    let mut screen = at(Level::Cards, "", screen_with(site("ap")));
+    assert!(!drawing(&screen, 100, 30).contains("client"));
+
+    let clients = vec![wired(1, "nas", 2), wired(2, "desk", 2)];
+    screen = with_clients(screen, clients);
+    assert!(drawing(&screen, 100, 30).contains("2 clients"));
+
+    // A longer name takes a wider box, which the same map had no room for.
+    let name = "ap-over-the-harbor";
+    screen.apply_action(&Action::DevicesUpdated(Arc::new(site(name))));
+    let map = drawing(&screen, 100, 30);
+    let row = map.lines().find(|row| row.contains(name));
+    assert!(
+        row.is_some_and(|row| row.trim_end().ends_with('\u{2502}')),
+        "{map}"
+    );
+}
+
+#[test]
 fn an_empty_map_says_why_it_is_empty() {
     let mut screen = TopologyScreen::new();
     assert!(draw(&screen, 80, 20).join("\n").contains("Connecting"));
@@ -360,11 +387,40 @@ fn an_empty_map_says_why_it_is_empty() {
 }
 
 #[test]
-fn the_smallest_areas_draw_without_a_panic() {
-    let screen = at(Level::CloseUp, "ap-yard", screen_with(harbor()));
-    for width in 1..40 {
-        for height in 1..16 {
-            draw(&screen, width, height);
-        }
+fn nothing_panics_at_any_size() {
+    // Wide characters, combining marks, and joined emoji.
+    let names = [
+        "\u{4F1A}\u{8B70}\u{5BA4}\u{306E}\u{7121}\u{7DDA}\u{5C40}\u{4E8C}\u{53F7}\u{6A5F}\u{5317}",
+        "cafe\u{301} \u{5D0}\u{5B8}\u{5D1}\u{5BC}\u{5D0} terrasse au fond du jardin",
+        "\u{1F469}\u{200D}\u{1F4BB} desk",
+    ];
+    let odd: Vec<_> = harbor()
+        .into_iter()
+        .zip(names.iter().cycle())
+        .map(|(device, name)| {
+            let mut device = Arc::unwrap_or_clone(device);
+            device.name = Some((*name).to_owned());
+            Arc::new(device)
+        })
+        .collect();
+    let clients = |names: &[&str]| -> Vec<_> {
+        let pairs = names.iter().cycle().zip(1..=40);
+        pairs
+            .map(|(name, at)| wired(at, name, 1 + at % 4))
+            .collect()
+    };
+    let keys = "jlhk]G[g!HJKL+++c-c---f";
+    let keys: Vec<KeyCode> = [KeyCode::Enter, KeyCode::PageDown, KeyCode::Right]
+        .into_iter()
+        .chain(keys.chars().map(KeyCode::Char))
+        .collect();
+    let mut searched = with_clients(screen_with(harbor()), clients(&["nas", "printer"]));
+    searched.apply_action(&Action::SearchInput("e".into()));
+    for mut screen in [
+        TopologyScreen::new(),
+        searched,
+        with_clients(screen_with(odd), clients(&names)),
+    ] {
+        press_at_every_size(&mut screen, &keys);
     }
 }

@@ -26,6 +26,7 @@ use crate::tui::theme;
 use crate::tui::widgets::bytes_fmt;
 use crate::tui::widgets::hyperchart::{HeatmapCell, HyperHeatmap};
 use crate::tui::widgets::signal_bars;
+use crate::tui::widgets::wrap::truncate;
 
 /// Rows a panel of `lines` takes with its frame.
 fn framed(lines: usize) -> u16 {
@@ -70,6 +71,7 @@ impl WifiScreen {
     /// The client list is cut to what is left under the rest.
     fn ap_detail_lines(&self, ap: &Device, rows: usize) -> Vec<Line<'static>> {
         let clients = self.ap_clients(ap);
+        let count = self.ap_client_count(ap);
         let mut lines = vec![ap_heading(ap)];
         lines.push(match self.ap_health(ap) {
             Some(health) => {
@@ -87,7 +89,14 @@ impl WifiScreen {
             ]),
             None if ap.state == DeviceState::Online => Line::from(vec![
                 Span::styled(" Health  ", muted()),
-                Span::styled("no clients connected, nothing to score", secondary()),
+                Span::styled(
+                    match count {
+                        Some(0) => "no clients connected, nothing to score",
+                        Some(_) => "its clients have no score yet",
+                        None => "its clients are not known yet",
+                    },
+                    secondary(),
+                ),
             ]),
             None => Line::from(vec![
                 Span::styled(" Health  ", muted()),
@@ -131,7 +140,7 @@ impl WifiScreen {
         let room = rows.saturating_sub(lines.len() + 2);
         if !self.session_missing() && room > 0 {
             lines.push(Line::from(""));
-            lines.extend(client_lines(clients, room));
+            lines.extend(client_lines(clients, count, room));
         }
         lines
     }
@@ -167,19 +176,18 @@ impl WifiScreen {
         }
 
         // The detail on hand may belong to the client selected before.
-        let ip = self.selected_client_ip();
         let detail = self
             .client_detail
             .as_ref()
-            .filter(|detail| ip.as_deref() == Some(detail.ip.as_str()));
+            .filter(|detail| detail.id == client.id);
         let Some(detail) = detail.map(|detail| &detail.data) else {
             let name = display_client_name(client);
-            return Err(match ip.as_deref() {
+            return Err(match client.primary_address() {
                 None if !client.ipv6_addresses.is_empty() => format!(
                     "{name} only has a link-local address. WiFi detail needs a routable address."
                 ),
                 None => format!("{name} has no IP address, so its WiFi detail cannot be read"),
-                Some(ip) => match self.client_detail_error(ip) {
+                Some(_) => match self.client_detail_error(&client.id) {
                     Some(error) => format!("WiFi detail unavailable: {error}. Retrying."),
                     None => format!("Loading WiFi detail for {name}\u{2026}"),
                 },
@@ -462,14 +470,25 @@ impl WifiScreen {
 }
 
 /// The clients of an AP, as many as fit in `room` rows under a heading,
-/// then how many did not.
-fn client_lines(clients: &[std::sync::Arc<unifly_api::Client>], room: usize) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::from(Span::styled(
-        format!(" Clients ({})", clients.len()),
-        theme::table_header(),
-    ))];
+/// then how many did not. `count` is how many it has, which can be known
+/// without knowing which ones.
+fn client_lines(
+    clients: &[std::sync::Arc<unifly_api::Client>],
+    count: Option<usize>,
+    room: usize,
+) -> Vec<Line<'static>> {
+    let heading = count.map_or_else(
+        || " Clients".to_owned(),
+        |count| format!(" Clients ({count})"),
+    );
+    let mut lines = vec![Line::from(Span::styled(heading, theme::table_header()))];
     if clients.is_empty() {
-        lines.push(Line::from(Span::styled("  None connected", muted())));
+        let note = match count {
+            Some(0) => "  None connected",
+            Some(_) => "  Which ones is not known yet",
+            None => "  Not known yet",
+        };
+        lines.push(Line::from(Span::styled(note, muted())));
         return lines;
     }
     let shown = if clients.len() > room {
@@ -480,20 +499,17 @@ fn client_lines(clients: &[std::sync::Arc<unifly_api::Client>], room: usize) -> 
     let names: Vec<String> = clients
         .iter()
         .take(shown)
-        .map(|client| display_client_name(client))
+        .map(|client| truncate(&display_client_name(client), 24))
         .collect();
-    let name_width = names
-        .iter()
-        .map(|name| Span::raw(name.as_str()).width())
-        .max()
-        .unwrap_or(0)
-        .min(24);
+    let cells = |name: &str| Span::raw(name).width();
+    let name_width = names.iter().map(|name| cells(name)).max().unwrap_or(0);
     for (client, name) in clients.iter().zip(names) {
         let wireless = client.wireless.as_ref();
         let signal = wireless.and_then(|wireless| wireless.signal_dbm);
         let health = wireless.and_then(|wireless| wireless.satisfaction);
         lines.push(Line::from(vec![
-            Span::styled(format!("  {name:<name_width$}  "), secondary()),
+            Span::styled(format!("  {name}"), secondary()),
+            Span::raw(" ".repeat(name_width - cells(&name) + 2)),
             signal_bars::signal_span(signal),
             Span::styled(
                 health.map_or_else(String::new, |health| format!("  {health}%")),

@@ -164,6 +164,13 @@ fn short_rate(bytes_per_sec: u64) -> String {
     fmt_rate_axis(bytes_per_sec as f64)
 }
 
+/// The columns and rows [`face`] takes, which selecting it does not change.
+pub(super) fn face_size(site: &Site, index: usize, level: Level) -> (usize, usize) {
+    let rows = face(site, index, level, false);
+    let width = rows.iter().map(FaceRow::width).max();
+    (width.unwrap_or(0), rows.len())
+}
+
 /// The rows device `index` shows at `level`, inside its box if it has one.
 pub(super) fn face(site: &Site, index: usize, level: Level, selected: bool) -> Vec<FaceRow> {
     let Some(device) = site.devices.get(index) else {

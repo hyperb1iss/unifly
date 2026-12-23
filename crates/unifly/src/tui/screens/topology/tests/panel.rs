@@ -1,5 +1,6 @@
 //! The panel under the map.
 
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use pretty_assertions::assert_eq;
 
 use super::*;
@@ -126,7 +127,22 @@ fn a_long_client_list_says_how_many_it_leaves_out() {
     let text = panel(&screen, 80, 24).join("\n");
     let shown = text.matches("desk-").count();
     assert!(shown > 10, "{text}");
-    assert!(text.contains(&format!("+{} more", 60 - shown)), "{text}");
+    let more = format!("+{} more", 60 - shown);
+    assert!(text.contains(&more), "{text}");
+
+    // The rest are a tap away, on the device's own screen.
+    let rows = draw(&screen, 80, 24);
+    let click = click_label(&rows, &more, &more);
+    screen.handle_mouse_input(click);
+    let lift = MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        ..click
+    };
+    let action = screen.handle_mouse_input(lift);
+    assert!(
+        matches!(&action, Some(Action::ShowDevice(id)) if id.to_string() == "device-2"),
+        "{action:?}"
+    );
 }
 
 #[test]
@@ -157,6 +173,68 @@ fn an_empty_client_list_says_why() {
         note("gw", site(json!(4))),
         "every client reaches the gateway through another device"
     );
+}
+
+#[test]
+fn a_client_is_only_called_wired_when_the_controller_says_so() {
+    let on_core = |index, name: &str, kind: &str| {
+        let patch = json!({ "client_type": kind, "uplink_device_id": "device-2" });
+        fixtures::client(index, name, &patch)
+    };
+    let clients = vec![
+        on_core(1, "alpha", "Wireless"),
+        on_core(2, "bravo", "Wired"),
+        on_core(3, "charlie", "Unknown"),
+    ];
+    let mut screen = with_clients(at(Level::Names, "core", screen_with(harbor())), clients);
+    draw(&screen, 80, 40);
+    press_all(&mut screen, "c");
+    let rows = panel(&screen, 80, 40);
+    let words: Vec<&str> = rows[3].split_whitespace().collect();
+    assert_eq!(
+        words,
+        ["alpha", "WiFi", "bravo", "wired", "charlie", "\u{2500}"]
+    );
+}
+
+#[test]
+fn a_client_count_is_unknown_while_a_client_has_no_place() {
+    let bare = json!({ "client_count": null });
+    let site = |ap_uplink| {
+        screen_with(vec![
+            node(1, "gw", GATEWAY, None, &bare),
+            node(2, "core", SWITCH, Some(1), &bare),
+            node(3, "ap", ACCESS_POINT, ap_uplink, &bare),
+        ])
+    };
+    let on = |device: Option<&str>| {
+        let patch = json!({ "client_type": "Wireless", "uplink_device_id": device });
+        vec![fixtures::client(1, "phone", &patch)]
+    };
+    let shown = |name: &str, screen: TopologyScreen| {
+        let mut screen = at(Level::Names, name, screen);
+        draw(&screen, 160, 40);
+        press_all(&mut screen, "c");
+        panel(&screen, 160, 40).join("\n")
+    };
+
+    // The access point hangs somewhere the controller did not say, so how
+    // many clients come through the gateway is not known either.
+    let stray = || with_clients(site(None), on(Some("device-3")));
+    let gateway = shown("gw", stray());
+    assert!(!gateway.contains("clients 0"), "{gateway}");
+    assert!(!gateway.contains("no clients on this device"), "{gateway}");
+    assert!(!gateway.contains("not been reported"), "{gateway}");
+    assert!(shown("ap", stray()).contains("clients 1"));
+    assert!(shown("core", stray()).contains("clients 0"));
+
+    // A client on no known device could be on any that shows none.
+    let core = shown("core", with_clients(site(Some(2)), on(Some("device-9"))));
+    assert!(!core.contains("clients 0"), "{core}");
+    assert!(!core.contains("no clients on this device"), "{core}");
+
+    let gateway = shown("gw", with_clients(site(Some(2)), on(Some("device-3"))));
+    assert!(gateway.contains("clients 1"), "{gateway}");
 }
 
 #[test]

@@ -7,14 +7,14 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use super::TopologyScreen;
-use super::face::{Level, cell_width, speed_label, state_style};
+use super::face::{Level, cell_width, face, speed_label, state_style};
 use super::layout::{Map, STRAYS_HEADING, Wire, cells};
 use super::pen::{Arms, Pen, Stroke, Wiring, joint};
 use super::site::{LinkKind, trouble};
 use super::state::Scene;
+use super::{Target, TopologyScreen};
 use crate::tui::theme;
-use crate::tui::widgets::click::{self, Click, Hint};
+use crate::tui::widgets::click::{self, Hint};
 
 /// How the cursor changes a device's drawing.
 #[derive(Debug, Clone, Copy)]
@@ -60,9 +60,12 @@ impl TopologyScreen {
             origin: scene.origin,
         };
         self.draw_map(&mut pen, &scene.map);
-        for (index, node) in scene.map.nodes.iter().enumerate() {
+        for (device, node) in self.site.devices.iter().zip(&scene.map.nodes) {
             let shown = pen.clip(node.x, node.y, node.width, node.height);
-            self.hits.borrow_mut().push(shown, Click::Row(index));
+            if !shown.is_empty() {
+                let target = Target::Device(device.id.clone());
+                self.hits.borrow_mut().push(shown, target);
+            }
         }
         self.render_panel(frame, scene.panel, border_style);
     }
@@ -79,7 +82,7 @@ impl TopologyScreen {
         if self.level.is_none() {
             title.push_str(", fit");
         }
-        if let Some(found) = self.found() {
+        if let Some(found) = &self.found {
             let _ = write!(title, "  \u{00B7}  \"{}\" ", self.query);
             title.push_str(&found.summary());
         }
@@ -117,7 +120,7 @@ impl TopologyScreen {
         let selected = self.selected_index();
         let path = selected.map_or_else(Vec::new, |index| self.site.path_up(index));
 
-        let found = self.found().map(|found| found.devices);
+        let found = self.found.as_ref().map(|found| &found.devices);
         let mut wiring = Wiring::new(pen);
         for wire in &map.wires {
             self.add_wire(&mut wiring, wire, path.contains(&wire.child));
@@ -134,7 +137,7 @@ impl TopologyScreen {
                 on_path: path.contains(&index),
             };
             self.draw_node(pen, map, index, look);
-            if found.as_ref().is_some_and(|found| !found.contains(&index)) {
+            if found.is_some_and(|found| !found.contains(&index)) {
                 pen.buffer
                     .set_style(shown, Style::default().fg(theme::border_unfocused()));
             }
@@ -212,7 +215,8 @@ impl TopologyScreen {
         } else {
             (0, 0)
         };
-        for (y, row) in (node.y + inset.1..).zip(&node.rows) {
+        let rows = face(&self.site, index, map.level, look.selected);
+        for (y, row) in (node.y + inset.1..).zip(&rows) {
             pen.text((node.x + inset.0, y), &row.left);
             if let Some(right) = &row.right {
                 let x = node.right() - inset.0 - cells(right.width());
@@ -324,7 +328,7 @@ impl TopologyScreen {
             "select"
         };
         let mut hints = vec![(0, Hint::button("Enter", enter, KeyCode::Enter))];
-        let clients = if self.clients_open && self.selected.is_some() {
+        let clients = if self.lists_clients() {
             "hide clients"
         } else {
             "clients"
@@ -341,7 +345,8 @@ impl TopologyScreen {
         if self.level.is_some() {
             hints.push((3, Hint::button("f", "fit", key('f'))));
         }
-        if self.found().is_some_and(|found| found.devices.len() > 1) {
+        let found = self.found.as_ref();
+        if found.is_some_and(|found| found.devices.len() > 1) {
             hints.push((1, Hint::button("]", "next match", key(']'))));
         }
         if self.next_trouble().is_some() {
