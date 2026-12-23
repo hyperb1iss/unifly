@@ -20,9 +20,17 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
                 enabled: req.enabled,
                 fields,
             };
-            let created = ic.create_dns_policy(&sid, &body).await?;
-            Ok(crate::convert::dns_policy_from_integration(created)
-                .map_or(CommandResult::Ok, CommandResult::DnsPolicy))
+            let created = match ic.create_dns_policy(&sid, &body).await {
+                Ok(created) => crate::convert::dns_policy_from_integration(created),
+                // Accepted, with an answer that is no DNS record. An error
+                // would say the create failed and invite a second one.
+                Err(crate::Error::Deserialization { .. }) => {
+                    tracing::warn!("the answer to a DNS create could not be read");
+                    None
+                }
+                Err(error) => return Err(error.into()),
+            };
+            Ok(created.map_or(CommandResult::Ok, CommandResult::DnsPolicy))
         }
         Command::UpdateDnsPolicy { id, update } => {
             let (ic, sid) = require_integration(integration, site_id, "UpdateDnsPolicy")?;

@@ -509,6 +509,57 @@ async fn create_dns_policy_returns_created_entity() {
     controller.disconnect().await;
 }
 
+/// The controller took the record, so an error would have the caller send
+/// it again. A refusal is still an error.
+#[tokio::test]
+async fn a_dns_create_with_an_unreadable_answer_is_not_a_failure() {
+    let request = || {
+        serde_json::from_value::<unifly_api::CreateDnsPolicyRequest>(json!({
+            "name": "printer.example.net", "policy_type": "A", "enabled": true,
+            "domain": "printer.example.net", "value": "10.0.1.42", "ttl_seconds": 300,
+        }))
+        .unwrap()
+    };
+    let unknown_type = json!({
+        "type": "NEXT_RECORD", "id": "7bd0e8b1-0a44-4c15-93a1-4c0e8f5be7aa", "enabled": true,
+        "metadata": {"origin": "USER_DEFINED"}, "domain": "printer.example.net",
+    });
+    for (status, answer, accepted) in [
+        (200, unknown_type, true),
+        (201, json!({ "id": 7 }), true),
+        (400, json!({ "statusCode": 400, "message": "no" }), false),
+    ] {
+        let server = MockServer::start().await;
+        mock_api_key_with_legacy(&server).await;
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/proxy/network/integration/v1/sites/{API_KEY_SITE_ID}/dns/policies"
+            )))
+            .respond_with(ResponseTemplate::new(status).set_body_json(&answer))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let controller = Controller::new(base_config(
+            Url::parse(&server.uri()).unwrap(),
+            AuthCredentials::ApiKey(secret("the-key")),
+            LEGACY_SITE_NAME,
+            false,
+        ));
+        controller.connect().await.unwrap();
+
+        let result = controller
+            .execute(unifly_api::Command::CreateDnsPolicy(request()))
+            .await;
+        assert_eq!(
+            matches!(result, Ok(unifly_api::CommandResult::Ok)),
+            accepted,
+            "{answer}: {result:?}"
+        );
+        assert_eq!(result.is_err(), !accepted, "{answer}: {result:?}");
+        controller.disconnect().await;
+    }
+}
+
 #[tokio::test]
 async fn api_key_mode_has_legacy_and_integration_access() {
     let server = MockServer::start().await;

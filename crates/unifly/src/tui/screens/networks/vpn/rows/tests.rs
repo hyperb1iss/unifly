@@ -5,6 +5,16 @@ use unifly_api::{Client, HealthSummary, VpnInventory};
 
 use super::{Health, Kind, State, VpnRow, build};
 
+const IDLE: State = State::Serving {
+    online: 0,
+    all: true,
+};
+/// On, with no telling who is connected.
+const ON: State = State::Serving {
+    online: 0,
+    all: false,
+};
+
 fn inventory(fields: &Value) -> VpnInventory {
     let mut vpn = json!({
         "servers": [], "site_to_site": [], "clients": [],
@@ -86,7 +96,13 @@ fn users_sit_under_their_server_and_only_a_full_count_makes_one_offline() {
     assert_eq!(
         states(&rows),
         [
-            ("crew", State::Serving(Some(1))),
+            (
+                "crew",
+                State::Serving {
+                    online: 1,
+                    all: true
+                }
+            ),
             ("ana", State::Up),
             ("bo", State::Down)
         ]
@@ -104,7 +120,81 @@ fn users_sit_under_their_server_and_only_a_full_count_makes_one_offline() {
     }
     // With nobody seen and nobody counted there is no number to show.
     let rows = build(&vpn, &[], Health::default());
-    assert_eq!(rows[0].state, State::Serving(None));
+    assert_eq!(rows[0].state, ON);
+    let rows = build(&vpn, &[], health(&json!({ "remote_user_num_active": 0 })));
+    assert_eq!(
+        states(&rows),
+        [("crew", IDLE), ("ana", State::Down), ("bo", State::Down)]
+    );
+}
+
+/// The count says one user is connected and the list has one, but not who
+/// it is. It may be any peer, on any server.
+#[test]
+fn a_user_whose_address_says_nothing_may_be_any_peer() {
+    let mut ana = peer("ana", "crew", "10.9.0.2/32");
+    ana["interface_ipv6"] = json!("fd00:9::2/128");
+    let vpn = inventory(&json!({
+        "servers": [
+            server("crew", true, "wireguard-server", "10.9.0.1/24"),
+            server("den", true, "l2tp-server", "10.8.0.1/24"),
+        ],
+        "peers": [ana, peer("bo", "crew", "10.9.0.3/32")],
+    }));
+    let counted = health(&json!({ "remote_user_num_active": 1 }));
+    let seen = |addresses: &Value| {
+        let mut client = Client::clone(&user("someone", "10.9.0.2"));
+        client.ip = None;
+        client.ipv6_addresses = serde_json::from_value(addresses.clone()).expect("IPv6 addresses");
+        let rows = build(&vpn, &[Arc::new(client)], counted);
+        rows.iter()
+            .map(|row| (row.name.clone(), row.state.clone()))
+            .collect::<Vec<_>>()
+    };
+    let named = |rows: &[(&str, State)]| -> Vec<(String, State)> {
+        rows.iter()
+            .map(|(name, state)| ((*name).to_owned(), state.clone()))
+            .collect()
+    };
+
+    assert_eq!(
+        seen(&json!([])),
+        named(&[
+            ("crew", ON),
+            ("ana", State::Unknown),
+            ("bo", State::Unknown),
+            ("den", ON),
+            ("someone", State::Up),
+        ])
+    );
+    // An IPv6 address nobody was given is not ana's. bo has none to tell
+    // it by.
+    assert_eq!(
+        seen(&json!(["fd00:9::7"])),
+        named(&[
+            ("crew", ON),
+            ("ana", State::Down),
+            ("bo", State::Unknown),
+            ("den", ON),
+            ("someone", State::Up),
+        ])
+    );
+    // ana's own, so nobody is left to be bo.
+    assert_eq!(
+        seen(&json!(["fd00:9::2"])),
+        named(&[
+            (
+                "crew",
+                State::Serving {
+                    online: 1,
+                    all: true
+                }
+            ),
+            ("ana", State::Up),
+            ("bo", State::Down),
+            ("den", IDLE),
+        ])
+    );
 }
 
 #[test]
@@ -167,6 +257,13 @@ fn a_tunnel_is_up_down_or_unknown_by_who_answers_for_it() {
         ("ipsec-vpn", true, Value::Null, &mixed, State::Unknown),
         // The list is of IPsec tunnels, so it says nothing of another kind.
         ("openvpn-vpn", true, json!([]), &mixed, State::Unknown),
+        (
+            "openvpn-vpn",
+            true,
+            association.clone(),
+            &mixed,
+            State::Unknown,
+        ),
         ("ipsec-vpn", false, association, &up, State::Off),
     ] {
         let vpn = inventory(&json!({
@@ -174,6 +271,70 @@ fn a_tunnel_is_up_down_or_unknown_by_who_answers_for_it() {
         }));
         let rows = build(&vpn, &[], health(counts));
         assert_eq!(rows[0].state, expected, "{kind} {enabled} {sas} {counts}");
+        // The association's numbers go with its state.
+        let told = kind == "ipsec-vpn" && expected == State::Up && !sas.is_null();
+        assert_eq!(rows[0].traffic.is_some(), told, "{kind} {enabled} {sas}");
+        assert_eq!(rows[0].up_secs.is_some(), told, "{kind} {enabled} {sas}");
+    }
+}
+
+/// Two tunnels can end at one address, and one can end at a host name. An
+/// association that fits both, or neither, belongs to no one for sure.
+#[test]
+fn an_association_goes_to_the_one_tunnel_it_fits() {
+    let tunnel = |name: &str, host: &str| {
+        let mut tunnel = tunnel("ipsec-vpn", true);
+        tunnel["id"] = json!(name);
+        tunnel["name"] = json!(name);
+        tunnel["remote_host"] = json!(host);
+        tunnel
+    };
+    let association = |name: Option<&str>, remote: &str| {
+        json!({
+            "name": name, "remote_ip": remote, "local_ip": null, "state": "ESTABLISHED",
+            "tx_bytes": 5, "rx_bytes": 7, "uptime": 90, "ike_version": "2",
+        })
+    };
+    let (up, down, unknown) = (State::Up, State::Down, State::Unknown);
+    let near = "198.51.100.77";
+    for (hosts, association, expected) in [
+        ([near, "192.0.2.9"], association(None, near), [&up, &down]),
+        ([near, near], association(None, near), [&unknown, &unknown]),
+        ([near, near], association(Some("b"), near), [&down, &up]),
+        // Whoever `vpn.example` is may be at that address. The tunnel with
+        // an address of its own is not.
+        (
+            [near, "vpn.example"],
+            association(None, "192.0.2.50"),
+            [&down, &unknown],
+        ),
+        ([near, "vpn.example"], association(None, near), [&up, &down]),
+    ] {
+        let vpn = inventory(&json!({
+            "site_to_site": [tunnel("a", hosts[0]), tunnel("b", hosts[1])],
+            "ipsec_sas": [association],
+        }));
+        let rows = build(&vpn, &[], Health::default());
+        let found: Vec<&State> = rows.iter().map(|row| &row.state).collect();
+        assert_eq!(found, expected, "{hosts:?} {association}");
+    }
+}
+
+/// One tunnel up and none down is about one tunnel. With two listed, the
+/// controller has left one out, and nobody knows which.
+#[test]
+fn counts_that_leave_a_tunnel_out_say_nothing_of_any() {
+    let vpn = inventory(&json!({
+        "site_to_site": [tunnel("openvpn-vpn", true)],
+        "magic_site_to_site": [{
+            "id": "hub", "name": "Hub", "enabled": true, "status": null,
+            "local_site_name": null, "remote_site_name": null,
+        }],
+    }));
+    for (up, expected) in [(1, State::Unknown), (2, State::Up)] {
+        let counts = json!({ "site_to_site_num_active": up, "site_to_site_num_inactive": 0 });
+        let rows = build(&vpn, &[], health(&counts));
+        assert_eq!(rows[0].state, expected, "{up}");
     }
 }
 

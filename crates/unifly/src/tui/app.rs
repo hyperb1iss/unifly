@@ -163,6 +163,8 @@ pub struct App {
     /// it, and sends it whole, so two at once on one SSID would have the
     /// second undo the first.
     ssid_writes: HashSet<unifly_api::EntityId>,
+    /// In-flight work for the Networks screen's service tabs.
+    services: services::ServicesState,
 }
 
 impl App {
@@ -238,6 +240,7 @@ impl App {
             policy_move: Arc::default(),
             monitor: monitor::MonitorState::default(),
             ssid_writes: HashSet::new(),
+            services: services::ServicesState::default(),
         }
     }
 

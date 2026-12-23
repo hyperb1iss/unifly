@@ -7,6 +7,7 @@ mod edit;
 mod form;
 mod input;
 mod list;
+mod offer;
 mod render;
 mod state;
 mod subnet;
@@ -25,6 +26,7 @@ use ratatui::layout::Rect;
 use tokio::sync::mpsc::UnboundedSender;
 
 use unifly_api::model::{DnsPolicy, FirewallZone, Voucher};
+use unifly_api::store::FailedReads;
 use unifly_api::{Client, Device, EntityId, Network};
 
 use crate::tui::action::{Access, Action, NetworksSubTab};
@@ -34,6 +36,7 @@ use crate::tui::widgets::click::{Click, Hint, HitMap};
 
 use self::form::OpenForm;
 use self::list::List;
+use self::offer::Offer;
 use self::usage::Usage;
 use self::vpn::VpnTab;
 
@@ -49,6 +52,8 @@ pub struct NetworksScreen {
     dns: List<DnsPolicy>,
     vpn: VpnTab,
     vouchers: List<Voucher>,
+    /// Which of the DNS records and vouchers could not be read last time.
+    failed_reads: FailedReads,
     /// Firewall zones, for a network's zone name.
     zones: Arc<Vec<Arc<FirewallZone>>>,
     /// Clients and devices, for what is at an address.
@@ -114,7 +119,7 @@ impl Component for NetworksScreen {
     }
 
     fn hints(&self) -> Vec<(u8, Hint)> {
-        self.status_hints()
+        self.offers().iter().filter_map(Offer::hint).collect()
     }
 
     fn copyable(&self) -> Vec<Copyable> {
@@ -141,26 +146,8 @@ impl Component for NetworksScreen {
             return form.help();
         }
         let mut keys = LIST_HELP.to_vec();
-        keys.extend([
-            ("h/l \u{2190}/\u{2192}", "Previous / next sub-tab"),
-            ("Enter", "Show / hide the detail"),
-            ("Esc", "Hide the detail"),
-        ]);
-        let own: &[_] = match self.sub_tab {
-            NetworksSubTab::Networks => &[
-                ("e", "Edit the network"),
-                ("c", "Create a network"),
-                ("D", "Delete the network"),
-            ],
-            NetworksSubTab::Dns => &[
-                ("E", "Enable / disable"),
-                ("c", "Add a DNS record"),
-                ("D", "Delete the record"),
-            ],
-            NetworksSubTab::Vpn => &[("R", "Restart a connection")],
-            NetworksSubTab::Vouchers => &[("c", "Create vouchers"), ("D", "Delete the voucher")],
-        };
-        keys.extend(own);
+        keys.push(("h/l \u{2190}/\u{2192}", "Previous / next sub-tab"));
+        keys.extend(self.offers().iter().map(Offer::help));
         keys
     }
 
@@ -176,3 +163,6 @@ impl Component for NetworksScreen {
         "Networks"
     }
 }
+
+#[cfg(test)]
+mod tests;

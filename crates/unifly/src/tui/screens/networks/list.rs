@@ -24,8 +24,6 @@ pub(super) struct List<T> {
     state: TableState,
     pub(super) scroll: TableScroll,
     pub(super) detail_open: bool,
-    /// An entry to put the cursor on once the controller reports it.
-    wanted: Option<EntityId>,
 }
 
 impl<T> Default for List<T> {
@@ -37,7 +35,6 @@ impl<T> Default for List<T> {
             state: TableState::default(),
             scroll: TableScroll::default(),
             detail_open: false,
-            wanted: None,
         }
     }
 }
@@ -47,27 +44,11 @@ impl<T: Listed> List<T> {
     pub(super) fn replace(&mut self, entries: Vec<Arc<T>>) {
         self.all = entries;
         self.refilter();
-        self.find_wanted();
-    }
-
-    /// Put the cursor on an entry that was just created, now or when the
-    /// refresh that brings it arrives.
-    pub(super) fn select_when_listed(&mut self, id: EntityId) {
-        self.wanted = Some(id);
-        self.find_wanted();
-    }
-
-    fn find_wanted(&mut self) {
-        if let Some(id) = self.wanted.take()
-            && !self.reveal(&id)
-        {
-            self.wanted = Some(id);
-        }
     }
 
     /// Put the cursor on an entry, clearing a search that hides it.
     /// Returns whether the list has it.
-    fn reveal(&mut self, id: &EntityId) -> bool {
+    pub(super) fn reveal(&mut self, id: &EntityId) -> bool {
         if !self.all.iter().any(|entry| entry.id() == id) {
             return false;
         }

@@ -194,7 +194,6 @@ impl App {
             refused("The controller is not connected, so nothing was sent");
             return Ok(());
         }
-        let tx = self.action_tx.clone();
         tokio::spawn(async move {
             let result = match controller.execute(command).await {
                 Ok(_) => {
@@ -209,7 +208,7 @@ impl App {
             let saved = result.is_ok();
             deliveries.send(Action::NetworkEditResult(result));
             if saved {
-                let _ = tx.send(Action::Notify(Notification::success(done)));
+                deliveries.send(Action::Notify(Notification::success(done)));
             }
         });
         Ok(())
@@ -237,7 +236,6 @@ impl App {
         let name = self.shown_name(&self.network_name(id));
         let checking = self.begin_progress(&format!("Checking what uses {name}\u{2026}"));
         let id = id.clone();
-        let tx = self.action_tx.clone();
         let deliveries = self.deliveries();
         tokio::spawn(async move {
             // The controller refuses to delete a network that is in use
@@ -269,7 +267,7 @@ impl App {
             };
             let confirm =
                 ConfirmRequest::new(format!("Delete network {name}?"), delete).detail(detail);
-            let _ = tx.send(Action::DismissToast(checking));
+            deliveries.send(Action::DismissToast(checking));
             deliveries.send(Action::NetworkDeleteChecked {
                 id,
                 name,

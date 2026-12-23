@@ -2,29 +2,31 @@
 //! checked against what the controller reports afterwards: it can accept
 //! a change and not make it, and a toast must not claim otherwise.
 
+mod dns;
+
 use std::sync::Arc;
 
 use color_eyre::eyre::Result;
+use tokio::task::AbortHandle;
 use tracing::warn;
 
-use unifly_api::model::{DnsPolicy, Voucher};
-use unifly_api::{
-    Command, CommandResult, Controller, CreateDnsPolicyRequest, CreateVouchersRequest, EntityId,
-    UpdateDnsPolicyRequest,
-};
+use unifly_api::model::Voucher;
+use unifly_api::store::FailedReads;
+use unifly_api::{Command, CommandResult, Controller, CreateVouchersRequest, EntityId};
 
 use super::App;
 use super::networks_firewall::accepts_writes;
 use crate::tui::action::{Action, Notification, ServiceWrite};
 use crate::tui::screen::ScreenId;
-use crate::tui::screens::networks::dns_record_name;
 
-fn dns_record(controller: &Controller, id: &EntityId) -> Option<Arc<DnsPolicy>> {
-    controller
-        .dns_policies_snapshot()
-        .iter()
-        .find(|record| &record.id == id)
-        .cloned()
+/// In-flight work for the service tabs.
+#[derive(Default)]
+pub(super) struct ServicesState {
+    /// The VPN read that is running. There is only ever one, so an older
+    /// answer cannot replace a newer one.
+    vpn_read: Option<AbortHandle>,
+    /// What the screen was last told of the lists that were not read.
+    failed_reads: FailedReads,
 }
 
 fn voucher(controller: &Controller, id: &EntityId) -> Option<Arc<Voucher>> {
@@ -38,6 +40,21 @@ fn voucher(controller: &Controller, id: &EntityId) -> Option<Arc<Voucher>> {
 fn vouchers(count: u32) -> String {
     let plural = if count == 1 { "" } else { "s" };
     format!("{count} voucher{plural}")
+}
+
+/// Whether the controller kept what a request asked for. A field that was
+/// left out is the controller's to fill in.
+fn kept<T: Copy + PartialEq>(asked: Option<T>, held: Option<T>) -> bool {
+    asked.is_none() || asked == held
+}
+
+/// Whether a voucher has every limit `request` asked for.
+fn as_asked(request: &CreateVouchersRequest, held: &Voucher) -> bool {
+    kept(request.time_limit_minutes, held.time_limit_minutes)
+        && kept(request.authorized_guest_limit, held.authorized_guest_limit)
+        && kept(request.data_usage_limit_mb, held.data_usage_limit_mb)
+        && kept(request.rx_rate_limit_kbps, held.rx_rate_limit_kbps)
+        && kept(request.tx_rate_limit_kbps, held.tx_rate_limit_kbps)
 }
 
 /// What to say when a write went through and reading its result did not.
@@ -55,10 +72,23 @@ impl App {
                 self.index_update(action);
                 self.forward_to_screen(ScreenId::Networks, action)?;
             }
+            Action::ControllerChanged => {
+                self.drop_vpn_read();
+                self.services.failed_reads = FailedReads::default();
+                return Ok(false);
+            }
             // The VPNs are not in the store, so a refresh the user asked
-            // for reads them again, and so does a new connection.
+            // for reads them again, and so does a new connection. A read
+            // from before either starts over.
             Action::Refresh | Action::Connected => {
+                if self.drop_vpn_read() {
+                    self.fetch_vpns();
+                }
                 self.forward_to_screen(ScreenId::Networks, action)?;
+                return Ok(false);
+            }
+            Action::Tick => {
+                self.report_failed_reads()?;
                 return Ok(false);
             }
             Action::RequestVpn => self.fetch_vpns(),
@@ -83,6 +113,11 @@ impl App {
             },
             // The form draws the failure, so it is sanitized like a toast.
             Action::ServiceCreated(result) => {
+                // The cursor goes to the new entry, so the screen has to
+                // hold it by now, not whenever the data bridge delivers it.
+                if result.is_ok() {
+                    self.hand_over_services()?;
+                }
                 let shown = result.clone().map_err(|error| self.shown_text(&error));
                 self.forward_to_screen(ScreenId::Networks, &Action::ServiceCreated(shown))?;
             }
@@ -91,113 +126,34 @@ impl App {
         Ok(true)
     }
 
-    /// The controller and the record a key was pressed on, or a toast that
-    /// says which of them is gone.
-    fn dns_target(&mut self, id: &EntityId) -> Option<(Controller, String)> {
-        let Some(controller) = self.controller.clone() else {
-            self.show_notification(Notification::error("Not connected"));
-            return None;
+    /// Tell the screen when a list stops or starts being readable. The
+    /// store keeps what it had, and publishes no change that would say so.
+    fn report_failed_reads(&mut self) -> Result<()> {
+        let Some(controller) = &self.controller else {
+            return Ok(());
         };
-        let Some(record) = dns_record(&controller, id) else {
-            self.report_gone("That DNS record");
-            return None;
-        };
-        let name = self.shown_text(&dns_record_name(&record));
-        Some((controller, name))
+        let failed = controller.store().failed_reads();
+        if failed != self.services.failed_reads {
+            self.services.failed_reads = failed;
+            self.forward_to_screen(ScreenId::Networks, &Action::ServiceReads(failed))?;
+            self.needs_redraw = true;
+        }
+        Ok(())
     }
 
-    fn set_dns_enabled(&mut self, id: &EntityId, on: bool) {
-        let Some((controller, name)) = self.dns_target(id) else {
-            return;
+    /// Give the screens the store's DNS records and vouchers.
+    fn hand_over_services(&mut self) -> Result<()> {
+        let Some(controller) = &self.controller else {
+            return Ok(());
         };
-        let (doing, done, still) = if on {
-            ("Enabling", "Enabled", "disabled")
-        } else {
-            ("Disabling", "Disabled", "enabled")
-        };
-        let id = id.clone();
-        self.spawn_op(&format!("{doing} {name}\u{2026}"), async move {
-            let command = Command::UpdateDnsPolicy {
-                id: id.clone(),
-                update: UpdateDnsPolicyRequest {
-                    enabled: Some(on),
-                    ..UpdateDnsPolicyRequest::default()
-                },
-            };
-            if let Err(error) = controller.execute(command).await {
-                warn!(%error, "DNS record switch failed");
-                return Notification::error(error.to_string());
-            }
-            if let Err(error) = controller.refresh_dns_policies().await {
-                return unread(&format!("The change to {name} was sent"), &error);
-            }
-            match dns_record(&controller, &id) {
-                Some(record) if record.enabled == on => {
-                    Notification::success(format!("{done} {name}"))
-                }
-                Some(_) => Notification::error(format!(
-                    "The controller accepted the change, but {name} is still {still}"
-                )),
-                None => Notification::warning(format!("{name} is no longer on the controller")),
-            }
-        });
-    }
-
-    fn delete_dns_record(&mut self, id: &EntityId) {
-        let Some((controller, name)) = self.dns_target(id) else {
-            return;
-        };
-        let id = id.clone();
-        self.spawn_op(&format!("Deleting {name}\u{2026}"), async move {
-            let command = Command::DeleteDnsPolicy { id: id.clone() };
-            if let Err(error) = controller.execute(command).await {
-                warn!(%error, "deleting a DNS record failed");
-                return Notification::error(error.to_string());
-            }
-            if let Err(error) = controller.refresh_dns_policies().await {
-                return unread(&format!("Deleting {name} was sent"), &error);
-            }
-            if dns_record(&controller, &id).is_some() {
-                return Notification::error(format!(
-                    "The controller accepted the delete, but {name} is still there"
-                ));
-            }
-            Notification::success(format!("Deleted {name}"))
-        });
-    }
-
-    /// Send the open form's record. The form hears how it went as
-    /// [`Action::ServiceCreated`]: it closes over the new record, or keeps
-    /// the draft with the reason.
-    fn create_dns_record(&mut self, request: &CreateDnsPolicyRequest) {
-        let Some(controller) = self.create_target() else {
-            return;
-        };
-        let name = self.shown_text(&request.name);
-        let command = Command::CreateDnsPolicy(request.clone());
-        let (tx, deliveries) = (self.action_tx.clone(), self.deliveries());
-        tokio::spawn(async move {
-            let created = match controller.execute(command).await {
-                Ok(CommandResult::DnsPolicy(record)) => Some(record.id),
-                Ok(_) => None,
-                Err(error) => {
-                    warn!(%error, "creating a DNS record failed");
-                    deliveries.send(Action::ServiceCreated(Err(error.to_string())));
-                    return;
-                }
-            };
-            let toast = match controller.refresh_dns_policies().await {
-                Err(error) => unread(&format!("{name} was created"), &error),
-                Ok(()) => match &created {
-                    Some(id) if dns_record(&controller, id).is_none() => Notification::warning(
-                        format!("The controller accepted {name}, but does not list it"),
-                    ),
-                    _ => Notification::success(format!("Created {name}")),
-                },
-            };
-            deliveries.send(Action::ServiceCreated(Ok(created)));
-            let _ = tx.send(Action::Notify(toast));
-        });
+        let mut records = controller.dns_policies_snapshot();
+        let mut vouchers = controller.vouchers_snapshot();
+        if let Some(sanitizer) = &self.sanitizer {
+            records = sanitizer.sanitize_dns_policies(&records);
+            vouchers = sanitizer.sanitize_vouchers(&vouchers);
+        }
+        self.process_action(&Action::DnsPoliciesUpdated(records))?;
+        self.process_action(&Action::VouchersUpdated(vouchers))
     }
 
     /// Send the open form's vouchers. The form hears how it went like the
@@ -206,10 +162,11 @@ impl App {
         let Some(controller) = self.create_target() else {
             return;
         };
-        let asked = request.count;
-        let command = Command::CreateVouchers(request.clone());
-        let (tx, deliveries) = (self.action_tx.clone(), self.deliveries());
+        let request = request.clone();
+        let deliveries = self.deliveries();
         tokio::spawn(async move {
+            let asked = vouchers(request.count);
+            let command = Command::CreateVouchers(request.clone());
             let created = match controller.execute(command).await {
                 Ok(CommandResult::Vouchers(created)) => created,
                 Ok(_) => Vec::new(),
@@ -220,18 +177,23 @@ impl App {
                 }
             };
             let toast = if let Err(error) = controller.refresh_vouchers().await {
-                unread(&format!("{} created", vouchers(asked)), &error)
+                unread(&format!("The controller accepted {asked}"), &error)
             } else {
-                let listed = created
+                let listed: Vec<Arc<Voucher>> = created
                     .iter()
-                    .filter(|made| voucher(&controller, &made.id).is_some())
-                    .count();
-                if u32::try_from(listed) == Ok(asked) {
-                    Notification::success(format!("Created {}", vouchers(asked)))
+                    .filter_map(|made| voucher(&controller, &made.id))
+                    .collect();
+                if u32::try_from(listed.len()) != Ok(request.count) {
+                    Notification::warning(format!(
+                        "The controller accepted {asked}, but lists {} of them",
+                        listed.len()
+                    ))
+                } else if listed.iter().all(|held| as_asked(&request, held)) {
+                    Notification::success(format!("Created {asked}"))
                 } else {
                     Notification::warning(format!(
-                        "The controller accepted {}, but lists {listed} of them",
-                        vouchers(asked)
+                        "The controller added {asked} with other limits than you set. Check \
+                         them before handing one out."
                     ))
                 }
             };
@@ -239,10 +201,12 @@ impl App {
             // topmost of them.
             let first = created.into_iter().min_by(|a, b| a.code.cmp(&b.code));
             deliveries.send(Action::ServiceCreated(Ok(first.map(|made| made.id))));
-            let _ = tx.send(Action::Notify(toast));
+            deliveries.send(Action::Notify(toast));
         });
     }
 
+    /// Delete a voucher. The toasts name it by its note: its code would
+    /// stay in the notification history and, on a failure, in the log.
     fn delete_voucher(&mut self, id: &EntityId) {
         let Some(controller) = self.controller.clone() else {
             self.show_notification(Notification::error("Not connected"));
@@ -252,39 +216,56 @@ impl App {
             self.report_gone("That voucher");
             return;
         };
-        let code = self.sanitizer.as_ref().map_or_else(
-            || held.code.clone(),
-            |sanitizer| sanitizer.sanitize_voucher(&held).code,
-        );
+        let note = match &self.sanitizer {
+            Some(sanitizer) => sanitizer.sanitize_voucher(&held).name,
+            None => held.name.clone(),
+        };
+        // One made without a note is noted down as "Voucher".
+        let name = match note.filter(|note| !note.is_empty() && note != "Voucher") {
+            Some(note) => format!("the {note} voucher"),
+            None => "the voucher".to_owned(),
+        };
         let id = id.clone();
-        self.spawn_op(&format!("Deleting voucher {code}\u{2026}"), async move {
+        self.spawn_op(&format!("Deleting {name}\u{2026}"), async move {
             let command = Command::DeleteVoucher { id: id.clone() };
             if let Err(error) = controller.execute(command).await {
                 warn!(%error, "deleting a voucher failed");
                 return Notification::error(error.to_string());
             }
             if let Err(error) = controller.refresh_vouchers().await {
-                return unread(&format!("Deleting voucher {code} was sent"), &error);
+                return unread(&format!("Deleting {name} was sent"), &error);
             }
             if voucher(&controller, &id).is_some() {
                 return Notification::error(format!(
-                    "The controller accepted the delete, but voucher {code} is still there"
+                    "The controller accepted the delete, but {name} is still there"
                 ));
             }
-            Notification::success(format!("Deleted voucher {code}"))
+            Notification::success(format!("Deleted {name}"))
         });
     }
 
-    /// Read the site's VPNs for the Networks screen. A failure is drawn in
-    /// the tab, never toasted, since the read repeats on a timer.
-    fn fetch_vpns(&self) {
+    /// Stop the VPN read that is running. Returns whether there was one.
+    fn drop_vpn_read(&mut self) -> bool {
+        let read = self.services.vpn_read.take();
+        let running = read.filter(|read| !read.is_finished());
+        running.inspect(AbortHandle::abort).is_some()
+    }
+
+    /// Read the site's VPNs for the Networks screen, unless a read is
+    /// running already. A failure is drawn in the tab, never toasted, since
+    /// the read repeats on a timer.
+    fn fetch_vpns(&mut self) {
+        let running = self.services.vpn_read.as_ref();
+        if running.is_some_and(|read| !read.is_finished()) {
+            return;
+        }
         let deliveries = self.deliveries();
         let Some(controller) = self.controller.clone() else {
             deliveries.send(Action::VpnFetched(Err("not connected".into())));
             return;
         };
         let sanitizer = self.sanitizer.clone();
-        tokio::spawn(async move {
+        let read = tokio::spawn(async move {
             let read = controller.vpn_inventory().await;
             let result = match (&read, sanitizer.as_deref()) {
                 (Ok(vpn), Some(sanitizer)) => Ok(Arc::new(sanitizer.sanitize_vpn_inventory(vpn))),
@@ -297,18 +278,19 @@ impl App {
             };
             deliveries.send(Action::VpnFetched(result));
         });
+        self.services.vpn_read = Some(read.abort_handle());
     }
 
     /// Dial a VPN client connection again. The controller answers before
-    /// the connection is up, so the toast says it was asked, and the tab
-    /// shows how it goes.
+    /// the connection is up, and answers the same when it does nothing, so
+    /// the toast says only that it was asked. The tab shows how it goes.
     fn restart_vpn(&mut self, id: &EntityId, name: &str) {
         let Some(controller) = self.controller.clone() else {
             self.show_notification(Notification::error("Not connected"));
             return;
         };
         let command = Command::RestartVpnClientConnection { id: id.clone() };
-        let done = format!("{name} is reconnecting");
+        let done = format!("Restart requested for {name}");
         let deliveries = self.deliveries();
         self.spawn_op(&format!("Restarting {name}\u{2026}"), async move {
             if let Err(error) = controller.execute(command).await {
@@ -316,7 +298,7 @@ impl App {
                 return Notification::error(error.to_string());
             }
             deliveries.send(Action::RequestVpn);
-            Notification::success(done)
+            Notification::info(done)
         });
     }
 

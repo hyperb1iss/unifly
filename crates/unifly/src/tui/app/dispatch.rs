@@ -14,11 +14,13 @@ impl App {
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     pub(super) fn process_action(&mut self, action: &Action) -> Result<()> {
         if let Action::FromController { generation, action } = action {
-            return if *generation == self.generation {
-                self.process_action(action)
-            } else {
-                Ok(())
-            };
+            if *generation == self.generation {
+                return self.process_action(action);
+            }
+            if action.is_failed_write() {
+                self.show_notification(Notification::left_behind());
+            }
+            return Ok(());
         }
         let invalidates = action_invalidates(action);
         if self.handle_monitor_action(action)?
@@ -161,6 +163,7 @@ impl App {
             }
             Action::ControllerChanged => {
                 self.generation += 1;
+                self.notices.abandon_work();
                 // The status bar speaks for the controller being connected
                 // to from this moment, and not from whenever the bridge
                 // first reports.

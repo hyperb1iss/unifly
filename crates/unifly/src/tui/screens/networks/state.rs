@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::net::IpAddr;
 use std::sync::Arc;
 
+use unifly_api::store::FailedReads;
 use unifly_api::{EntityId, Network};
 
 use super::NetworksScreen;
@@ -51,6 +52,7 @@ impl NetworksScreen {
             dns: List::default(),
             vpn: VpnTab::default(),
             vouchers: List::default(),
+            failed_reads: FailedReads::default(),
             zones: Arc::default(),
             clients: Arc::default(),
             devices: Arc::default(),
@@ -98,6 +100,7 @@ impl NetworksScreen {
             }
             Action::DnsPoliciesUpdated(records) => self.dns.replace(order::dns_policies(records)),
             Action::VouchersUpdated(vouchers) => self.vouchers.replace(order::vouchers(vouchers)),
+            Action::ServiceReads(failed) => self.failed_reads = *failed,
             Action::FirewallZonesUpdated(zones) => self.zones = Arc::clone(zones),
             Action::ClientsUpdated(clients) => {
                 self.clients = Arc::clone(clients);
@@ -160,14 +163,14 @@ impl NetworksScreen {
             return;
         };
         let created = match result {
-            Ok(created) => created.cloned(),
+            Ok(created) => created,
             Err(message) => return open.get_mut().refused(message.to_owned()),
         };
         match (self.form.take(), created) {
-            (Some(OpenForm::Dns(_)), Some(id)) => self.dns.select_when_listed(id),
-            (Some(OpenForm::Vouchers(_)), Some(id)) => self.vouchers.select_when_listed(id),
-            _ => {}
-        }
+            (Some(OpenForm::Dns(_)), Some(id)) => self.dns.reveal(id),
+            (Some(OpenForm::Vouchers(_)), Some(id)) => self.vouchers.reveal(id),
+            _ => false,
+        };
     }
 }
 

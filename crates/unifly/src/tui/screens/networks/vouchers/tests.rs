@@ -262,7 +262,7 @@ fn an_empty_tab_says_why() {
     let mut screen = voucher_screen(Vec::new(), false);
     let text = draw(&screen, 100, 12);
     assert!(text.contains("Integration API"), "{text}");
-    assert_eq!(screen.voucher_hints().len(), 0);
+    assert_eq!(screen.voucher_offers().len(), 0);
     let Some(Action::Notify(refusal)) = press(&mut screen, KeyCode::Char('c')) else {
         panic!("c says why it cannot create one");
     };
@@ -283,8 +283,6 @@ fn a_new_voucher_is_selected_even_when_a_search_hides_it() {
     screen.apply_action(&Action::ServiceWrite(ServiceWrite::CreateVouchers(
         Box::new(request),
     )));
-    let id = EntityId::from("v9".to_owned());
-    screen.apply_action(&Action::ServiceCreated(Ok(Some(id))));
     let mut listed = shelf();
     listed.push(voucher(
         "v9",
@@ -292,6 +290,8 @@ fn a_new_voucher_is_selected_even_when_a_search_hides_it() {
         &json!({"name": "Late arrival"}),
     ));
     screen.apply_action(&Action::VouchersUpdated(Arc::new(listed)));
+    let id = EntityId::from("v9".to_owned());
+    screen.apply_action(&Action::ServiceCreated(Ok(Some(id))));
     let text = draw(&screen, 100, 12);
     let row = text
         .lines()

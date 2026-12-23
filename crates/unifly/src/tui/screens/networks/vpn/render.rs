@@ -18,9 +18,16 @@ use super::rows::{Kind, State, VpnRow};
 fn state_look(state: &State) -> (&'static str, String, Color) {
     match state {
         State::Up => ("\u{25CF}", "up".into(), theme::success()),
-        State::Serving(None) => ("\u{25CF}", "on".into(), theme::success()),
-        State::Serving(Some(0)) => ("\u{25CF}", "on, idle".into(), theme::success()),
-        State::Serving(Some(users)) => ("\u{25CF}", format!("{users} online"), theme::success()),
+        State::Serving { online, all } => {
+            let users = match (online, all) {
+                (0, true) => "on, idle".into(),
+                (0, false) => "on".into(),
+                (online, true) => format!("{online} online"),
+                // At least these: someone else may be on it.
+                (online, false) => format!("{online}+ online"),
+            };
+            ("\u{25CF}", users, theme::success())
+        }
         State::Connecting => ("\u{25D0}", "connecting".into(), theme::warning()),
         State::Down => ("\u{25CB}", "down".into(), theme::error()),
         State::Off => ("\u{25CB}", "off".into(), theme::text_muted()),

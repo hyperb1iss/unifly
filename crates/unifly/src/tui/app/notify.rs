@@ -85,6 +85,8 @@ pub(super) struct Notices {
     toasts: VecDeque<Toast>,
     history: VecDeque<Past>,
     next_id: u64,
+    /// The last toast begun for a controller the session has left.
+    abandoned: u64,
     pub(super) pending_release: Option<String>,
 }
 
@@ -181,11 +183,25 @@ impl Notices {
     /// it. The result is news however long the work took, so it is the
     /// newest toast: where the progress toast stood, a short terminal
     /// could have no room for it, and it would expire undrawn.
+    /// For work the session has left behind, only that it failed is news.
     pub(super) fn finish(&mut self, id: Option<u64>, notification: Notification) {
         if let Some(id) = id {
+            if id <= self.abandoned {
+                if notification.failed() {
+                    self.show(Notification::left_behind());
+                }
+                return;
+            }
             self.dismiss(id);
         }
         self.show(notification);
+    }
+
+    /// Forget the work in flight, for when its controller is no longer the
+    /// one on screen.
+    pub(super) fn abandon_work(&mut self) {
+        self.toasts.retain(|toast| !toast.progress);
+        self.abandoned = self.next_id;
     }
 
     pub(super) fn dismiss(&mut self, id: u64) {

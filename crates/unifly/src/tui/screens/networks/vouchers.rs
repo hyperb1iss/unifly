@@ -12,11 +12,11 @@ use unifly_api::model::Voucher;
 use crate::tui::action::{Action, ConfirmRequest, Notification, ServiceWrite};
 use crate::tui::copy::Copyable;
 use crate::tui::widgets::bytes_fmt::fmt_uptime;
-use crate::tui::widgets::click::{self, Hint};
 
 use super::NetworksScreen;
 use super::form::OpenForm;
 use super::list::Listed;
+use super::offer::Offer;
 
 use self::form::VoucherForm;
 
@@ -70,12 +70,9 @@ fn away(time: Timestamp) -> String {
     }
 }
 
-/// The code is what a guest types in, so it is what `y` copies.
+/// The code for a guest, then the ID the CLI takes.
 pub(super) fn copyable(voucher: &Voucher) -> Vec<Copyable> {
-    vec![
-        Copyable::new("code", voucher.code.as_str()),
-        Copyable::id(&voucher.id),
-    ]
+    vec![Copyable::voucher_code(voucher), Copyable::id(&voucher.id)]
 }
 
 fn guests(count: u32) -> String {
@@ -155,15 +152,15 @@ impl NetworksScreen {
         ))
     }
 
-    pub(super) fn voucher_hints(&self) -> Vec<(u8, Hint)> {
-        let mut hints = Vec::new();
+    pub(super) fn voucher_offers(&self) -> Vec<Offer> {
+        let mut offers = Vec::new();
         if self.vouchers_reachable() == Some(true) {
-            hints.push((1, Hint::button("c", "new", click::char_key('c'))));
+            offers.push(Offer::letter(1, "c", "new", "Create vouchers"));
         }
         if self.vouchers.selected().is_some() {
-            hints.push((3, Hint::button("D", "delete", click::char_key('D'))));
+            offers.push(Offer::letter(3, "D", "delete", "Delete the voucher"));
         }
-        hints
+        offers
     }
 
     pub(super) fn vouchers_empty_reason(&self) -> &'static str {
@@ -172,6 +169,9 @@ impl NetworksScreen {
             Some(false) => {
                 "Vouchers come from the Integration API, which this profile cannot reach. Add \
                  an API key to it to see them."
+            }
+            Some(true) if self.failed_reads.vouchers => {
+                "Vouchers could not be read. Press ^r to try again."
             }
             Some(true) => "No hotspot vouchers on this site. Press c to make some.",
         }

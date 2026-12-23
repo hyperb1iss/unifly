@@ -2,6 +2,7 @@
 //! other sites, and the connections it makes as a client. None of it is in
 //! the controller's store, so the tab reads it while it is on screen.
 
+mod evidence;
 mod render;
 mod rows;
 
@@ -13,12 +14,13 @@ use unifly_api::{Client, EntityId, HealthSummary, VpnInventory};
 
 use crate::tui::action::{Action, ConfirmRequest, NetworksSubTab, Notification, ServiceWrite};
 use crate::tui::copy::Copyable;
-use crate::tui::widgets::click::{self, Hint};
 
 use super::NetworksScreen;
 use super::list::List;
+use super::offer::Offer;
 
-use self::rows::{Health, Kind, State, VpnRow};
+use self::evidence::Health;
+use self::rows::{Kind, State, VpnRow};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 /// How soon a read that failed is tried again.
@@ -184,12 +186,9 @@ impl NetworksScreen {
         ))
     }
 
-    pub(super) fn vpn_hints(&self) -> Vec<(u8, Hint)> {
-        self.vpn
-            .list
-            .selected()
-            .filter(|row| restartable(row))
-            .map(|_| (1, Hint::button("R", "restart", click::char_key('R'))))
+    pub(super) fn vpn_offers(&self) -> Vec<Offer> {
+        let row = self.vpn.list.selected().filter(|row| restartable(row));
+        row.map(|_| Offer::letter(1, "R", "restart", "Restart the connection"))
             .into_iter()
             .collect()
     }

@@ -6,13 +6,14 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use unifly_api::{
-    Client, ClientType, EntityId, HealthSummary, IpsecSa, MagicSiteToSiteVpnConfig,
-    RemoteAccessVpnServer, SiteToSiteVpn, VpnClientConnection, VpnClientProfile, VpnInventory,
-    WireGuardPeer,
+    Client, ClientType, EntityId, MagicSiteToSiteVpnConfig, RemoteAccessVpnServer, SiteToSiteVpn,
+    VpnClientConnection, VpnClientProfile, VpnInventory, WireGuardPeer,
 };
 
 use crate::tui::screens::networks::list::Listed;
 use crate::tui::screens::networks::subnet::Subnet;
+
+use super::evidence::{Connected, Health, TunnelEvidence};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -43,9 +44,12 @@ pub(super) enum State {
     Down,
     /// Switched off in its settings.
     Off,
-    /// A server that is on, with this many users connected when that is
-    /// known.
-    Serving(Option<usize>),
+    /// A server that is on. `online` users are seen on it, and `all` says
+    /// that nobody else can be.
+    Serving {
+        online: usize,
+        all: bool,
+    },
     /// A state the controller reports in words of its own.
     Other(String),
     Unknown,
@@ -53,7 +57,7 @@ pub(super) enum State {
 
 impl State {
     /// A status word from the controller. Each protocol has its own set.
-    fn reported(word: Option<&str>) -> Self {
+    pub(super) fn reported(word: Option<&str>) -> Self {
         let Some(word) = word.map(str::trim).filter(|word| !word.is_empty()) else {
             return Self::Unknown;
         };
@@ -66,41 +70,6 @@ impl State {
             }
             "disconnected" | "down" | "offline" | "inactive" | "failed" | "error" => Self::Down,
             other => Self::Other(other.replace(['_', '-'], " ")),
-        }
-    }
-}
-
-/// The VPN counts in site health.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct Health {
-    users: Option<u64>,
-    tunnels_up: Option<u64>,
-    tunnels_down: Option<u64>,
-}
-
-impl Health {
-    pub(super) fn of(summaries: &[HealthSummary]) -> Self {
-        let Some(vpn) = summaries
-            .iter()
-            .find(|summary| summary.subsystem.eq_ignore_ascii_case("vpn"))
-        else {
-            return Self::default();
-        };
-        let count = |key: &str| vpn.extra.get(key).and_then(serde_json::Value::as_u64);
-        Self {
-            users: count("remote_user_num_active"),
-            tunnels_up: count("site_to_site_num_active"),
-            tunnels_down: count("site_to_site_num_inactive"),
-        }
-    }
-
-    /// What the counts say of any one tunnel, which is something only when
-    /// every tunnel is in the same state.
-    fn every_tunnel(self) -> State {
-        match (self.tunnels_up, self.tunnels_down) {
-            (Some(1..), Some(0)) => State::Up,
-            (Some(0), Some(1..)) => State::Down,
-            _ => State::Unknown,
         }
     }
 }
@@ -167,7 +136,7 @@ impl Listed for VpnRow {
 }
 
 /// A protocol's name, from the controller's word for the kind of VPN.
-fn protocol(vpn_type: &str) -> &'static str {
+pub(super) fn protocol(vpn_type: &str) -> &'static str {
     let vpn_type = vpn_type.to_ascii_lowercase();
     [
         ("wireguard", "WireGuard"),
@@ -212,39 +181,6 @@ fn by_name<T>(items: &[T], name: impl Fn(&T) -> &str) -> Vec<&T> {
     items
 }
 
-/// Who is connected to the site's servers, and whether that is everyone.
-struct Connected<'a> {
-    clients: Vec<&'a Client>,
-    /// Site health counts as many users as the client list has, so one who
-    /// is not on it is not connected.
-    complete: bool,
-}
-
-impl<'a> Connected<'a> {
-    fn new(clients: &'a [Arc<Client>], health: Health) -> Self {
-        let clients: Vec<&Client> = clients
-            .iter()
-            .map(AsRef::as_ref)
-            .filter(|client| matches!(client.client_type, ClientType::Vpn | ClientType::Teleport))
-            .collect();
-        // Teleport has no server of the site's, so health counts it apart.
-        let users = clients
-            .iter()
-            .filter(|client| client.client_type == ClientType::Vpn)
-            .count();
-        let complete = health.users.and_then(|users| usize::try_from(users).ok()) == Some(users);
-        Self { clients, complete }
-    }
-
-    fn at(&self, address: Option<&String>) -> Option<&'a Client> {
-        let address = address?.split('/').next()?.parse().ok()?;
-        self.clients
-            .iter()
-            .find(|client| client.ip == Some(address))
-            .copied()
-    }
-}
-
 /// Every VPN of the site: each server over its users, the ones that are on
 /// first, then the tunnels to other sites, then the gateway's own client
 /// connections.
@@ -253,33 +189,39 @@ pub(super) fn build(
     clients: &[Arc<Client>],
     health: Health,
 ) -> Vec<Arc<VpnRow>> {
-    let connected = Connected::new(clients, health);
-    let mut placed: HashSet<&EntityId> = HashSet::new();
+    let peers = vpn.peers.as_deref().unwrap_or_default();
+    let connected = Connected::new(clients, peers, health);
+    let mut placed: HashSet<&EntityId> =
+        connected.peers.values().map(|client| &client.id).collect();
+    let on_subnet = |server: &RemoteAccessVpnServer, client: &Client| {
+        let subnet = server.gateway_subnet.as_deref().and_then(Subnet::parse);
+        subnet
+            .zip(client.ip)
+            .is_some_and(|(subnet, ip)| subnet.holds(ip))
+    };
+    // A user who fits no server may be on any of them.
+    let everyone_is_placed = connected.complete
+        && connected.users().all(|user| {
+            placed.contains(&user.id) || vpn.servers.iter().any(|server| on_subnet(server, user))
+        });
     let mut rows = Vec::new();
     let mut servers = by_name(&vpn.servers, |server| &server.name);
     servers.sort_by_key(|server| !server.enabled);
     for server in servers {
-        let mut users: Vec<VpnRow> = Vec::new();
-        for peer in by_name(vpn.peers.as_deref().unwrap_or_default(), |peer| &peer.name) {
-            if peer.server_id.as_ref() == Some(&server.id) {
-                let client = connected.at(peer.interface_ip.as_ref());
-                placed.extend(client.map(|client| &client.id));
-                users.push(peer_row(peer, server, client, connected.complete));
-            }
-        }
+        let mut users: Vec<VpnRow> = by_name(peers, |peer| &peer.name)
+            .into_iter()
+            .filter(|peer| peer.server_id.as_ref() == Some(&server.id))
+            .map(|peer| peer_row(peer, server, &connected))
+            .collect();
         let configured = users.len();
         // Users of the other protocols are not listed anywhere, so only
         // the connected ones can be shown, by the address they were given.
-        let subnet = server.gateway_subnet.as_deref().and_then(Subnet::parse);
         for client in by_name(&connected.clients, |client| client_name(client)) {
-            let here = subnet
-                .zip(client.ip)
-                .is_some_and(|(subnet, ip)| subnet.holds(ip));
-            if here && placed.insert(&client.id) {
+            if on_subnet(server, client) && placed.insert(&client.id) {
                 users.push(user_row(client, Some(server)));
             }
         }
-        rows.push(server_row(server, &users, configured, connected.complete));
+        rows.push(server_row(server, &users, configured, everyone_is_placed));
         rows.extend(users);
     }
     for client in by_name(&connected.clients, |client| client_name(client)) {
@@ -288,10 +230,11 @@ pub(super) fn build(
         }
     }
 
+    let evidence = TunnelEvidence::new(vpn, health);
     let mut tunnels: Vec<VpnRow> = vpn
         .site_to_site
         .iter()
-        .map(|tunnel| tunnel_row(tunnel, vpn.ipsec_sas.as_deref(), health))
+        .map(|tunnel| tunnel_row(tunnel, &evidence))
         .chain(
             vpn.magic_site_to_site
                 .iter()
@@ -313,7 +256,7 @@ fn server_row(
     server: &RemoteAccessVpnServer,
     users: &[VpnRow],
     configured: usize,
-    complete: bool,
+    everyone_is_placed: bool,
 ) -> VpnRow {
     let mut row = VpnRow::new(
         &server.id,
@@ -323,7 +266,10 @@ fn server_row(
     );
     let online = users.iter().filter(|user| user.state == State::Up).count();
     row.state = if server.enabled {
-        State::Serving((complete || online > 0).then_some(online))
+        State::Serving {
+            online,
+            all: everyone_is_placed,
+        }
     } else {
         State::Off
     };
@@ -342,8 +288,7 @@ fn server_row(
 fn peer_row(
     peer: &WireGuardPeer,
     server: &RemoteAccessVpnServer,
-    client: Option<&Client>,
-    everyone_is_known: bool,
+    connected: &Connected<'_>,
 ) -> VpnRow {
     let mut row = VpnRow::new(
         &peer.id,
@@ -351,9 +296,10 @@ fn peer_row(
         peer.name.clone(),
         protocol(&server.vpn_type),
     );
+    let client = connected.peers.get(&peer.id).copied();
     row.state = match client {
         Some(_) => State::Up,
-        None if everyone_is_known || !server.enabled => State::Down,
+        None if !server.enabled || connected.rules_out(peer) => State::Down,
         None => State::Unknown,
     };
     row.address.clone_from(&peer.interface_ip);
@@ -399,29 +345,18 @@ fn connected_client(row: &mut VpnRow, client: &Client) {
     row.traffic = client.tx_bytes.zip(client.rx_bytes);
 }
 
-fn tunnel_row(tunnel: &SiteToSiteVpn, sas: Option<&[IpsecSa]>, health: Health) -> VpnRow {
+fn tunnel_row(tunnel: &SiteToSiteVpn, evidence: &TunnelEvidence<'_>) -> VpnRow {
     let mut row = VpnRow::new(
         &tunnel.id,
         Kind::SiteToSite,
         tunnel.name.clone(),
         protocol(&tunnel.vpn_type),
     );
-    let association = sas.unwrap_or_default().iter().find(|sa| {
-        let far_end = tunnel.remote_host.is_some() && sa.remote_ip == tunnel.remote_host;
-        far_end || sa.name.as_deref() == Some(tunnel.name.as_str())
-    });
-    row.state = match association {
-        _ if !tunnel.enabled => State::Off,
-        // An association with no state of its own still means a tunnel.
-        Some(sa) if sa.state.is_none() => State::Up,
-        Some(sa) => State::reported(sa.state.as_deref()),
-        // The list answers for IPsec alone.
-        None if sas.is_some() && row.protocol == "IPsec" => State::Down,
-        None => health.every_tunnel(),
-    };
+    let (state, association) = evidence.of(tunnel);
+    row.state = state;
     row.address.clone_from(&tunnel.remote_host);
     row.subnets.clone_from(&tunnel.remote_vpn_subnets);
-    if let Some(sa) = association.filter(|_| tunnel.enabled) {
+    if let Some(sa) = association {
         let bytes = |count: Option<i64>| count.and_then(|count| u64::try_from(count).ok());
         row.traffic = bytes(sa.tx_bytes).zip(bytes(sa.rx_bytes));
         row.up_secs = bytes(sa.uptime);

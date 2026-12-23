@@ -9,6 +9,7 @@ use unifly_api::model::{
     Voucher, WifiBroadcast,
 };
 use unifly_api::session_models::{ChannelAvailability, RogueAp};
+use unifly_api::store::FailedReads;
 use unifly_api::{
     Client, CreateDnsPolicyRequest, CreateNetworkRequest, CreateVouchersRequest, Device, EntityId,
     Event, EventHistoryQuery, Network, UpdateNetworkRequest, VpnInventory,
@@ -340,6 +341,24 @@ impl Notification {
             message: msg.into(),
             level: NotificationLevel::Warning,
         }
+    }
+
+    /// Whether it says that something did not go as asked.
+    pub fn failed(&self) -> bool {
+        matches!(
+            self.level,
+            NotificationLevel::Warning | NotificationLevel::Error
+        )
+    }
+
+    /// For a write whose bad news arrives after the session moved to
+    /// another controller. It gives no names: a redacting session masks
+    /// those of the controller it is on now.
+    pub fn left_behind() -> Self {
+        Self::warning(
+            "A change sent before the connection switched may not have gone through. \
+             Check it on that controller.",
+        )
     }
 }
 
@@ -686,6 +705,9 @@ pub enum Action {
     NetworksSubTab(NetworksSubTab),
     DnsPoliciesUpdated(Arc<Vec<Arc<DnsPolicy>>>),
     VouchersUpdated(Arc<Vec<Arc<Voucher>>>),
+    /// Which of the two could not be read last time, so what screens hold
+    /// of it is old, or missing.
+    ServiceReads(FailedReads),
     ServiceWrite(ServiceWrite),
     /// The open create form's request is back: the new entry to select
     /// once the list shows it, or why nothing was created.
@@ -845,6 +867,18 @@ pub enum Action {
     SetupNewProfile(String),
     /// Leave a setup wizard that was opened from a running session.
     SetupCancelled,
+}
+
+impl Action {
+    /// Whether this says that a write did not go as asked.
+    pub(super) fn is_failed_write(&self) -> bool {
+        match self {
+            Self::ServiceCreated(result) => result.is_err(),
+            Self::NetworkEditResult(result) => result.is_err(),
+            Self::Notify(notification) => notification.failed(),
+            _ => false,
+        }
+    }
 }
 
 #[cfg(test)]

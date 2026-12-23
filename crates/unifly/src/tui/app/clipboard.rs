@@ -35,16 +35,26 @@ impl App {
 
     /// Copy a value, and say what was copied. The run loop sends it to the
     /// terminal between two frames.
-    pub(super) fn copy(&mut self, Copyable { what, value, .. }: &Copyable) {
+    pub(super) fn copy(&mut self, copied: &Copyable) {
+        let Copyable {
+            what,
+            value,
+            unsaid,
+            ..
+        } = copied;
         // The same text goes to the clipboard and into the toast, so a
         // redacted session cannot copy what it does not say.
         let text = self.shown_text(value);
+        let said = if *unsaid {
+            format!("Copied the {what}")
+        } else {
+            format!("Copied {what} {text}")
+        };
         // Only the last copy is on the clipboard, so its toast takes over
         // from the one before.
-        self.copy_toast = self.notices.show_over(
-            self.copy_toast,
-            Notification::success(format!("Copied {what} {text}")),
-        );
+        self.copy_toast = self
+            .notices
+            .show_over(self.copy_toast, Notification::success(said));
         self.clipboard = Some(text);
     }
 
@@ -176,6 +186,36 @@ mod tests {
         assert!(frame(&mut app).contains(&format!("Copied MAC {copied}")));
     }
 
+    /// The code is on the clipboard for a guest. Toasts and the history
+    /// behind them outlast that, so neither repeats it.
+    #[tokio::test]
+    async fn a_copied_voucher_code_is_said_nowhere() {
+        use crate::tui::action::NetworksSubTab;
+        use unifly_api::{Controller, DemoFleetOptions};
+
+        let demo = Controller::demo(DemoFleetOptions::default());
+        demo.connect().await.expect("demo");
+        let mut app = App::new(None, None, false, true);
+        app.active_screen = ScreenId::Networks;
+        for action in [
+            Action::VouchersUpdated(demo.vouchers_snapshot()),
+            Action::NetworksSubTab(NetworksSubTab::Vouchers),
+        ] {
+            app.process_action(&action).expect("vouchers");
+        }
+        let code = press(&mut app, 'y').expect("the code is copied");
+        assert!(
+            demo.vouchers_snapshot()
+                .iter()
+                .any(|voucher| voucher.code == code)
+        );
+        assert_eq!(app.notices.messages(), ["Copied the voucher code"]);
+        press(&mut app, 'n');
+        let history = frame(&mut app);
+        assert!(history.contains("Copied the voucher code"), "{history}");
+        assert!(!format!("{:?}", app.notices).contains(&code));
+    }
+
     #[tokio::test]
     async fn every_list_offers_its_row_and_never_a_secret() {
         use crate::tui::action::{Access, FirewallSubTab, NetworksSubTab, WifiSubTab};
@@ -213,7 +253,7 @@ mod tests {
         for (tab, wanted) in [
             (NetworksSubTab::Networks, ["subnet", "ID"]),
             (NetworksSubTab::Dns, ["name", "answer"]),
-            (NetworksSubTab::Vouchers, ["code", "ID"]),
+            (NetworksSubTab::Vouchers, ["voucher code", "ID"]),
         ] {
             let open = Some(Action::NetworksSubTab(tab));
             assert_eq!(offers(ScreenId::Networks, open), wanted, "{tab:?}");

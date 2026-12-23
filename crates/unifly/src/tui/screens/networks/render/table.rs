@@ -7,10 +7,10 @@ use unifly_api::Network;
 
 use crate::tui::screens::networks::NetworksScreen;
 use crate::tui::screens::networks::list::Cursor;
+use crate::tui::screens::networks::offer::Offer;
 use crate::tui::screens::networks::usage::{Pool, Usage};
 use crate::tui::table::{Sheet, known};
 use crate::tui::theme;
-use crate::tui::widgets::click::{self, Hint};
 
 use super::detail::{detail_grid, dhcp_label, management_label, zone_name};
 use super::{name_cell, stepped_back};
@@ -27,24 +27,23 @@ impl NetworksScreen {
         }
     }
 
-    /// What the status bar offers for the selected network. Nothing acts
-    /// on a network when there is none, creating one needs the Integration
-    /// API, and the default network cannot be deleted.
-    pub(in crate::tui::screens::networks) fn network_hints(&self) -> Vec<(u8, Hint)> {
-        let mut hints = Vec::new();
+    /// What the keys do for the selected network. Creating one needs the
+    /// Integration API, and the default network cannot be deleted.
+    pub(in crate::tui::screens::networks) fn network_offers(&self) -> Vec<Offer> {
+        let mut offers = Vec::new();
         let network = self.selected_network();
         if network.is_some() {
-            hints.push((1, Hint::button("e", "edit", click::char_key('e'))));
+            offers.push(Offer::letter(1, "e", "edit", "Edit the network"));
         }
         let can_create =
             !self.networks.all().is_empty() || self.access.is_some_and(|access| access.integration);
         if can_create {
-            hints.push((2, Hint::button("c", "new", click::char_key('c'))));
+            offers.push(Offer::letter(2, "c", "new", "Create a network"));
         }
         if network.is_some_and(|network| !network.is_default) {
-            hints.push((3, Hint::button("D", "delete", click::char_key('D'))));
+            offers.push(Offer::letter(3, "D", "delete", "Delete the network"));
         }
-        hints
+        offers
     }
 
     pub(in crate::tui::screens::networks) fn network_detail(

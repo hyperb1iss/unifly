@@ -349,15 +349,34 @@ fn the_form_locks_while_saving_and_closes_over_the_new_record() {
     assert!(screen.captures_input());
 
     screen.apply_action(&sent);
+    screen.apply_action(&Action::DnsPoliciesUpdated(Arc::new(vec![
+        record("nas", &json!({})),
+        record("zeta", &json!({})),
+    ])));
     screen.apply_action(&Action::ServiceCreated(Ok(Some(EntityId::from("zeta")))));
     assert!(!screen.captures_input());
-    // The list may arrive after the answer; the cursor still lands on it.
+    let selected = screen.dns.selected().map(|r| r.domain.clone());
+    assert_eq!(selected.as_deref(), Some("zeta.studio.example"));
+}
+
+/// A record the controller took but does not list may turn up minutes
+/// later, when the cursor is on something else that `E` is about to
+/// switch.
+#[test]
+fn a_new_record_that_is_listed_late_does_not_take_the_cursor() {
+    let mut screen = dns_screen(vec![record("nas", &json!({}))]);
+    fill(&mut screen, 0, &["zeta.studio.example", "10.40.20.9"]);
+    let request = submit(&mut screen).expect("a valid record");
+    screen.apply_action(&Action::ServiceWrite(ServiceWrite::CreateDns(Box::new(
+        request,
+    ))));
+    screen.apply_action(&Action::ServiceCreated(Ok(Some(EntityId::from("zeta")))));
     screen.apply_action(&Action::DnsPoliciesUpdated(Arc::new(vec![
         record("nas", &json!({})),
         record("zeta", &json!({})),
     ])));
     let selected = screen.dns.selected().map(|r| r.domain.clone());
-    assert_eq!(selected.as_deref(), Some("zeta.studio.example"));
+    assert_eq!(selected.as_deref(), Some("nas.studio.example"));
 }
 
 #[test]

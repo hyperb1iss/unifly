@@ -78,7 +78,8 @@ pub trait Component: Send {
     }
 
     /// What `y` (the first) and `Y` (the second) copy from the selected
-    /// row, or nothing where no row is selected. Never a secret.
+    /// row, or nothing where no row is selected. Never a secret, except
+    /// for a voucher's code: [`Copyable`] says why.
     fn copyable(&self) -> Vec<Copyable> {
         Vec::new()
     }
