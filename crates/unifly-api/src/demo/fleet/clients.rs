@@ -14,7 +14,7 @@ use crate::demo::catalog::{NETWORKS, PLACES, WIRED, WIRELESS_KINDS};
 use crate::demo::rng::{DemoRng, to_u64};
 use crate::model::common::{Bandwidth, DataSource};
 use crate::model::{
-    Client, ClientType, Device, EntityId, GuestAuth, MacAddress, Network, WirelessInfo,
+    Client, ClientType, Device, EntityId, GuestAuth, MacAddress, Network, Radio, WirelessInfo,
 };
 
 /// Phones and laptops that wander in and out during the simulation.
@@ -179,6 +179,19 @@ fn wireless_client(
     with_traffic(rng, client, kind.rate, kind.mobile, fleet.anchor)
 }
 
+/// The radio of `ap` that a client which likes `preferred_band` joins:
+/// 5 GHz stands in for a band the access point lacks.
+pub(super) fn radio_for(ap: &Device, preferred_band: f32) -> Option<&Radio> {
+    let on = |band: f32| {
+        ap.radios
+            .iter()
+            .find(move |radio| (radio.frequency_ghz - band).abs() < 0.1)
+    };
+    on(preferred_band)
+        .or_else(|| on(5.0))
+        .or_else(|| ap.radios.first())
+}
+
 /// Point a wireless client at `ap` on the best band it supports, with a
 /// believable signal and link rate, and return the signal it settled on.
 /// Also used by the simulation for roams and arrivals.
@@ -189,16 +202,7 @@ pub(crate) fn attach_to_ap(
     preferred_band: f32,
     mobile: bool,
 ) -> i32 {
-    let radio = ap
-        .radios
-        .iter()
-        .find(|radio| (radio.frequency_ghz - preferred_band).abs() < 0.1)
-        .or_else(|| {
-            ap.radios
-                .iter()
-                .find(|radio| (radio.frequency_ghz - 5.0).abs() < 0.1)
-        })
-        .or_else(|| ap.radios.first());
+    let radio = radio_for(ap, preferred_band);
     let frequency = radio.map_or(preferred_band, |radio| radio.frequency_ghz);
     let channel = radio.and_then(|radio| radio.channel);
     // Outdoor APs reach clients through walls and glass, so their links
@@ -268,6 +272,17 @@ fn base_client(
 ) -> Client {
     let id = EntityId::Uuid(uuid_from(rng));
     let mac = alloc.mac(rng);
+    client_on(network, id, mac, anchor, hostname)
+}
+
+/// A wired client on `network` with nothing else known about it.
+pub(super) fn client_on(
+    network: &Network,
+    id: EntityId,
+    mac: MacAddress,
+    anchor: Timestamp,
+    hostname: &str,
+) -> Client {
     let ipv6_addresses = match network.vlan_id {
         Some(vlan) if network.ipv6_enabled => lan_ipv6(vlan, &mac),
         _ => Vec::new(),
@@ -306,7 +321,7 @@ fn base_client(
 
 /// Seed session byte counters and a current rate from a client's typical
 /// throughput and how long it has been connected.
-fn with_traffic(
+pub(super) fn with_traffic(
     rng: &mut DemoRng,
     mut client: Client,
     rate: f64,

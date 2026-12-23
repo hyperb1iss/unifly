@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use secrecy::ExposeSecret;
+
 use crate::command::{Command, CommandResult};
 use crate::core_error::CoreError;
 use crate::store::DataStore;
@@ -39,6 +41,26 @@ impl CommandContext {
             session: controller.inner.session_client.lock().await.clone(),
             site_id: *controller.inner.site_id.lock().await,
         }
+    }
+}
+
+/// The record a create led to, or `None` when the controller accepted it
+/// with an answer this client cannot read. An error there would say that
+/// nothing was created and invite a second one. An answer that is not JSON
+/// at all, such as a login page, does mean that.
+fn accepted<T>(answer: Result<T, crate::Error>) -> Result<Option<T>, CoreError> {
+    match answer {
+        Ok(created) => Ok(Some(created)),
+        Err(crate::Error::Deserialization { message, body })
+            if matches!(
+                body.expose_secret().trim_start().chars().next(),
+                None | Some('{' | '[')
+            ) =>
+        {
+            tracing::warn!(%message, "the answer to a create could not be read");
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
     }
 }
 

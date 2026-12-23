@@ -1,9 +1,9 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::{FieldHit, FormEntry, Message, SettingsField, SettingsScreen, SettingsState};
 use crate::tui::forms::controller_profile::{DraftField, EXAMPLE_URL};
@@ -35,18 +35,28 @@ fn panel_rect(area: Rect, form_rows: usize) -> Rect {
     )
 }
 
+/// `entries` with a blank row above each section, when the whole form
+/// still fits `area` that way. A shorter terminal keeps the rows for the
+/// form itself.
+fn spaced(entries: Vec<FormEntry>, area: Rect) -> Vec<FormEntry> {
+    let is_section = |entry: &FormEntry| matches!(entry, FormEntry::Section(_));
+    let rows = entries.len() + entries.iter().filter(|entry| is_section(entry)).count();
+    if rows + usize::from(MESSAGE_ROWS + 6) > usize::from(area.height) {
+        return entries;
+    }
+    entries
+        .into_iter()
+        .flat_map(|entry| {
+            let gap = is_section(&entry).then_some(FormEntry::Gap);
+            gap.into_iter().chain([entry])
+        })
+        .collect()
+}
+
 fn hint_line(hints: &[Hint]) -> ClickLine<'static, Click> {
     let mut line = ClickLine::default();
     line.push_hints(hints, theme::key_hint_key(), theme::key_hint());
     line
-}
-
-fn centered_rect(area: Rect, cols: u16, rows: u16) -> Rect {
-    let width = cols.min(area.width.saturating_sub(2));
-    let height = rows.min(area.height.saturating_sub(2));
-    let x = area.x + (area.width.saturating_sub(width)) / 2;
-    let y = area.y + (area.height.saturating_sub(height)) / 2;
-    Rect::new(x, y, width, height)
 }
 
 impl SettingsScreen {
@@ -59,7 +69,7 @@ impl SettingsScreen {
             area,
         );
 
-        let entries = self.form_layout();
+        let entries = spaced(self.form_layout(), area);
         let inner = self.render_panel(frame, panel_rect(area, entries.len()));
         if inner.is_empty() {
             return;
@@ -104,30 +114,17 @@ impl SettingsScreen {
         frame.render_widget(Paragraph::new(message), message_area);
         self.render_key_hints(frame, layout[3]);
 
-        self.render_theme_selector(frame, area);
-    }
-
-    fn render_theme_selector(&self, frame: &mut Frame, area: Rect) {
-        let mut selector = self.theme_selector.borrow_mut();
-        if let Some(ref mut theme_selector) = *selector {
-            let overlay = centered_rect(area, 80, 28);
-            // A tap outside the picker cancels it, as Esc does. Taps inside
-            // do nothing: the picker keeps its cursor private, so a tapped
-            // row cannot be told apart from the highlighted one.
-            let mut hits = self.hits.borrow_mut();
-            hits.push(area, Click::Key(KeyCode::Esc.into()));
-            hits.push(overlay, Click::Absorb);
-            frame.render_widget(Clear, overlay);
-            frame.render_stateful_widget(opaline::ThemeSelector::new(), overlay, theme_selector);
+        if let Some(picker) = self.theme_picker.borrow_mut().as_mut() {
+            picker.render(frame, area, &mut self.hits.borrow_mut());
         }
     }
 
     /// Draw the panel and its title, which names the profile being edited.
     fn render_panel(&self, frame: &mut Frame, panel: Rect) -> Rect {
-        let title_style = Style::default()
-            .fg(theme::accent_secondary())
-            .add_modifier(Modifier::BOLD);
-        let mut title = vec![Span::raw(" "), Span::styled("Settings", title_style)];
+        let mut title = vec![
+            Span::raw(" "),
+            Span::styled("Settings", theme::title_style()),
+        ];
         if !self.private {
             title.push(Span::styled(
                 format!(" \u{00B7} {}", self.profile_name),
@@ -138,7 +135,6 @@ impl SettingsScreen {
 
         let block = Block::default()
             .title(Line::from(title))
-            .title_alignment(Alignment::Center)
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(theme::accent_primary()))
@@ -203,6 +199,7 @@ impl SettingsScreen {
                 ..rows
             };
             match entry {
+                FormEntry::Gap => {}
                 FormEntry::Section(label) => render_section(frame, row, label),
                 FormEntry::Info(label, value) => render_info_row(frame, row, label, value),
                 FormEntry::Field(field) => {
@@ -523,7 +520,7 @@ impl SettingsScreen {
             }
             SettingsField::ApiKey | SettingsField::Password if !self.private => {
                 vec![Hint::button(
-                    "Ctrl+T",
+                    "^t",
                     "show",
                     KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
                 )]

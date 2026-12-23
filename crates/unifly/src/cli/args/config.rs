@@ -19,7 +19,8 @@ pub enum ConfigCommand {
 
     /// Set a configuration value
     Set {
-        /// Config key (dot-separated path, e.g., "profiles.home.controller")
+        /// Key to set on the active profile, such as `controller`, or on a named
+        /// one, such as `profiles.home.controller`
         key: String,
 
         /// Value to set
@@ -41,7 +42,7 @@ pub enum ConfigCommand {
         name: Option<String>,
     },
 
-    /// Store a password in the system keyring
+    /// Store a profile's API key or password in the system keyring
     SetPassword {
         /// Profile name
         #[arg(value_name = "PROFILE", conflicts_with = "profile_flag")]

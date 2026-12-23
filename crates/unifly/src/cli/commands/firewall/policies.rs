@@ -9,7 +9,7 @@ use crate::cli::error::CliError;
 use crate::cli::output;
 
 use super::shared::{
-    CreatePolicyInput, PolicyFilterInput, UpdatePolicyInput, map_fw_action, parse_reorder_zone_pair,
+    CreatePolicyInput, PolicyFilterInput, UpdatePolicyInput, map_fw_action, resolve_zone,
 };
 use super::util;
 
@@ -62,6 +62,14 @@ fn policy_detail(policy: &Arc<FirewallPolicy>) -> String {
         format!("Enabled:     {}", policy.enabled),
         format!("Action:      {:?}", policy.action),
         format!("IP Version:  {:?}", policy.ip_version),
+        format!(
+            "Protocol:    {}",
+            policy.protocol_summary.as_deref().unwrap_or("any")
+        ),
+        format!(
+            "Schedule:    {}",
+            policy.schedule.as_deref().unwrap_or("always")
+        ),
         format!(
             "Src Zone:    {}",
             policy
@@ -121,7 +129,7 @@ pub(super) async fn handle(
                 |policy| policy_row(policy, painter),
                 |policy| policy.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -131,7 +139,7 @@ pub(super) async fn handle(
             let out = output::render_single(&global.output, policy, policy_detail, |policy| {
                 policy.id.to_string()
             });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -159,6 +167,7 @@ pub(super) async fn handle(
             dst_address_group,
             states,
             ip_version,
+            protocol,
             after_system,
         } => {
             handle_create(
@@ -187,6 +196,7 @@ pub(super) async fn handle(
                 dst_address_group,
                 states,
                 ip_version,
+                protocol,
                 after_system,
             )
             .await
@@ -210,6 +220,7 @@ pub(super) async fn handle(
             dst_address_group,
             states,
             ip_version,
+            protocol,
         } => {
             handle_update(
                 controller,
@@ -231,6 +242,7 @@ pub(super) async fn handle(
                 dst_address_group,
                 states,
                 ip_version,
+                protocol,
             )
             .await
         }
@@ -275,8 +287,10 @@ pub(super) async fn handle(
             set,
             after_system,
         } => {
-            let zone_pair =
-                parse_reorder_zone_pair(Some(source_zone.as_str()), Some(dest_zone.as_str()))?;
+            let zone_pair = (
+                resolve_zone(controller, EntityId::from(source_zone))?,
+                resolve_zone(controller, EntityId::from(dest_zone))?,
+            );
 
             if let Some(ids) = set {
                 let new_ids = ids
@@ -380,7 +394,7 @@ pub(super) async fn handle(
                     }
                     OutputFormat::Yaml => output::render_yaml(&ordering),
                 };
-                output::print_output(&out, global.quiet);
+                output::print_output(&out, global.quiet)?;
             }
 
             Ok(())
@@ -415,6 +429,7 @@ async fn handle_create(
     dst_address_group: Option<String>,
     states: Option<Vec<String>>,
     ip_version: Option<String>,
+    protocol: Option<String>,
     after_system: bool,
 ) -> Result<(), CliError> {
     let req = build_create_request(
@@ -441,12 +456,13 @@ async fn handle_create(
         dst_address_group,
         states,
         ip_version,
+        protocol,
     )
     .await?;
 
     if dry_run {
         let preview = Controller::preview_firewall_policy_create(req)?;
-        output::print_output(&util::render_change_preview(&preview, global), global.quiet);
+        output::print_output(&util::render_change_preview(&preview, global), global.quiet)?;
         if after_system && !global.quiet {
             eprintln!("The new policy would move after system-defined rules.");
         }
@@ -466,30 +482,41 @@ async fn handle_create(
     };
     let created_id = created.as_ref().map(|policy| policy.id.clone());
 
-    let reorder_err = match (after_system, created_id.clone()) {
+    let placed = match (after_system, created_id.clone()) {
+        (false, _) => Ok(()),
         (true, Some(id)) => {
-            move_policy_after_system(controller, id, source_zone_id, destination_zone_id)
-                .await
-                .err()
+            move_policy_after_system(controller, id, source_zone_id, destination_zone_id).await
         }
-        _ => None,
+        (true, None) => Err(CliError::ApiError {
+            code: String::new(),
+            message: "the controller's answer did not name the new policy".into(),
+            request_id: None,
+        }),
     };
 
     if let Some(policy) = &created {
         let out = crate::cli::output::render_single(&global.output, policy, policy_detail, |p| {
             p.id.to_string()
         });
-        crate::cli::output::print_output(&out, global.quiet);
+        crate::cli::output::print_after_write(&out, global.quiet);
     } else {
         crate::cli::output::warn_unrenderable_create(global.quiet);
     }
 
-    report_create_outcome(
-        global,
-        after_system,
-        reorder_err.as_ref(),
-        created_id.map(|id| id.to_string()).as_deref(),
-    );
+    // Ahead of the system rules a policy can decide other traffic than it
+    // was written for, so this fails even though the policy exists.
+    placed.map_err(|error| CliError::PolicyMisplaced {
+        policy: created_id.map_or_else(|| "The new policy".into(), |id| format!("Policy {id}")),
+        reason: error.to_string(),
+    })?;
+    if !global.quiet {
+        let place = if after_system {
+            " (after system-defined rules)"
+        } else {
+            ""
+        };
+        eprintln!("Firewall policy created{place}");
+    }
     Ok(())
 }
 
@@ -521,11 +548,14 @@ async fn build_create_request(
     dst_address_group: Option<String>,
     states: Option<Vec<String>>,
     ip_version: Option<String>,
+    protocol: Option<String>,
 ) -> Result<CreateFirewallPolicyRequest, CliError> {
     if let Some(path) = from_file.as_ref() {
         let mut input: CreatePolicyInput = serde_json::from_value(util::read_json_file(path)?)?;
         input.filters.resolve_inline_filters()?;
         resolve_policy_refs(controller, &mut input.filters).await?;
+        input.source_zone_id = resolve_zone(controller, input.source_zone_id)?;
+        input.destination_zone_id = resolve_zone(controller, input.destination_zone_id)?;
         Ok(input.into_request())
     } else {
         let mut filters = PolicyFilterInput::from_cli(
@@ -547,14 +577,21 @@ async fn build_create_request(
             action: action
                 .as_ref()
                 .map_or(unifly_api::model::FirewallAction::Block, map_fw_action),
-            source_zone_id: EntityId::from(source_zone.unwrap_or_default()),
-            destination_zone_id: EntityId::from(dest_zone.unwrap_or_default()),
+            source_zone_id: resolve_zone(
+                controller,
+                EntityId::from(source_zone.unwrap_or_default()),
+            )?,
+            destination_zone_id: resolve_zone(
+                controller,
+                EntityId::from(dest_zone.unwrap_or_default()),
+            )?,
             enabled,
             logging_enabled: logging,
             allow_return_traffic,
             report_flow_enabled,
             description,
             ip_version,
+            protocol,
             connection_states: states,
             source_filter,
             destination_filter,
@@ -572,32 +609,6 @@ async fn resolve_policy_refs(
         filters.resolve_group_refs(controller)?;
     }
     Ok(())
-}
-
-fn report_create_outcome(
-    global: &GlobalOpts,
-    after_system: bool,
-    reorder_err: Option<&CliError>,
-    created_id: Option<&str>,
-) {
-    if global.quiet {
-        return;
-    }
-    match (after_system, reorder_err, created_id) {
-        (true, Some(err), Some(id)) => {
-            eprintln!(
-                "Firewall policy created (id {id}); reorder after system-defined rules failed: {err}"
-            );
-            eprintln!(
-                "Use `unifly firewall policies reorder --source-zone <ID> --dest-zone <ID> --set ... --after-system` to retry."
-            );
-        }
-        (true, Some(err), None) => {
-            eprintln!("Firewall policy created; reorder after system-defined rules failed: {err}");
-        }
-        (true, None, _) => eprintln!("Firewall policy created (after system-defined rules)"),
-        (false, _, _) => eprintln!("Firewall policy created"),
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -621,6 +632,7 @@ async fn handle_update(
     dst_address_group: Option<String>,
     states: Option<Vec<String>>,
     ip_version: Option<String>,
+    protocol: Option<String>,
 ) -> Result<(), CliError> {
     let update = if let Some(path) = from_file.as_ref() {
         let mut input: UpdatePolicyInput = serde_json::from_value(util::read_json_file(path)?)?;
@@ -647,6 +659,7 @@ async fn handle_update(
             filters,
             connection_states: states,
             ip_version,
+            protocol,
             ..UpdatePolicyInput::default()
         }
         .into_request()
@@ -661,6 +674,7 @@ async fn handle_update(
         && update.description.is_none()
         && update.connection_states.is_none()
         && update.ip_version.is_none()
+        && update.protocol.is_none()
         && update.source_filter.is_none()
         && update.destination_filter.is_none()
     {
@@ -675,7 +689,7 @@ async fn handle_update(
         let preview = controller
             .preview_firewall_policy_update(&id, update)
             .await?;
-        output::print_output(&util::render_change_preview(&preview, global), global.quiet);
+        output::print_output(&util::render_change_preview(&preview, global), global.quiet)?;
         return Ok(());
     }
 

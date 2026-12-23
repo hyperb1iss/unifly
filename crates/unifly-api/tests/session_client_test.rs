@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 // Integration tests for `SessionClient` using wiremock.
 
+use secrecy::ExposeSecret;
 use serde_json::json;
 use url::Url;
 use wiremock::matchers::{body_json, method, path, query_param};
@@ -509,6 +510,36 @@ async fn test_list_ipsec_sa() {
     assert_eq!(sas[0].uptime, Some(86_400));
 }
 
+/// A tunnel that is not on this list counts as down, so one odd field must
+/// not take an association off it.
+#[tokio::test]
+async fn an_ipsec_association_with_odd_fields_is_still_listed() {
+    let (server, client) = setup().await;
+    let envelope = json!({
+        "meta": { "rc": "ok" },
+        "data": [
+            { "name": "a", "state": "ESTABLISHED", "uptime": 90 },
+            { "name": "b", "state": "ESTABLISHED", "uptime": "86400", "tx_bytes": "12",
+              "rx_bytes": 7.5, "ike_version": 2, "remote_ip": ["203.0.113.50"] }
+        ]
+    });
+    Mock::given(method("GET"))
+        .and(path(site_path("stat/ipsec-sa")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&envelope))
+        .mount(&server)
+        .await;
+
+    let sas = client.list_ipsec_sa().await.unwrap();
+
+    assert_eq!(sas.len(), 2);
+    let odd = &sas[1];
+    assert_eq!(odd.name.as_deref(), Some("b"));
+    assert_eq!(odd.uptime, Some(86_400));
+    assert_eq!((odd.tx_bytes, odd.rx_bytes), (Some(12), None));
+    assert_eq!(odd.ike_version.as_deref(), Some("2"));
+    assert_eq!(odd.remote_ip, None);
+}
+
 #[tokio::test]
 async fn test_list_ipsec_sa_404_returns_empty() {
     let (server, client) = setup().await;
@@ -626,8 +657,8 @@ async fn test_list_nat_rules_rejects_non_array_body() {
     match result {
         Err(Error::Deserialization { ref body, .. }) => {
             assert!(
-                body.contains("unexpected"),
-                "expected the raw body in the error, got: {body}"
+                body.expose_secret().contains("unexpected"),
+                "the error keeps the raw answer"
             );
         }
         other => panic!("expected Deserialization error, got: {other:?}"),

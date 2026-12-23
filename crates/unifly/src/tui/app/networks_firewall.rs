@@ -5,9 +5,12 @@ use color_eyre::eyre::Result;
 use serde_json::Value;
 use tracing::warn;
 
-use unifly_api::{Command, ConnectionState, Controller, EntityId};
+use unifly_api::{
+    Command, ConnectionState, Controller, CreateNetworkRequest, EntityId, UpdateNetworkRequest,
+};
 
 use super::App;
+use super::commands::MASKED_NAME;
 use crate::tui::action::{Action, ConfirmRequest, Notice, Notification};
 use crate::tui::screen::ScreenId;
 
@@ -83,13 +86,25 @@ fn reference_summary(references: &Value) -> (String, bool) {
 impl App {
     pub(super) fn handle_networks_firewall_action(&mut self, action: &Action) -> Result<bool> {
         match action {
+            Action::NetworkSave(_, update)
+                if update
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| self.is_masked(name)) =>
+            {
+                self.forward_to_screen(ScreenId::Networks, action)?;
+                self.deliveries()
+                    .send(Action::NetworkEditResult(Err(format!(
+                        "Not saved: {MASKED_NAME}"
+                    ))));
+            }
             Action::NetworkSave(id, update) => {
                 let name = update.name.clone().unwrap_or_else(|| self.network_name(id));
                 self.write_network(
                     action,
                     Command::UpdateNetwork {
                         id: id.clone(),
-                        update: (**update).clone(),
+                        update: self.with_real_addresses((**update).clone()),
                     },
                     format!("Saved {}", self.shown_name(&name)),
                 )?;
@@ -97,7 +112,7 @@ impl App {
             Action::NetworkCreate(request) => {
                 self.write_network(
                     action,
-                    Command::CreateNetwork((**request).clone()),
+                    Command::CreateNetwork(self.with_real_new_addresses((**request).clone())),
                     format!("Created network {}", self.shown_name(&request.name)),
                 )?;
             }
@@ -138,15 +153,35 @@ impl App {
             .map_or_else(|| id.to_string(), |network| network.name.clone())
     }
 
+    /// `update` as the controller must get it, with no stand-in left.
+    fn with_real_addresses(&self, mut update: UpdateNetworkRequest) -> UpdateNetworkRequest {
+        let dhcp = update.dhcp.iter_mut().flat_map(|dhcp| {
+            let range = dhcp.range_start.iter_mut().chain(&mut dhcp.range_stop);
+            range.chain(dhcp.dns_servers.iter_mut().flatten())
+        });
+        self.unmask(update.subnet.iter_mut().chain(dhcp));
+        update
+    }
+
+    fn with_real_new_addresses(&self, mut request: CreateNetworkRequest) -> CreateNetworkRequest {
+        let range = request
+            .dhcp_range_start
+            .iter_mut()
+            .chain(&mut request.dhcp_range_stop);
+        let servers = request.dns_servers.iter_mut().flatten();
+        self.unmask(request.subnet.iter_mut().chain(range).chain(servers));
+        request
+    }
+
     /// Send a network create or update for the open form. The form locks
     /// while the controller has it and hears how it went as
     /// [`Action::NetworkEditResult`]: it closes on success and keeps the
     /// draft, with the reason, on failure.
     fn write_network(&mut self, request: &Action, command: Command, done: String) -> Result<()> {
         self.forward_to_screen(ScreenId::Networks, request)?;
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         let refused = |reason: &str| {
-            let _ = tx.send(Action::NetworkEditResult(Err(reason.to_owned())));
+            deliveries.send(Action::NetworkEditResult(Err(reason.to_owned())));
         };
         let Some(controller) = self.controller.clone() else {
             refused("Not connected to a controller");
@@ -156,7 +191,6 @@ impl App {
             refused("The controller is not connected, so nothing was sent");
             return Ok(());
         }
-        let tx = self.action_tx.clone();
         tokio::spawn(async move {
             let result = match controller.execute(command).await {
                 Ok(_) => {
@@ -169,9 +203,9 @@ impl App {
                 }
             };
             let saved = result.is_ok();
-            let _ = tx.send(Action::NetworkEditResult(result));
+            deliveries.send(Action::NetworkEditResult(result));
             if saved {
-                let _ = tx.send(Action::Notify(Notification::success(done)));
+                deliveries.send(Action::Notify(Notification::success(done)));
             }
         });
         Ok(())
@@ -181,13 +215,7 @@ impl App {
     /// screen in view and no dialog, prompt, search, or overlay is open
     /// over it. The screen itself knows whether its form is.
     fn networks_screen_has_the_keys(&self) -> bool {
-        self.active_screen == ScreenId::Networks
-            && self.pending_confirm.is_none()
-            && self.prompt.is_none()
-            && !self.search_active
-            && !self.help_visible
-            && !self.notices_visible
-            && !self.about_visible
+        self.active_screen == ScreenId::Networks && !self.keys_held()
     }
 
     /// Find out what uses a network before asking whether to delete it:
@@ -202,13 +230,11 @@ impl App {
             self.report_gone("That network");
             return;
         }
-        if self.pending_confirm.is_some() {
-            return;
-        }
         let name = self.shown_name(&self.network_name(id));
         let checking = self.begin_progress(&format!("Checking what uses {name}\u{2026}"));
         let id = id.clone();
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
+        let sanitizer = self.sanitizer.clone();
         tokio::spawn(async move {
             // The controller refuses to delete a network that is in use
             // unless told to. Yes to a question that listed the uses is
@@ -218,6 +244,9 @@ impl App {
                 Ok(references) => reference_summary(&references),
                 Err(error) => {
                     warn!(%error, "network reference check failed");
+                    let error = error.to_string();
+                    let error =
+                        sanitizer.map_or_else(|| error.clone(), |s| s.sanitize_error(&error));
                     (
                         format!(
                             "What uses it could not be checked ({error}). The controller \
@@ -239,8 +268,8 @@ impl App {
             };
             let confirm =
                 ConfirmRequest::new(format!("Delete network {name}?"), delete).detail(detail);
-            let _ = tx.send(Action::DismissToast(checking));
-            let _ = tx.send(Action::NetworkDeleteChecked {
+            deliveries.send(Action::DismissToast(checking));
+            deliveries.send(Action::NetworkDeleteChecked {
                 id,
                 name,
                 confirm: Box::new(confirm),

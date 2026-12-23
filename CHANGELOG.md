@@ -7,11 +7,209 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Needs attention** on the TUI dashboard lists what is wrong on the site,
+  worst first: devices that are down, failing links, active alarms, weak WiFi,
+  waiting firmware. `Enter` or a tap opens the problem.
+- `Ctrl+k` in the TUI jumps to any screen, device, client, network, SSID,
+  firewall rule, DNS record or VPN by name, IP or MAC.
+- `y` and `Y` copy the selected row's address and its MAC or ID through the
+  terminal, over SSH too.
+- The Networks screen has tabs for local DNS records, VPNs and hotspot
+  vouchers.
+- Topology draws the site as a tree of connections that fits the screen, with
+  mesh links, trouble marked in place, search, and a panel for the selected
+  device.
+- Client diagnosis fills the screen: the verdict first, then the evidence and
+  a timeline in local time.
+- Lists show more on wide terminals, such as uplink, MAC and firmware for
+  devices, a Link column for clients, and busy air per band for access points.
+- Firewall policy commands and `firewall policies reorder` accept zone names
+  as well as UUIDs, in flags and in files.
+- `dns update` takes `--enabled`, `--value`, `--domain`, `--ttl` and
+  `--priority`, so a record can be switched off or moved without a file.
+- `firewall policies create` and `update` take `--protocol`: `tcp`, `udp`,
+  `tcp_udp`, `icmp`, another name, a number, or `any`.
+- `nat policies` accepts a network's name for `--interface-id`.
+- `events list` and `alarms list` accept `--all`. `vpn servers` and
+  `vpn tunnels` accept `list`, like the other groups.
+- The demo fleet previews `firewall policies create --dry-run`, so a policy
+  can be tried without a controller. It also has DNS records and vouchers for
+  `dns` and `hotspot` to read, and VPNs to look at in the TUI.
+- A note on stderr when `UNIFI_DEMO_FLEET` turns the demo fleet on, so its data
+  is not mistaken for your network.
+- `/unifly:unifly-diagnose` in the Claude Code plugin traces why a client or
+  device is slow, dropping or offline.
+
 ### Changed
 
+- **Breaking for scripts.** These commands now ask first and need `--yes`
+  without a terminal: `devices restart`, `upgrade`, `provision` and
+  `port-cycle`, `vpn connections restart`, and `delete` for `vpn
+  site-to-site`, `remote-access`, `clients` and `peers`.
+- **Breaking for scripts.** `--from-file` refuses the flags it used to ignore
+  for DNS, NAT, networks, WiFi, traffic lists, zones and groups. `stats site`
+  and `stats gateway` no longer accept `--macs`, which had no effect.
+- **Breaking for scripts.** More failures exit 1 instead of 0:
+  `firewall policies create --after-system` when the new policy could not be
+  moved, `firewall policies reorder` and `acl reorder` when the controller kept
+  another order, and reads whose output cannot be written. A write that went
+  through but could not be printed still exits 0 and warns.
+- **Breaking for request files and Rust callers.** Create and update requests
+  for networks, WiFi, DNS, NAT, traffic lists, zones and groups refuse unknown
+  keys. A misspelled key used to be dropped.
+- **Breaking for Rust callers.** `UpdateWireGuardPeerRequest` is its own type
+  with an optional `preshared_key`. `enabled` is optional in the VPN requests:
+  left out, a create turns the VPN on and an update leaves it as it is. Both
+  firewall policy requests have a new `protocol` field. The `body` of
+  `Error::Deserialization` is a `SecretString`. `Alarm`, `DeviceStats`,
+  `DnsPolicy` and `SessionClientEntry` have new fields. The
+  [library guide](https://hyperb1iss.github.io/unifly/reference/library/#to-0-18)
+  lists them.
+- `nat policies create` takes either `--name` or `--description`. They set the
+  same label, and the second used to be dropped.
+- In Topology the arrow keys move between devices, the wheel scrolls and
+  `Ctrl` with the wheel zooms. `H` `J` `K` `L` pan.
+- Every TUI dialog shares one look, help and notifications scroll, and toasts
+  sit at the bottom right, clear of the selected row. Details open beside the
+  list on wide terminals and under it on narrow ones. Numbers line up.
+- Long TUI lists draw only the rows on screen, so they stay quick with
+  thousands of clients or events.
+- The TUI opens on your network: it waits up to a quarter second for the first
+  data, then reveals the finished screen at 60 frames a second. It used to
+  sweep over a dim copy of it while the traffic chart popped in.
+- A key press shows on the next frame instead of up to 33 ms later.
 - Built-in dashboard themes now match their original palettes more closely.
   Inactive panel borders are fainter in SilkCircuit, and key hints, chart
   labels, and empty states no longer share the border color.
+- The agent guide answers most questions from one page. `unifly skill` maps
+  questions to commands and lists JSON field names and exit codes.
+- `--help` describes every argument and groups the global options.
+
+### Fixed
+
+- The Linux binaries run on glibc 2.28 and newer, which covers Ubuntu 20.04,
+  Debian 10 and RHEL 8. The x86_64 binaries from 0.13.0 to 0.17.0 need glibc
+  2.43 and do not start on Ubuntu 24.04 or Debian 13.
+- The install script checks the binary it installed and reports one that
+  cannot run. It used to report success.
+- Firewall policies show the protocol and schedule they are limited to. The TUI
+  said `Any` and `Always` for every policy, and JSON left both empty.
+- The TUI no longer stalls each time a traffic chart changes. In terminals with
+  kitty graphics, such as Ghostty and kitty, every chart went out as megabytes
+  of raw pixels. It is compressed now, about 1% of the size, which SSH feels
+  most.
+- The fade between TUI screens plays every time. It used to be skipped when the
+  screen had stood still for a moment.
+- A TUI chart changes with its data. After a switch from `1h` to `24h` in Stats,
+  the old curve could stay under the new labels for up to a second.
+- Charts drawn as images fill their panel after you zoom the terminal's font. They
+  kept the size they had at launch.
+- A light theme can be read in a dark terminal, and a dark one in a light terminal.
+  The TUI asks the terminal for its background and paints the theme's own when the
+  two do not match. A transparent terminal stays transparent when they do.
+- The dashboard's traffic chart no longer cuts off the top of a short burst.
+- The dashboard's traffic chart covers the 60 seconds its axis says. Samples came
+  every 1.25 s, so it held about 75.
+- Light themes no longer flash dark between TUI screens, and chart grid lines
+  follow the theme.
+- Closing the terminal window while the TUI runs no longer crashes it.
+- A TUI confirmation takes `y` only once all of it has been on screen, and
+  never from a key held down since before. A long one scrolls.
+- A key or a click in the TUI acts on what was on screen when it was pressed.
+  One pressed just before a question or a refreshed row appeared used to land
+  on that.
+- `--demo` refuses a port or network name edited from a masked one. It used to
+  write the made-up name to the controller.
+- After a switch to another controller, nothing from the one before shows up.
+  A change sent there that failed is still reported.
+- Client diagnosis counts two disconnects a second apart as two, and says `at
+  least` or `none in what could be read` when part of the history is missing.
+- The TUI shows a dash or `unknown` for what the controller did not say, such
+  as a client's signal, a client count or a port's state, instead of 0 or
+  `down`.
+- `devices locate` uses the Session API with an API key on UniFi OS. The
+  Integration action it used is not in the controller's published API.
+- A `--from-file` that cannot be read is named in the error.
+- Profiles that sign in with a password alone show site health in the TUI.
+- Stats charts of a week or more label their axis with dates.
+- `[defaults] output` and `color` in the config file take effect.
+- Vouchers show whether they expired. The table had it backwards.
+- `vpn servers` and `vpn tunnels` refuse list options placed before `list`,
+  which were ignored.
+- `events watch --types` refuses an unknown category instead of showing
+  nothing.
+- Wired clients show the traffic their switch counts, and clients and SSIDs show
+  live rates.
+- 6 GHz clients are no longer listed as 2.4 GHz.
+- `vpn status` keeps an IPsec tunnel in its list when the controller sends one of
+  its fields as text instead of a number, or the other way around.
+- A VPN client shows no MAC address instead of one made from its ID, and block
+  and forget refuse it instead of sending that ID.
+- Piping `topology`, `devices ports-export` or `completions` into `head` no
+  longer panics.
+- Updating a VPN from a file without `enabled` no longer turns it on.
+- `vpn site-to-site`, `remote-access` and `clients` refuse to update or delete
+  a record of another kind, and to create one from a file with another kind's
+  `purpose`. They used to send the write for any network's ID, a LAN's included.
+- `vpn connections`, `peers` and `magic-site-to-site` fail when the controller
+  lists rows unifly cannot read, instead of showing none.
+- `hotspot create` prints the new codes. It used to report a failure although
+  the vouchers were made.
+- A `--theme` that does not exist is reported when the TUI opens. It used to
+  show the default without a word.
+- `dns update` refuses a field the record's type does not have, such as a TTL
+  on an MX record. It used to report the update as made.
+- `dns create` accepts a CNAME TTL of up to 604800 seconds, as the controller
+  does. It stopped at 86400.
+- `dns list` and `dns get` show whether a record is enabled, and write an SRV
+  service as `_ldap._tcp`. The dot was missing.
+- A refusal that comes with HTTP 200 fails the command, whatever it was. Device
+  actions and Integration deletes used to report success.
+- A create the controller accepted with an answer unifly cannot read exits 0
+  with a warning. It used to fail, which invited a second create.
+- `unifly api` writes and `hotspot guests end` exit 0 when the change was made
+  but the answer could not be printed.
+- A record unifly cannot decode is reported with the field that is wrong.
+- `dpi status` honors `-o`, and port writes accept `passive24v`, the name port
+  reads use.
+- Errors for MFA logins, refused connections and missing files say what to do
+  next.
+
+### Security
+
+- `vpn remote-access get` and `vpn clients get` masked only some secrets. Since
+  0.8.1 their JSON and YAML output could include an OpenVPN server's CA and
+  server keys, or an uploaded client configuration with its private key. If you
+  shared or logged that output, replace those keys.
+- A masked secret can no longer overwrite the real one. `settings set`, VPN
+  and WiFi writes refuse a secret that still reads `***` or `***REDACTED***`
+  and name the field.
+- A VPN update keeps the secrets its file leaves out. Leaving out a WireGuard
+  peer's preshared key used to remove it.
+- `--demo` hides SSIDs, MAC addresses and the ISP's name from the start. They
+  stayed on screen unless `[demo]` in the config file asked for each. To show
+  one, list it: `show = ["isp"]`. The `redact_ssids`, `redact_macs`,
+  `redact_isp` and `redact_wan_ips` switches are no longer read, because unifly
+  itself wrote most of them into new config files as `false`. If you shared a
+  recording made with `--demo`, check what it shows.
+- Under `--demo`, names are still found by the words in `redact_names`. The TUI
+  now warns at launch when that list is empty.
+- `--demo` masks what it used to miss: public addresses in a network's gateway,
+  DHCP and DNS settings, a client's fixed IP and a VPN server's subnet, device
+  serial numbers, addresses joined to a name, as in `WAN_8.8.4.1`, a hostname
+  made from the device's MAC, as in `BRW1C2D3E4F5A6B`, and a network named after
+  its SSID.
+- Events and alarms under `--demo` replace a name whole when one of the lists
+  does, and keep it when `keep_names` does there. They used to replace only the
+  listed word, which is still so for a name that is in no list.
+- Errors about an answer unifly cannot read name its fields without their
+  values. They used to quote the start of the answer, which could hold a VPN
+  key or a voucher code.
+- The log of `-vv` and the error of a failed request leave out the values of
+  query parameters. A `hotspot purge` filter on a voucher code used to put the
+  code in both.
 
 ## [0.17.0] - 2026-12-22
 

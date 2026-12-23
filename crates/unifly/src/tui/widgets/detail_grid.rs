@@ -145,26 +145,6 @@ impl DetailGrid {
     }
 }
 
-/// Split `area` into a list above and a panel below that holds `lines`
-/// rows of detail, leaving the list at least `min_list` rows. The panel
-/// is empty when there is no room for it.
-pub fn split_detail(area: Rect, lines: usize, min_list: u16) -> (Rect, Rect) {
-    let wanted = u16::try_from(lines).unwrap_or(u16::MAX).saturating_add(2);
-    let height = wanted.min(area.height.saturating_sub(min_list));
-    // A border with nothing inside it says nothing.
-    let height = if height < 3 { 0 } else { height };
-    let list = Rect {
-        height: area.height - height,
-        ..area
-    };
-    let panel = Rect {
-        y: area.y + list.height,
-        height,
-        ..area
-    };
-    (list, panel)
-}
-
 /// Draw a titled panel holding `lines`. When they do not all fit, the last
 /// row says how many are hidden instead of cutting silently.
 pub fn render_panel(frame: &mut Frame, area: Rect, title: &str, mut lines: Vec<Line<'static>>) {
@@ -216,10 +196,9 @@ pub fn render_empty(frame: &mut Frame, area: Rect, text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::layout::Rect;
     use ratatui::style::Style;
 
-    use super::{DetailGrid, split_detail};
+    use super::DetailGrid;
 
     fn text(grid: &DetailGrid, width: u16) -> Vec<String> {
         grid.lines(width).iter().map(ToString::to_string).collect()
@@ -256,18 +235,5 @@ mod tests {
         assert_eq!(rows.len(), 6, "{rows:#?}");
         assert!(rows[3].contains("1.1.1.1,"), "{rows:#?}");
         assert!(rows[4].trim_start().starts_with("9.9.9.9"), "{rows:#?}");
-    }
-
-    #[test]
-    fn the_panel_takes_only_the_rows_it_needs_and_leaves_the_list_its_share() {
-        let area = Rect::new(0, 0, 80, 20);
-        let (list, panel) = split_detail(area, 6, 4);
-        assert_eq!((list.height, panel.height), (12, 8));
-
-        let (list, panel) = split_detail(area, 40, 4);
-        assert_eq!((list.height, panel.height), (4, 16));
-
-        let (list, panel) = split_detail(Rect::new(0, 0, 80, 5), 6, 4);
-        assert_eq!((list.height, panel.height), (5, 0));
     }
 }

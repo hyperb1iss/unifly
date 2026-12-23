@@ -1,6 +1,7 @@
 +++
 title = "Reference"
 description = "Detailed reference documentation for the unifly CLI, TUI dashboard, and unifly-api library crate."
+weight = 2
 sort_by = "weight"
 template = "section.html"
 +++

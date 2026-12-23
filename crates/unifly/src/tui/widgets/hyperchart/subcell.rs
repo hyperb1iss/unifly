@@ -315,8 +315,9 @@ mod tests {
     use super::*;
     use crate::tui::render_caps::{ColorDepth, GlyphTier, GraphicsProtocol};
     use crate::tui::widgets::hyperchart::ChartGradient;
+    use crate::tui::widgets::hyperchart::TEST_GRID;
     use crate::tui::widgets::hyperchart::model::{Baseline, SeriesData, XAxis};
-    use crate::tui::widgets::hyperchart::scene::{GridSpec, PlotBounds, mirror_lower_extent};
+    use crate::tui::widgets::hyperchart::scene::{PlotBounds, mirror_lower_extent};
 
     fn caps() -> RenderCaps {
         RenderCaps {
@@ -347,7 +348,7 @@ mod tests {
             },
             baseline: Baseline::Zero { y_max },
             series,
-            grid: GridSpec { tick_count: 4 },
+            grid: TEST_GRID,
             annotations: Vec::new(),
         }
     }
@@ -478,7 +479,7 @@ mod tests {
                 lower_label: "TX",
             },
             series,
-            grid: GridSpec { tick_count: 4 },
+            grid: TEST_GRID,
             annotations: Vec::new(),
         };
         let area = Rect::new(0, 0, 10, 9);

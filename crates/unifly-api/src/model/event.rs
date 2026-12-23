@@ -67,5 +67,10 @@ pub struct Alarm {
     pub archived: bool,
 
     pub device_mac: Option<MacAddress>,
+    #[serde(default)]
+    pub client_mac: Option<MacAddress>,
     pub site_id: Option<EntityId>,
+    /// Wireless network named by the alarm, retained for consistent redaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssid: Option<String>,
 }

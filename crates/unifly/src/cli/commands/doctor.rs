@@ -188,7 +188,7 @@ pub async fn handle(global: &GlobalOpts) -> Result<(), CliError> {
     let rendered = output::render_single(&global.output, &report, Report::describe, |r| {
         r.status.to_owned()
     });
-    output::print_output(&rendered, global.quiet);
+    output::print_output(&rendered, global.quiet)?;
     if !usable {
         return Err(CliError::DoctorFailed);
     }
@@ -245,7 +245,7 @@ pub(super) fn connection_hint(error: &CoreError) -> &'static str {
             ..
         } => "Access denied. Check credentials and permissions for this site.",
         CoreError::Unsupported { .. } => {
-            "Integration API unavailable. Check Settings > Integrations or use a session profile."
+            "Integration API unavailable. Check Settings > Control Plane > Integrations or use a session profile."
         }
         CoreError::Timeout { .. } => "Request timed out. Check connectivity and --timeout.",
         CoreError::ConnectionFailed { reason, .. }

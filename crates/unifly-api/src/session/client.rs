@@ -14,17 +14,22 @@ use tracing::{debug, info, trace, warn};
 use url::Url;
 
 use crate::auth::ControllerPlatform;
-use crate::error::{Error, body_preview};
-use crate::session::models::SessionResponse;
+use crate::error::{Error, body_preview, from_record};
+use crate::session::models::{Meta, SessionResponse};
 use crate::session::totp::{TotpProvider, is_totp_code};
 use crate::transport::TransportConfig;
 
 mod read_queries;
 
-/// UniFi OS wraps some errors as `{"error":{"code":N,"message":"..."}}` with HTTP 200.
+/// The two ways an answer with HTTP 200 can say no: UniFi OS wraps some
+/// errors as `{"error":{"code":N,"message":"..."}}`, and the Network
+/// application answers `{"meta":{"rc":"error","msg":"..."}}`, often without
+/// the `data` a success has. Each is read on its own, so that a field of
+/// another shape beside it cannot hide a refusal.
 #[derive(serde::Deserialize)]
-struct UnifiOsError {
-    error: Option<UnifiOsErrorInner>,
+struct Refusal {
+    error: Option<serde_json::Value>,
+    meta: Option<serde_json::Value>,
 }
 
 #[derive(serde::Deserialize)]
@@ -121,10 +126,7 @@ pub struct SessionClient {
 
 /// Decode the body of a raw route as JSON.
 fn decode_raw_json(body: &[u8]) -> Result<serde_json::Value, Error> {
-    serde_json::from_slice(body).map_err(|e| Error::Deserialization {
-        message: format!("{e}"),
-        body: String::from_utf8_lossy(body).into_owned(),
-    })
+    serde_json::from_slice(body).map_err(|error| Error::undecodable(&error, body))
 }
 
 impl SessionClient {
@@ -833,7 +835,7 @@ impl SessionClient {
     }
 
     /// Check a response from a raw (envelope-free) route and return its
-    /// body: a 401, a non-2xx status, or a UniFi OS error wrapped in a 200
+    /// body: a 401, a non-2xx status, or a refusal wrapped in a 200
     /// is an error here just as it is for enveloped routes, and a rotated
     /// CSRF token is captured the same way.
     async fn checked_raw_body(&self, resp: reqwest::Response) -> Result<Vec<u8>, Error> {
@@ -851,22 +853,30 @@ impl SessionClient {
         }
 
         let body = resp.bytes().await.map_err(|e| self.transport_error(e))?;
-        if let Some(error) = self.unifi_os_error(&body) {
+        if let Some(error) = self.refusal(&body) {
             return Err(error);
         }
         Ok(body.into())
     }
 
-    /// The error in a UniFi OS `{"error":{"code":N,"message":"..."}}` body,
-    /// which UniFi OS sometimes returns with HTTP 200.
-    fn unifi_os_error(&self, body: &[u8]) -> Option<Error> {
+    /// The error in the body of an answer that has a success status.
+    fn refusal(&self, body: &[u8]) -> Option<Error> {
         // Only an object can be that wrapper. Serde would also read a
         // one-element array as the struct, mistaking `[{"code": 1}]` (a
         // raw route's ordinary list) for an error.
         if body.trim_ascii_start().first() != Some(&b'{') {
             return None;
         }
-        let err = serde_json::from_slice::<UnifiOsError>(body).ok()?.error?;
+        let refusal = serde_json::from_slice::<Refusal>(body).ok()?;
+        let wrapped = refusal
+            .error
+            .and_then(|error| serde_json::from_value::<UnifiOsErrorInner>(error).ok());
+        let Some(err) = wrapped else {
+            let meta: Meta = serde_json::from_value(refusal.meta?).ok()?;
+            return (meta.rc != "ok").then(|| Error::SessionApi {
+                message: meta.msg.unwrap_or_else(|| format!("rc={}", meta.rc)),
+            });
+        };
         let msg = err.message.unwrap_or_default();
         Some(if err.code == 401 {
             if msg.is_empty() {
@@ -891,10 +901,7 @@ impl SessionClient {
     }
 
     /// Parse the `{ meta, data }` envelope, returning `data` on success
-    /// or an `Error::SessionApi` if `meta.rc != "ok"`.
-    ///
-    /// Also handles UniFi OS error responses that use a different shape:
-    /// `{"error": {"code": 403, "message": "..."}}` (returned with HTTP 200).
+    /// or the error of a [refusal](Self::refusal).
     async fn parse_envelope<T: DeserializeOwned>(
         &self,
         resp: reqwest::Response,
@@ -923,27 +930,12 @@ impl SessionClient {
 
         let body = resp.bytes().await.map_err(|e| self.transport_error(e))?;
 
-        if let Some(error) = self.unifi_os_error(&body) {
+        if let Some(error) = self.refusal(&body) {
             return Err(error);
         }
 
         let envelope: SessionResponse<serde_json::Value> =
-            serde_json::from_slice(&body).map_err(|e| {
-                let preview = body_preview(&body);
-                Error::Deserialization {
-                    message: format!("{e} (body preview: {preview:?})"),
-                    body: String::from_utf8_lossy(&body).into_owned(),
-                }
-            })?;
-
-        if envelope.meta.rc != "ok" {
-            return Err(Error::SessionApi {
-                message: envelope
-                    .meta
-                    .msg
-                    .unwrap_or_else(|| format!("rc={}", envelope.meta.rc)),
-            });
-        }
+            serde_json::from_slice(&body).map_err(|error| Error::undecodable(&error, &body))?;
 
         // Decode per record so one unexpected field shape (UniFi is fond of
         // `"auto"` where a number is documented) drops that record with a
@@ -954,23 +946,21 @@ impl SessionClient {
         let mut items = Vec::with_capacity(total);
         let mut first_error = None;
         for (index, value) in envelope.data.into_iter().enumerate() {
-            match serde_json::from_value::<T>(value) {
+            match from_record::<T>(&value) {
                 Ok(item) => items.push(item),
-                Err(error) => {
-                    warn!(index, %error, "skipping session record that failed to decode");
-                    if first_error.is_none() {
-                        first_error = Some(error);
-                    }
+                Err(reason) => {
+                    warn!(index, %reason, "skipping session record that failed to decode");
+                    first_error.get_or_insert(reason);
                 }
             }
         }
 
         if items.is_empty()
-            && let Some(error) = first_error
+            && let Some(reason) = first_error
         {
             return Err(Error::Deserialization {
-                message: format!("{error} (all {total} records failed to decode)"),
-                body: String::from_utf8_lossy(&body).into_owned(),
+                message: format!("{reason} (all {total} records failed to decode)"),
+                body: String::from_utf8_lossy(&body).into_owned().into(),
             });
         }
 

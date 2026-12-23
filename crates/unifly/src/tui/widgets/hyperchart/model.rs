@@ -65,7 +65,8 @@ pub enum XAxis {
     Relative {
         sample_interval: Duration,
     },
-    /// x is epoch seconds. Labels render as UTC clock times.
+    /// x is epoch seconds. Labels are local clock times, or dates once the
+    /// window is longer than a day and a half.
     Epoch,
 }
 

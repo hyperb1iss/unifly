@@ -44,6 +44,6 @@ pub async fn handle(
         |site| site_row(site, &painter),
         |site| site.id.clone(),
     );
-    output::print_output(&rendered, global.quiet);
+    output::print_output(&rendered, global.quiet)?;
     Ok(())
 }

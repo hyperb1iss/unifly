@@ -1,5 +1,6 @@
 //! VPN command handlers.
 
+mod connections;
 mod render;
 
 use std::path::PathBuf;
@@ -7,11 +8,10 @@ use std::path::PathBuf;
 use unifly_api::{Command as CoreCommand, Controller, EntityId};
 
 use crate::cli::args::{
-    GlobalOpts, MagicSiteToSiteVpnArgs, MagicSiteToSiteVpnCommand, OutputFormat,
+    GlobalOpts, ListArgs, MagicSiteToSiteVpnArgs, MagicSiteToSiteVpnCommand, OutputFormat,
     RemoteAccessVpnArgs, RemoteAccessVpnCommand, SiteToSiteVpnArgs, SiteToSiteVpnCommand, VpnArgs,
-    VpnClientsArgs, VpnClientsCommand, VpnCommand, VpnConnectionsArgs, VpnConnectionsCommand,
-    VpnPeersArgs, VpnPeersCommand, VpnServersArgs, VpnServersCommand, VpnSettingsArgs,
-    VpnSettingsCommand, VpnTunnelsArgs, VpnTunnelsCommand,
+    VpnClientsArgs, VpnClientsCommand, VpnCommand, VpnPeersArgs, VpnPeersCommand, VpnServersArgs,
+    VpnServersCommand, VpnSettingsArgs, VpnSettingsCommand, VpnTunnelsArgs, VpnTunnelsCommand,
 };
 use crate::cli::error::CliError;
 use crate::cli::output;
@@ -20,10 +20,10 @@ use self::render::{
     ipsec_sa_identity, ipsec_sa_row, magic_site_to_site_vpn_config_detail,
     magic_site_to_site_vpn_config_row, openvpn_port_row, remote_access_vpn_server_detail,
     remote_access_vpn_server_row, server_detail, site_to_site_vpn_detail, site_to_site_vpn_row,
-    tunnel_detail, vpn_client_connection_detail, vpn_client_connection_row,
-    vpn_client_profile_detail, vpn_client_profile_row, vpn_health_detail, vpn_server_row,
-    vpn_setting_detail, vpn_setting_key_name, vpn_setting_patch_body, vpn_setting_row,
-    vpn_tunnel_row, wireguard_peer_detail, wireguard_peer_row, wireguard_peer_subnet_row,
+    tunnel_detail, vpn_client_profile_detail, vpn_client_profile_row, vpn_health_detail,
+    vpn_server_row, vpn_setting_detail, vpn_setting_key_name, vpn_setting_patch_body,
+    vpn_setting_row, vpn_tunnel_row, wireguard_peer_detail, wireguard_peer_row,
+    wireguard_peer_subnet_row,
 };
 
 use super::util;
@@ -57,7 +57,7 @@ pub async fn handle(
                 |sa| ipsec_sa_row(sa, &painter),
                 ipsec_sa_identity,
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnCommand::Health => {
@@ -75,7 +75,7 @@ pub async fn handle(
                         |health| vpn_health_detail(health, &painter),
                         |health| health.subsystem.clone(),
                     );
-                    output::print_output(&out, global.quiet);
+                    output::print_output(&out, global.quiet)?;
                     Ok(())
                 }
                 None => Err(CliError::NotFound {
@@ -93,7 +93,7 @@ pub async fn handle(
         }
         VpnCommand::Clients(clients) => handle_clients(controller, clients, global, &painter).await,
         VpnCommand::Connections(connections) => {
-            handle_connections(controller, connections, global, &painter).await
+            connections::handle(controller, connections, global, &painter).await
         }
         VpnCommand::Peers(peers) => handle_peers(controller, peers, global, &painter).await,
         VpnCommand::MagicSiteToSite(magic_site_to_site) => {
@@ -105,6 +105,24 @@ pub async fn handle(
     }
 }
 
+/// The options of an explicit `list`. The inventory takes the same ones
+/// without it, and any given there would otherwise be dropped.
+fn own_options(inventory: &ListArgs, list: ListArgs) -> Result<ListArgs, CliError> {
+    let ListArgs {
+        limit: 25,
+        offset: 0,
+        all: false,
+        filter: None,
+    } = inventory
+    else {
+        return Err(CliError::Validation {
+            field: "list".into(),
+            reason: "put the list options after `list`, or leave `list` out".into(),
+        });
+    };
+    Ok(list)
+}
+
 async fn handle_servers(
     controller: &Controller,
     args: VpnServersArgs,
@@ -113,44 +131,49 @@ async fn handle_servers(
 ) -> Result<(), CliError> {
     util::ensure_integration_access(controller, "vpn servers").await?;
 
-    match args.command {
+    let list = match args.command {
         Some(VpnServersCommand::Get { id }) => {
-            let servers = controller.list_vpn_servers().await?;
-            let target_id = EntityId::from(id.clone());
-            let server = servers.iter().find(|server| server.id == target_id);
-            match server {
-                Some(server) => {
-                    let out = output::render_single(
-                        &global.output,
-                        server,
-                        |server| server_detail(server, painter),
-                        |server| server.id.to_string(),
-                    );
-                    output::print_output(&out, global.quiet);
-                    Ok(())
-                }
-                None => Err(CliError::NotFound {
-                    resource_type: "vpn server".into(),
-                    identifier: id,
-                    list_command: "vpn servers".into(),
-                }),
-            }
+            return show_server(controller, id, global, painter).await;
         }
-        None => {
-            let servers = util::apply_list_args(
-                controller.list_vpn_servers().await?,
-                &args.list,
-                global.quiet,
-            );
-            let out = output::render_list(
+        Some(VpnServersCommand::List(list)) => own_options(&args.list, list)?,
+        None => args.list,
+    };
+    let servers = util::apply_list_args(controller.list_vpn_servers().await?, &list, global.quiet);
+    let out = output::render_list(
+        &global.output,
+        &servers,
+        |server| vpn_server_row(server, painter),
+        |server| server.id.to_string(),
+    );
+    output::print_output(&out, global.quiet)?;
+    Ok(())
+}
+
+async fn show_server(
+    controller: &Controller,
+    id: String,
+    global: &GlobalOpts,
+    painter: &output::Painter,
+) -> Result<(), CliError> {
+    let servers = controller.list_vpn_servers().await?;
+    let target_id = EntityId::from(id.clone());
+    let server = servers.iter().find(|server| server.id == target_id);
+    match server {
+        Some(server) => {
+            let out = output::render_single(
                 &global.output,
-                &servers,
-                |server| vpn_server_row(server, painter),
+                server,
+                |server| server_detail(server, painter),
                 |server| server.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
+        None => Err(CliError::NotFound {
+            resource_type: "vpn server".into(),
+            identifier: id,
+            list_command: "vpn servers".into(),
+        }),
     }
 }
 
@@ -162,44 +185,49 @@ async fn handle_tunnels(
 ) -> Result<(), CliError> {
     util::ensure_integration_access(controller, "vpn tunnels").await?;
 
-    match args.command {
+    let list = match args.command {
         Some(VpnTunnelsCommand::Get { id }) => {
-            let tunnels = controller.list_vpn_tunnels().await?;
-            let target_id = EntityId::from(id.clone());
-            let tunnel = tunnels.iter().find(|tunnel| tunnel.id == target_id);
-            match tunnel {
-                Some(tunnel) => {
-                    let out = output::render_single(
-                        &global.output,
-                        tunnel,
-                        |tunnel| tunnel_detail(tunnel, painter),
-                        |tunnel| tunnel.id.to_string(),
-                    );
-                    output::print_output(&out, global.quiet);
-                    Ok(())
-                }
-                None => Err(CliError::NotFound {
-                    resource_type: "vpn tunnel".into(),
-                    identifier: id,
-                    list_command: "vpn tunnels".into(),
-                }),
-            }
+            return show_tunnel(controller, id, global, painter).await;
         }
-        None => {
-            let tunnels = util::apply_list_args(
-                controller.list_vpn_tunnels().await?,
-                &args.list,
-                global.quiet,
-            );
-            let out = output::render_list(
+        Some(VpnTunnelsCommand::List(list)) => own_options(&args.list, list)?,
+        None => args.list,
+    };
+    let tunnels = util::apply_list_args(controller.list_vpn_tunnels().await?, &list, global.quiet);
+    let out = output::render_list(
+        &global.output,
+        &tunnels,
+        |tunnel| vpn_tunnel_row(tunnel, painter),
+        |tunnel| tunnel.id.to_string(),
+    );
+    output::print_output(&out, global.quiet)?;
+    Ok(())
+}
+
+async fn show_tunnel(
+    controller: &Controller,
+    id: String,
+    global: &GlobalOpts,
+    painter: &output::Painter,
+) -> Result<(), CliError> {
+    let tunnels = controller.list_vpn_tunnels().await?;
+    let target_id = EntityId::from(id.clone());
+    let tunnel = tunnels.iter().find(|tunnel| tunnel.id == target_id);
+    match tunnel {
+        Some(tunnel) => {
+            let out = output::render_single(
                 &global.output,
-                &tunnels,
-                |tunnel| vpn_tunnel_row(tunnel, painter),
+                tunnel,
+                |tunnel| tunnel_detail(tunnel, painter),
                 |tunnel| tunnel.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
+        None => Err(CliError::NotFound {
+            resource_type: "vpn tunnel".into(),
+            identifier: id,
+            list_command: "vpn tunnels".into(),
+        }),
     }
 }
 
@@ -224,7 +252,7 @@ async fn handle_site_to_site(
                 |vpn| site_to_site_vpn_row(vpn, painter),
                 |vpn| vpn.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         SiteToSiteVpnCommand::Get { id } => {
@@ -232,7 +260,7 @@ async fn handle_site_to_site(
             let out = output::render_single(&global.output, &vpn, site_to_site_vpn_detail, |vpn| {
                 vpn.id.to_string()
             });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         SiteToSiteVpnCommand::Create { from_file } => {
@@ -241,7 +269,7 @@ async fn handle_site_to_site(
                 .execute(CoreCommand::CreateSiteToSiteVpn(req))
                 .await?;
             if let unifly_api::CommandResult::Json(record) = result {
-                print_created_record(global, &record);
+                print_after_write_record(global, &record);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }
@@ -264,6 +292,9 @@ async fn handle_site_to_site(
             Ok(())
         }
         SiteToSiteVpnCommand::Delete { id } => {
+            if !util::confirm(&format!("Delete site-to-site VPN {id}?"), global.yes)? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::DeleteSiteToSiteVpn {
                     id: EntityId::Legacy(id),
@@ -279,7 +310,7 @@ async fn handle_site_to_site(
 
 /// Render a session record returned by a VPN create on stdout. Sensitive
 /// fields are already redacted at the library layer.
-fn print_created_record(global: &GlobalOpts, value: &serde_json::Value) {
+fn print_after_write_record(global: &GlobalOpts, value: &serde_json::Value) {
     let out = output::render_single(
         &global.output,
         value,
@@ -291,7 +322,7 @@ fn print_created_record(global: &GlobalOpts, value: &serde_json::Value) {
                 .to_owned()
         },
     );
-    output::print_output(&out, global.quiet);
+    output::print_after_write(&out, global.quiet);
 }
 
 async fn handle_remote_access(
@@ -315,7 +346,7 @@ async fn handle_remote_access(
                 |server| remote_access_vpn_server_row(server, painter),
                 |server| server.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         RemoteAccessVpnCommand::Get { id } => {
@@ -326,7 +357,7 @@ async fn handle_remote_access(
                 remote_access_vpn_server_detail,
                 |server| server.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         RemoteAccessVpnCommand::Create { from_file } => {
@@ -335,7 +366,7 @@ async fn handle_remote_access(
                 .execute(CoreCommand::CreateRemoteAccessVpnServer(req))
                 .await?;
             if let unifly_api::CommandResult::Json(record) = result {
-                print_created_record(global, &record);
+                print_after_write_record(global, &record);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }
@@ -365,7 +396,7 @@ async fn handle_remote_access(
                 |port| openvpn_port_row(*port, painter),
                 ToString::to_string,
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         RemoteAccessVpnCommand::DownloadConfig { id, path } => {
@@ -382,6 +413,12 @@ async fn handle_remote_access(
             Ok(())
         }
         RemoteAccessVpnCommand::Delete { id } => {
+            if !util::confirm(
+                &format!("Delete remote-access VPN server {id}?"),
+                global.yes,
+            )? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::DeleteRemoteAccessVpnServer {
                     id: EntityId::Legacy(id),
@@ -413,7 +450,7 @@ async fn handle_settings(
                 |setting| vpn_setting_row(setting, painter),
                 |setting| setting.key.clone(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnSettingsCommand::Get { key } => {
@@ -424,7 +461,7 @@ async fn handle_settings(
                 output::render_single(&global.output, &setting, vpn_setting_detail, |setting| {
                     setting.key.clone()
                 });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnSettingsCommand::Set { key, enabled } => {
@@ -473,7 +510,7 @@ async fn handle_clients(
                 |client| vpn_client_profile_row(client, painter),
                 |client| client.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnClientsCommand::Get { id } => {
@@ -484,7 +521,7 @@ async fn handle_clients(
                 vpn_client_profile_detail,
                 |client| client.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnClientsCommand::Create { from_file } => {
@@ -493,7 +530,7 @@ async fn handle_clients(
                 .execute(CoreCommand::CreateVpnClientProfile(req))
                 .await?;
             if let unifly_api::CommandResult::Json(record) = result {
-                print_created_record(global, &record);
+                print_after_write_record(global, &record);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }
@@ -516,6 +553,9 @@ async fn handle_clients(
             Ok(())
         }
         VpnClientsCommand::Delete { id } => {
+            if !util::confirm(&format!("Delete VPN client {id}?"), global.yes)? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::DeleteVpnClientProfile {
                     id: EntityId::Legacy(id),
@@ -523,55 +563,6 @@ async fn handle_clients(
                 .await?;
             if !global.quiet {
                 eprintln!("VPN client deleted");
-            }
-            Ok(())
-        }
-    }
-}
-
-async fn handle_connections(
-    controller: &Controller,
-    args: VpnConnectionsArgs,
-    global: &GlobalOpts,
-    painter: &output::Painter,
-) -> Result<(), CliError> {
-    util::ensure_session_access(controller, "vpn connections").await?;
-
-    match args.command {
-        VpnConnectionsCommand::List(list) => {
-            let connections = util::apply_list_args(
-                controller.list_vpn_client_connections().await?,
-                &list,
-                global.quiet,
-            );
-            let out = output::render_list(
-                &global.output,
-                &connections,
-                |connection| vpn_client_connection_row(connection, painter),
-                |connection| connection.id.to_string(),
-            );
-            output::print_output(&out, global.quiet);
-            Ok(())
-        }
-        VpnConnectionsCommand::Get { id } => {
-            let connection = controller.get_vpn_client_connection(&id).await?;
-            let out = output::render_single(
-                &global.output,
-                &connection,
-                vpn_client_connection_detail,
-                |connection| connection.id.to_string(),
-            );
-            output::print_output(&out, global.quiet);
-            Ok(())
-        }
-        VpnConnectionsCommand::Restart { id } => {
-            controller
-                .execute(CoreCommand::RestartVpnClientConnection {
-                    id: EntityId::Legacy(id),
-                })
-                .await?;
-            if !global.quiet {
-                eprintln!("VPN client connection restarted");
             }
             Ok(())
         }
@@ -601,7 +592,7 @@ async fn handle_peers(
                 |peer| wireguard_peer_row(peer, painter),
                 |peer| peer.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnPeersCommand::Get { server_id, id } => {
@@ -609,7 +600,7 @@ async fn handle_peers(
             let out = output::render_single(&global.output, &peer, wireguard_peer_detail, |peer| {
                 peer.id.to_string()
             });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         VpnPeersCommand::Create {
@@ -624,7 +615,7 @@ async fn handle_peers(
                 })
                 .await?;
             if let unifly_api::CommandResult::Json(record) = result {
-                print_created_record(global, &record);
+                print_after_write_record(global, &record);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }
@@ -652,6 +643,9 @@ async fn handle_peers(
             Ok(())
         }
         VpnPeersCommand::Delete { server_id, id } => {
+            if !util::confirm(&format!("Delete WireGuard peer {id}?"), global.yes)? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::DeleteWireGuardPeer {
                     server_id: EntityId::Legacy(server_id),
@@ -671,7 +665,7 @@ async fn handle_peers(
                 |subnet| wireguard_peer_subnet_row(subnet, painter),
                 Clone::clone,
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
     }
@@ -698,7 +692,7 @@ async fn handle_magic_site_to_site(
                 |config| magic_site_to_site_vpn_config_row(config, painter),
                 |config| config.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
         MagicSiteToSiteVpnCommand::Get { id } => {
@@ -709,7 +703,7 @@ async fn handle_magic_site_to_site(
                 magic_site_to_site_vpn_config_detail,
                 |config| config.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
     }

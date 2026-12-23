@@ -37,15 +37,17 @@ pub enum NatPoliciesCommand {
 
     /// Create a NAT policy
     Create {
-        /// Policy name
-        #[arg(long, required_unless_present = "from_file")]
+        /// Policy name (the display label)
+        #[arg(long, required_unless_present_any = ["from_file", "description"])]
         name: Option<String>,
 
         /// NAT type: masquerade, source, or destination
         #[arg(long = "type", required_unless_present = "from_file")]
         nat_type: Option<String>,
 
-        /// Network/VLAN interface ID (UUID)
+        /// Network the rule is tied to, usually a WAN: where traffic enters for
+        /// destination NAT, where it leaves for the others (name, network UUID,
+        /// or Session ID)
         #[arg(long)]
         interface_id: Option<String>,
 
@@ -81,18 +83,18 @@ pub enum NatPoliciesCommand {
         #[arg(long, default_value = "true", action = clap::ArgAction::Set)]
         enabled: bool,
 
-        /// Policy description
-        #[arg(long)]
+        /// Another name for --name: a rule has one label
+        #[arg(long, conflicts_with = "name")]
         description: Option<String>,
 
-        /// Create from JSON/JSONC file
-        #[arg(long, short = 'F', conflicts_with_all = &["name", "nat_type"])]
+        /// Read the request from a JSON or JSONC file
+        #[arg(long, short = 'F', conflicts_with_all = ["name", "nat_type", "interface_id", "protocol", "src_address", "src_port", "dst_address", "dst_port", "translated_address", "translated_port", "enabled", "description"])]
         from_file: Option<PathBuf>,
     },
 
     /// Update a NAT policy
     Update {
-        /// NAT policy ID (UUID or legacy _id)
+        /// NAT policy ID
         id: String,
 
         /// Policy name (the display label; mutually exclusive with --description)
@@ -103,7 +105,9 @@ pub enum NatPoliciesCommand {
         #[arg(long = "type")]
         nat_type: Option<String>,
 
-        /// Network/VLAN interface ID (UUID)
+        /// Network the rule is tied to, usually a WAN: where traffic enters for
+        /// destination NAT, where it leaves for the others (name, network UUID,
+        /// or Session ID)
         #[arg(long)]
         interface_id: Option<String>,
 
@@ -154,7 +158,7 @@ pub enum NatPoliciesCommand {
 
     /// Delete a NAT policy
     Delete {
-        /// NAT policy ID (UUID)
+        /// NAT policy ID
         id: String,
     },
 }

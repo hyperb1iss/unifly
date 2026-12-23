@@ -1,201 +1,232 @@
-# Focused operational workflows
+# Task recipes
 
-Use the user's requested controller and site throughout a task. The
-examples below use a profile named `home`; replace it with the intended
-profile. Commands containing example identifiers or payload filenames
-need values obtained from inspection. Run mutations only within the
-user's authorized scope.
-
-## Inspect the target
+Each recipe names the reads that settle a question and the conclusions they do
+not support. Add `-p PROFILE` and `-s SITE` for the user's network. Most start
+from the same files:
 
 ```bash
-unifly config profiles
-unifly config show -o table
-unifly -p home doctor -o json
-unifly -p home devices list --all -o json
-unifly -p home clients list --all -o json
+unifly devices list --all -o json > devices.json
+unifly clients list --all -o json > clients.json
+unifly networks list --all -o json > networks.json
+unifly firewall zones list --all -o json > zones.json
+unifly events list --within 48 --limit 2000 -o json > events.json
 ```
 
-Config output masks stored credentials in every format. The config
-display shows saved configuration; account for flag and
-environment overrides separately. With Session HTTP access, inspect
-subsystem health:
+## Trace an outage
 
 ```bash
-unifly -p home system health -o json | jq '.[] | {subsystem, status}'
+jq '.[] | select(.state != "Online") |
+  {name, mac, state, last_seen, uplink_device_mac, uplink_port_idx}' devices.json
+jq -r --arg mac DEVICE_MAC '.[] | select(.device_mac == $mac) |
+  [.timestamp, .event_type, .message] | @tsv' events.json
+jq --arg mac DEVICE_MAC '.[] | select(.uplink_device_mac == $mac) | .name' \
+  devices.json
+unifly devices ports UPLINK_SWITCH --with-clients -o json |
+  jq '.[] | select(.index == PORT)'
 ```
 
-For Site Manager, substitute the user's cloud profile name for `cloud`.
-Confirm the console with `unifly -p cloud cloud hosts -o json`, then verify
-the connector and site with `unifly -p cloud doctor -o json` before reading
-`unifly -p cloud devices list -o json`. A fleet response alone does not
-confirm site access. Use a direct profile for Session health or raw API
-commands. The `cloud switch` command changes the saved site. Use `--site`
-for a one-off query.
+The third query finds devices that lost their uplink with it. An offline AP lists
+no clients, so look for client events near `last_seen` instead. Clients online now
+show where they went, not who dropped. A switch port with `link_state` `Down` or
+no PoE points at cable or power. Another fault at a different time is a separate
+problem until something links them.
 
-## Apply a prepared payload and capture its ID
-
-Retrieve a bundled template by exact filename, then edit it for the
-intended site before applying:
+## Explain a client drop
 
 ```bash
-unifly skill examples
-unifly skill examples network-iot-vlan.json > network.json
+unifly clients diagnose CLIENT --since 24h -o json
 ```
 
-Validate the edited JSON, inspect existing networks to avoid duplicates,
-and apply the approved payload:
+Use the MAC if the client is offline now. Read `timeline` for the drop, compare
+`current` with it, and quote `conclusion`, `gaps`, and `unavailable_sources`. The
+command says when the evidence does not establish a cause. Then check whether the
+AP changed channel, upgraded, or lost contact at that minute (`events.json`), and
+whether other clients on it dropped too. `clients wifi CLIENT -o json` gives signal,
+noise, and nearby APs for a client that is connected.
+
+## Count, rank, and compare clients
 
 ```bash
-set -euo pipefail
-jq empty network.json
-unifly -p home networks list --all -o json
-NETWORK_ID=$(unifly -p home networks create -F network.json -o json |
-  jq -er '.id | select(type == "string" and length > 0)')
-unifly -p home networks get "$NETWORK_ID" -o json
+# Wireless clients per SSID
+jq -r 'map(select(.client_type == "Wireless")) | group_by(.wireless.ssid)[] |
+  "\(length)\t\(.[0].wireless.ssid)"' clients.json
+
+# Wireless clients per AP, by name
+jq -r --slurpfile d devices.json '($d[0] | map({(.mac): .name}) | add) as $ap |
+  map(select(.client_type == "Wireless")) | group_by(.uplink_device_mac)[] |
+  "\(length)\t\($ap[.[0].uplink_device_mac // ""] // "unknown")"' clients.json
+
+# Weak clients on 2.4 GHz
+jq -r '.[] | select(.wireless.frequency_ghz == 2.4) |
+  select(.wireless.signal_dbm != null and .wireless.signal_dbm < -67) |
+  [.name // .hostname // .mac, .wireless.ssid, .wireless.signal_dbm] | @tsv' \
+  clients.json
+
+# Top talkers, in Mbps
+jq -r 'map(select(.bandwidth)) |
+  sort_by(-(.bandwidth.tx_bytes_per_sec + .bandwidth.rx_bytes_per_sec))[:5][] |
+  [.name // .hostname // .mac,
+   (.bandwidth.tx_bytes_per_sec + .bandwidth.rx_bytes_per_sec) * 8 / 1e6] | @tsv' \
+  clients.json
 ```
 
-Create commands normally print their result on stdout and confirmation on
-stderr. Site creation and backup creation return no entity. Voucher
-creation returns an array. If ID capture fails after the controller
-accepted a create, inspect the collection before trying again; a second
-create may duplicate the first.
+Client rates include local traffic, so compare them with
+`stats gateway --interval 5m` before blaming a host for a slow WAN. Nothing reports which bands a client's
+radio supports: a 2.4 GHz-only sensor looks the same as a laptop that chose badly.
+Check `os_name`, `device_class`, and whether the SSID broadcasts 5 GHz.
 
-## Export and edit switch ports
+## Prove isolation between networks
 
 ```bash
-unifly -p home devices ports SWITCH --with-clients -o json
-unifly -p home devices ports-export SWITCH --with-clients > ports.jsonc
+# Which zone each network is in
+jq -r --slurpfile z zones.json '($z[0] | map({(.id): .name}) | add) as $zone |
+  .[] | [.name, .vlan_id, .subnet, $zone[.firewall_zone_id // ""] // "none",
+  .isolation_enabled] | @tsv' networks.json
+
+# Both directions between the two zones, in evaluation order
+unifly firewall audit --source-zone IoT --destination-zone Internal -o json
+unifly firewall audit --source-zone Internal --destination-zone IoT -o json
+unifly acl list --all -o json
 ```
 
-Replace `SWITCH` with the inspected device identifier. Review and edit the
-export. Inspect the preview, especially uplinks and attached clients. Apply the reviewed file only within the authorized scope.
+Check four things. Every network the user calls "main" or "IoT" may sit in a
+different zone, so cover each pair. The first enabled policy that matches wins, so
+read filters, `connection_states`, and `ip_version`, not just names. Networks in one
+zone are not separated by zone policies; look at `isolation_enabled` and ACL rules.
+Allows in the other direction matter too. Then say what configuration cannot prove:
+a device on the wrong VLAN, and whether packets are really dropped. If the policy
+logs, look for blocked attempts with `events list --include-firewall`.
+
+## Find what the internet can reach
 
 ```bash
-unifly -p home devices port-set SWITCH -F ports.jsonc --dry-run -o json
-unifly -p home devices port-set SWITCH -F ports.jsonc --yes
-unifly -p home devices ports SWITCH --with-clients -o json
+unifly nat policies list --all -o json > nat.json
+unifly firewall audit --source-zone External -o json
+jq -r --slurpfile c clients.json '($c[0] | map(select(.ip) |
+  {(.ip): (.name // .hostname // .mac)}) | add) as $host | .[] |
+  select(.nat_type == "Destination") | [.enabled, .name, .protocol, .dst_port,
+  .translated_address, .translated_port,
+  $host[.translated_address // ""] // "not connected"] | @tsv' nat.json
 ```
 
-Port indices are 1-based. Unlisted ports keep their overrides; a per-port
-`"reset": true` removes that port's override. The default export includes
-ports with overrides; add `--all` to include other ports. PoE uses `auto`
-for on/negotiate, not `on`. An inline `--mode trunk` without a list allows all VLANs.
-A file preserves an existing trunk list when omitted. For a new trunk,
-provide a list or explicitly set `tagged_all` to true. Check the management/uplink port before changing VLANs.
-JSONC supports export comments; plain `jq` cannot validate JSONC directly.
+An enabled forward needs a firewall policy that admits it, so report both halves.
+Add `vpn servers --all -o json` and `vpn remote-access list --all -o json`
+for VPN endpoints, and check inbound IPv6 for clients with public addresses. State
+what these reads do not cover: UPnP mappings, forwards the NAT list lacks, and
+tunnels that a host opens itself.
 
-## Make a narrow settings update
+## Plan a switch port change
 
 ```bash
-unifly -p home settings get dpi -o json
-unifly -p home settings set dpi enabled true
-unifly -p home settings get dpi -o json
+unifly devices ports SWITCH --with-clients -o json | jq '.[] | select(.index == 12)'
+unifly devices port-set SWITCH 12 --mode trunk --native-vlan Mgmt \
+  --tagged-vlans Studio,IoT --poe auto --name ap-new --dry-run -o json
 ```
 
-For multiple fields, use `settings set KEY --data '{"field": "value"}'`.
-Updates preserve fields outside the requested change. Redacted exports
-omit credentials; do not replay them as a full backup. Read the credential
-and array caveats with `unifly skill concepts` before replacing arrays or
-using `--allow-secret-removal`.
+Show the user `before` and `after`, what is connected now, and whether `uplink` is
+true. Keep `before`: it is the way back, since `--reset` restores controller
+defaults rather than the earlier settings. Apply by dropping `--dry-run`, then read
+the port again. For several ports, edit an export instead:
+
+```bash
+unifly devices ports-export SWITCH --all > ports.jsonc
+unifly devices port-set SWITCH -F ports.jsonc --dry-run -o json
+```
+
+## Plan a firewall policy
+
+1. Find the zones. Match a client to its network by `network_name`, because its
+   `network_id` is a Session ID, then follow `firewall_zone_id` to the zone.
+2. Look for a policy that already covers it:
+   `firewall audit --source-zone A --destination-zone B`. Read the filters and the
+   order.
+3. Write the payload. Zones take a name or a UUID:
+
+   ```json
+   {
+     "name": "Block guest TCP and UDP to the NAS",
+     "action": "Block",
+     "source_zone": "Hotspot",
+     "dest_zone": "Internal",
+     "logging_enabled": true,
+     "ip_version": "IPV4",
+     "protocol": "tcp_udp",
+     "destination_filter": { "type": "ip_address", "addresses": ["10.0.20.5"] }
+   }
+   ```
+
+4. Preview with `firewall policies create -F policy.json --dry-run -o json`. A
+   create shows `before` as `null`. Then apply the same command without
+   `--dry-run`, and read the policy back with `firewall policies get ID`. The
+   audit table shows neither protocol nor schedule.
+
+`tcp_udp` leaves ping and other protocols alone. Leave `protocol` out to block
+those too. An address filter covers only that address. If the host also has IPv6
+or could get a new lease, filter by network or reserve its IP first.
 
 ## Reorder firewall policies
 
-Snapshot the current ordering for the exact zone pair:
-
 ```bash
-unifly -p home firewall policies reorder \
-  --source-zone SOURCE_ZONE --dest-zone DEST_ZONE --get -o json > order-before.json
+unifly firewall policies reorder --source-zone A --dest-zone B \
+  --get -o json > order-before.json
+unifly firewall policies reorder --source-zone A --dest-zone B \
+  --set 'ID1,ID2,ID3'
 ```
 
-The result contains two arrays: `beforeSystemDefined` and
-`afterSystemDefined`. Inspect the policies in each array and prepare the
-complete desired ordering for the half you intend to change. The default
-`--set` replaces the before-system half; add `--after-system` to replace
-the after-system half. For example, change the before-system half and
-read back both halves:
+`order-before.json` holds `beforeSystemDefined` and `afterSystemDefined`. `--set`
+replaces the whole before-system list, or the after-system list with
+`--after-system`, so name every policy that belongs there. An ID taken from the
+other list moves across the system rules. Keep the file: undoing the change means
+one `--set` per list. An empty list cannot be written; move its policies into the
+other list instead.
+
+## Create a record from a template
 
 ```bash
-unifly -p home firewall policies reorder \
-  --source-zone SOURCE_ZONE --dest-zone DEST_ZONE --set 'ID1,ID2,ID3'
-unifly -p home firewall policies reorder \
-  --source-zone SOURCE_ZONE --dest-zone DEST_ZONE --get -o json
+unifly skill examples network-iot-vlan.json > network.json
+jq empty network.json
+unifly networks list --all -o json | jq -r '.[] | [.name, .vlan_id, .subnet] | @tsv'
+NETWORK_ID=$(unifly networks create -F network.json -o json | jq -er .id)
+unifly networks get "$NETWORK_ID" -o json
 ```
 
-Naming an ID from the opposite half moves that policy across the system
-rules boundary. Keep the arrays separate; concatenating them into a single
-`--set` changes their placement relative to system rules. Order affects
-first-match behavior.
+Replace every placeholder and check for a clash of name, VLAN, or subnet first. If
+the capture fails after the controller accepted the create, list before retrying.
+JSONC templates have comments that `jq` rejects.
 
-Preserve both original arrays for rollback. When both originals are
-nonempty, restore them with separate writes: one `--set` with the original
-before-system IDs, and one `--set --after-system` with the original
-after-system IDs. An empty string is not a valid policy UUID; do not use
-`--set ''` to clear a half. Moving policies back to their original half
-removes them from the opposite half. Re-fetch and compare both arrays
-after the writes. For enabled/logging changes alone, prefer the narrow
-`firewall policies patch` command over a full policy update, and read the
-policy back after an `--enabled` change to confirm it took.
+## Write a monitor
 
-## Trace a client's connectivity
+A check that fails must never look healthy. Fail the pipeline when unifly fails,
+reject an empty answer, and send mail only when the state changes:
 
 ```bash
-unifly -p home clients find laptop -o json
-unifly -p home clients diagnose CLIENT --since 7d -o json
-unifly -p home clients roams CLIENT --limit 100 -o json
-unifly -p home clients wifi CLIENT -o json
-unifly -p home wifi neighbors --all -o json
+#!/usr/bin/env bash
+set -uo pipefail
+state=${XDG_STATE_HOME:-$HOME/.local/state}/unifly-ap-watch
+mkdir -p "$(dirname "$state")"
+if down=$(unifly -p home devices list --all -o json | jq -rn '
+    input | map(select(.device_type == "AccessPoint"))
+    | if length == 0 then error("no access points returned") else . end
+    | map(select(.state != "Online" and .state != "Updating"))
+    | map("\(.name // .mac) is \(.state)") | sort | .[]'); then
+  now=${down:-all access points online}
+else
+  now="CHECK FAILED: access point status is unknown"
+fi
+if [ "$now" != "$(cat "$state" 2>/dev/null)" ]; then
+  printf '%s\n' "$now" | mail -s "UniFi access points" me@example.com &&
+    printf '%s\n' "$now" > "$state"
+fi
 ```
 
-Use the client MAC for `CLIENT` if it went offline. Check `unavailable_sources`
-and `gaps`. Keep the current connection separate from past observations.
-To try a known history gap offline, run
-`unifly --demo-fleet --demo-seed 42 clients diagnose mbp-edit-13 --since 7d`.
+Under cron, give the full path to `unifly` and confirm that the profile's
+credentials work without a desktop keyring: run it once from cron, not from your
+shell. To react to events as they happen, use `events watch --types Device -o json`
+with a password-based profile.
 
-Stream events with Session WebSocket authentication.
+## Delete safely
 
-```bash
-unifly -p home events watch --types 'Client,Firewall' -o json
-```
-
-The stream uses JSON Lines. Event filters take categories such as `Client`
-and `Firewall`, not `EVT_*` globs. To query recent history for a MAC, including
-firewall blocks:
-
-```bash
-unifly -p home events list --within 1 --limit 500 --include-firewall -o json |
-  jq --arg mac 'aa:bb:cc:dd:ee:ff' '.[] | select(.client_mac == $mac)'
-```
-
-The event list queries the controller within the requested time window and
-result limit. An empty result does not prove the absence of an incident.
-Historical stats retain endpoint-specific fields;
-inspect their output before aggregating. A reporting interval such as
-`daily` selects bucket size, not a guaranteed last-24-hours window.
-
-## Query an unwrapped endpoint
-
-Use typed commands when available. For a direct controller profile, raw
-paths include their own site segment:
-
-```bash
-unifly -p home api 'api/s/default/stat/health' -o json
-```
-
-Replace `default` with the intended Session site name. The profile site
-does not rewrite this literal path. Integration raw routes instead need
-the site's Integration UUID, and raw output keeps its original envelope.
-The raw command supports writes, but does not supply a preview or an
-automatic confirmation gate.
-
-## Verify before retrying or deleting
-
-After a mutation, re-fetch the affected entity or collection. If a write
-fails after dispatch, inspect the actual state before retrying. Keep
-stderr separate from JSON stdout and preserve the original error.
-
-Before deleting a network, run `networks refs ID -o json` and inspect all
-returned references. A failed reference query leaves dependency status
-unknown. For backups, confirm a newly created backup is listed and can be
-downloaded before considering retention cleanup. Do not assume the list
-is sorted or that a fixed sleep proves creation is complete.
+Run `networks refs`, `firewall zones refs`, or `traffic-lists refs` first. A failed
+reference check leaves the answer unknown. Record the full JSON of what you delete.
+For backups, confirm the new one appears in `system backup list` and downloads before
+removing old ones.

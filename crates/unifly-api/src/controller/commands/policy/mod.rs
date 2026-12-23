@@ -10,6 +10,23 @@ mod firewall_groups;
 mod nat;
 mod traffic_lists;
 
+/// Whether `kept` holds what was asked for in the order it was asked for.
+/// It may list records the request did not name.
+fn same_order(asked: &[uuid::Uuid], kept: &[uuid::Uuid]) -> bool {
+    kept.iter().filter(|id| asked.contains(id)).eq(asked)
+}
+
+/// Refuse to call a reorder done when the controller answers it with
+/// another order.
+fn ensure_reordered(done: bool) -> Result<(), CoreError> {
+    if done {
+        return Ok(());
+    }
+    Err(CoreError::Rejected {
+        message: "the controller accepted the new order but did not apply it".into(),
+    })
+}
+
 pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandResult, CoreError> {
     match cmd {
         cmd @ (Command::CreateFirewallPolicy(_)

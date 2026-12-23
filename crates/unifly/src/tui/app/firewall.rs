@@ -12,7 +12,7 @@ use unifly_api::{Command, Controller, CoreError, EntityId};
 
 use super::App;
 use super::networks_firewall::{accepts_writes, refresh_after_write};
-use crate::tui::action::{Action, Notification, NotificationLevel, PairOrder, PolicyMove};
+use crate::tui::action::{Action, Notification, PairOrder, PolicyMove};
 
 fn pair_order(ordering: &FirewallPolicyOrdering) -> PairOrder {
     let ids = |ids: &[_]| ids.iter().map(|id| EntityId::Uuid(*id)).collect();
@@ -221,10 +221,9 @@ async fn run_move(
             let notification = if refresh_after_write(&controller).await {
                 Notification::success(message)
             } else {
-                Notification {
-                    message: format!("{message}; the list shows it after the next refresh"),
-                    level: NotificationLevel::Warning,
-                }
+                Notification::warning(format!(
+                    "{message}; the list shows it after the next refresh"
+                ))
             };
             (notification, true)
         }
@@ -269,7 +268,7 @@ async fn run_move(
         Err(MoveFailure::Read(error)) => {
             warn!(%error, "policy move failed");
             (
-                Notification::error(format!("Could not move {name}: {error}")),
+                Notification::error(format!("Could not move {name}")).because(error),
                 false,
             )
         }
@@ -277,7 +276,7 @@ async fn run_move(
             warn!(%error, "policy move failed");
             refresh_after_write(&controller).await;
             (
-                Notification::error(format!("Could not move {name}: {error}")),
+                Notification::error(format!("Could not move {name}")).because(error),
                 false,
             )
         }
@@ -349,16 +348,17 @@ impl App {
         let progress = Some(self.begin_progress(&pending));
         let id = policy.id.clone();
         let plan = plan.clone();
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         tokio::spawn(async move {
             let (notification, moved) = run_move(controller, zone_pair, id, name, plan).await;
             // Free the keys before the toast, so a press that answers it
             // is taken.
             drop(in_flight);
-            let _ = tx.send(settle(moved));
-            let _ = tx.send(Action::OpFinished {
+            deliveries.send(settle(moved));
+            deliveries.send(Action::OpFinished {
                 progress,
                 notification,
+                write: true,
             });
         });
     }

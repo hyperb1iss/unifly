@@ -22,6 +22,9 @@ mod port_preview;
 #[path = "cli/network_writes.rs"]
 mod network_writes;
 
+#[path = "cli/dns_nat_writes.rs"]
+mod dns_nat_writes;
+
 #[path = "cli/refresh_warnings.rs"]
 mod refresh_warnings;
 
@@ -33,6 +36,9 @@ mod wifi_native;
 
 #[path = "cli/firewall_identifiers.rs"]
 mod firewall_identifiers;
+
+#[path = "cli/safety.rs"]
+mod safety;
 
 #[path = "cli/firewall_preview.rs"]
 mod firewall_preview;
@@ -120,6 +126,17 @@ fn combined_output(output: &std::process::Output) -> String {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     format!("{stdout}{stderr}")
+}
+
+/// Whether `text` names `path`. An error box wraps a long one between two
+/// `│`, and where the temporary directory is decides how long it is.
+#[cfg(not(windows))]
+fn names_file(text: &str, path: &std::path::Path) -> bool {
+    let unwrapped: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '│')
+        .collect();
+    unwrapped.contains(&path.display().to_string())
 }
 
 // ── Basic invocation ────────────────────────────────────────────────
@@ -384,7 +401,9 @@ fn test_config_set_supports_profile_dot_path() {
         ])
         .assert()
         .success()
-        .stderr(predicate::str::contains("Set controller on profile 'home'"));
+        .stderr(predicate::str::contains(
+            "Created profile 'home' and set controller",
+        ));
 
     let cfg = written_config(&tempdir);
     assert!(
@@ -406,7 +425,7 @@ fn test_config_set_bare_key_still_targets_active_profile() {
         .assert()
         .success()
         .stderr(predicate::str::contains(
-            "Set controller on profile 'default'",
+            "Created profile 'default' and set controller",
         ));
 
     let cfg = written_config(&tempdir);
@@ -644,7 +663,7 @@ fn test_writers_leave_a_config_that_fails_to_load_untouched() {
 
         assert!(!output.status.success(), "{args:?} succeeded:\n{text}");
         assert!(
-            text.contains(&path.display().to_string()) && text.contains("thirty"),
+            names_file(&text, &path) && text.contains("thirty"),
             "{args:?} should name the file and the bad value:\n{text}"
         );
         assert_eq!(
@@ -671,7 +690,7 @@ fn test_connecting_commands_report_a_config_that_fails_to_load() {
 
         assert!(!output.status.success(), "{args:?} succeeded:\n{text}");
         assert!(
-            text.contains(&path.display().to_string())
+            names_file(&text, &path)
                 && text.contains("thirty")
                 && !text.contains("Configuration file not found"),
             "{args:?} should report the load error:\n{text}"
@@ -698,9 +717,7 @@ fn test_tui_reports_a_config_that_fails_to_load() {
 
     assert!(!output.status.success(), "{text}");
     assert!(
-        text.contains(&path.display().to_string())
-            && text.contains("thirty")
-            && text.contains("unifi::config_error"),
+        names_file(&text, &path) && text.contains("thirty") && text.contains("unifi::config_error"),
         "tui should report the load error as the CLI does:\n{text}"
     );
     assert!(!text.contains("home-secret-api-key"), "{text}");
@@ -819,7 +836,7 @@ fn test_a_failed_save_exits_1() {
 
     assert_eq!(output.status.code(), Some(1), "{text}");
     assert!(
-        text.contains("could not save") && text.contains(&path.display().to_string()),
+        text.contains("could not save") && names_file(&text, &path),
         "{text}"
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), TWO_PROFILE_CONFIG);
@@ -880,7 +897,7 @@ fn test_setup_wizards_stop_on_a_config_that_fails_to_load() {
 
         assert!(!output.status.success(), "{args:?} succeeded:\n{text}");
         assert!(
-            text.contains(&path.display().to_string()) && !text.contains("prompt failed"),
+            names_file(&text, &path) && !text.contains("prompt failed"),
             "{args:?} should stop on the config before prompting:\n{text}"
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
@@ -1631,6 +1648,27 @@ fn test_demo_fleet_clients_list_json_holds_the_whole_fleet() {
 }
 
 #[test]
+fn test_demo_fleet_dns_and_vouchers_answer_offline() {
+    let records = demo_json(&["dns", "list"]);
+    let off = records
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|record| record["enabled"] == false)
+        .expect("a disabled record");
+    let name = off["domain"].as_str().unwrap();
+    unifly_cmd()
+        .args(["--demo-fleet", "dns", "get", name])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Enabled: no"));
+
+    let vouchers = demo_json(&["hotspot", "list"]);
+    let id = vouchers[0]["id"].as_str().unwrap();
+    assert_eq!(demo_json(&["hotspot", "get", id])["id"], id);
+}
+
+#[test]
 fn test_demo_fleet_networks_and_stats_answer_offline() {
     let networks = demo_json(&["networks", "list"]);
     let names: Vec<&str> = networks
@@ -1804,30 +1842,26 @@ fn test_demo_fleet_client_diagnosis() {
             "7d",
         ])
     };
-    let json = diagnose("mbp-edit-13");
-    assert_eq!(json["mac"], "76:39:62:22:97:c5");
-    assert_eq!(json["current"]["uplink"], "ap-beacon");
+    // The demo's weakest link: it keeps losing one access point and
+    // finding it again.
+    let json = diagnose("handheld-02");
+    assert_eq!(json["mac"], "8a:30:32:8a:f7:c0");
+    assert_eq!(json["current"]["uplink"], "ap-roof");
     assert_eq!(json["current"]["via"], "sw-core");
-    assert_eq!(json["current"]["wireless"]["signal_dbm"], -45);
+    assert_eq!(json["current"]["wireless"]["signal_dbm"], -77);
     let items = json["timeline"].as_array().expect("timeline");
-    let last_roam = items
-        .iter()
-        .rev()
-        .find(|e| e["source"] == "roams")
-        .expect("roam");
-    let event = items.last().expect("event");
-    assert_eq!(last_roam["to_ap"], "ap-edit");
-    assert_eq!(event["source"], "events");
-    assert!(
-        event["message"]
-            .as_str()
-            .is_some_and(|text| text.contains("ap-gallery"))
-    );
-    assert!(
-        json["gaps"][0]
-            .as_str()
-            .is_some_and(|text| text.contains("ap-beacon"))
-    );
+    for (source, disconnect) in [
+        ("roams", "CLIENT_DISCONNECTED_WIRELESS"),
+        ("events", "EVT_WU_Disconnected"),
+    ] {
+        let drops = items
+            .iter()
+            .filter(|e| e["source"] == source && e["event_type"] == disconnect);
+        assert_eq!(drops.count(), 3, "{source}");
+    }
+    let last = items.iter().rev().find(|e| e["source"] == "roams");
+    assert_eq!(last.expect("roam")["to_ap"], "ap-roof");
+    assert_eq!(json["gaps"].as_array().map(Vec::len), Some(0));
     let offline = diagnose("aa:bb:cc:dd:ee:ff");
     assert!(offline["current"].is_null());
     assert_eq!(offline["mac"], "aa:bb:cc:dd:ee:ff");
@@ -2082,10 +2116,10 @@ fn test_demo_fleet_ports_export_round_trips_as_jsonc() {
     assert_eq!(full.ports.len(), profiles.len());
 }
 
-/// The `path: keys` lines of the JSON field block in `unifly skill
-/// concepts`, in order. Indented lines continue the previous path.
+/// The `path: keys` lines of the JSON field block in `unifly skill`, in
+/// order. Indented lines continue the previous path.
 fn documented_json_keys() -> Vec<(String, Vec<String>)> {
-    let guide = include_str!("../skill/concepts.md");
+    let guide = include_str!("../skill/core.md");
     let section = &guide[guide.find("## JSON field names").unwrap()..];
     let block = section.split("```text\n").nth(1).unwrap();
     let block = &block[..block.find("```").unwrap()];
@@ -2118,6 +2152,18 @@ fn test_demo_fleet_json_keys_match_the_skill_guide() {
         .find(|client| client["client_type"] == "Wireless")
         .unwrap()
         .clone();
+    let ports = demo_json(&["devices", "ports", "sw-core", "--with-clients"]);
+    let port = ports
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|port| {
+            port["connections"]
+                .as_array()
+                .is_some_and(|c| !c.is_empty())
+        })
+        .unwrap()
+        .clone();
     let fetched = [
         ("device", device.clone()),
         ("device.ports[]", device["ports"][0].clone()),
@@ -2134,11 +2180,24 @@ fn test_demo_fleet_json_keys_match_the_skill_guide() {
         ("alarm", demo_json(&["alarms", "list"])[0].clone()),
         ("health[]", demo_json(&["system", "health"])[0].clone()),
         ("wan", demo_json(&["wans", "list"])[0].clone()),
-        ("report.site[]", demo_json(&["stats", "site"])[0].clone()),
+        ("switch_port", port.clone()),
+        ("switch_port.connections[]", port["connections"][0].clone()),
         (
-            "report.gateway[]",
-            demo_json(&["stats", "gateway"])[0].clone(),
+            "diagnosis",
+            demo_json(&["clients", "diagnose", "mbp-edit-13"]),
         ),
+        ("network", demo_json(&["networks", "list"])[0].clone()),
+        ("wifi", demo_json(&["wifi", "list"])[0].clone()),
+        ("zone", demo_json(&["firewall", "zones", "list"])[0].clone()),
+        (
+            "policy",
+            demo_json(&["firewall", "policies", "list"])[0].clone(),
+        ),
+        ("audit", demo_json(&["firewall", "audit"])[0].clone()),
+        ("nat", demo_json(&["nat", "policies", "list"])[0].clone()),
+        ("acl", demo_json(&["acl", "list"])[0].clone()),
+        ("dns", demo_json(&["dns", "list"])[0].clone()),
+        ("voucher", demo_json(&["hotspot", "list"])[0].clone()),
     ];
 
     let documented = documented_json_keys();

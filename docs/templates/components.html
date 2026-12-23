@@ -1,0 +1,19 @@
+{% component tip(title="") %}
+<div class="callout callout--tip">
+  {% if title %}
+  <div class="callout__title">{{ title }}</div>
+  {% endif %}
+  <div class="callout__body">{{ body | markdown | safe }}</div>
+</div>
+{% endcomponent tip %} {% component warning(title="") %}
+<div class="callout callout--warning">
+  {% if title %}
+  <div class="callout__title">{{ title }}</div>
+  {% endif %}
+  <div class="callout__body">{{ body | markdown | safe }}</div>
+</div>
+{% endcomponent warning %} {% component mermaid() %}
+<div class="mermaid-container">
+  <pre class="mermaid">{{ body | safe }}</pre>
+</div>
+{% endcomponent mermaid %}

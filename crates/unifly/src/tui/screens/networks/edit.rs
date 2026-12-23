@@ -11,6 +11,8 @@ use unifly_api::{CreateNetworkRequest, DhcpUpdate, EntityId, Network, UpdateNetw
 
 use crate::tui::widgets::line_input::{Edit, LineInput};
 
+use super::form::{FieldValue, FieldView, Form};
+
 /// One setting the form shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Field {
@@ -53,13 +55,6 @@ impl Field {
             Self::RangeStop => "DHCP stop",
             other => other.label(),
         }
-    }
-
-    pub(super) fn is_toggle(self) -> bool {
-        matches!(
-            self,
-            Self::Enabled | Self::Dhcp | Self::Isolation | Self::Internet | Self::Mdns | Self::Ipv6
-        )
     }
 
     /// Whether the field belongs to the DHCP server and sits under its
@@ -308,13 +303,6 @@ impl NetworkForm {
 
     pub(super) fn focused(&self) -> Field {
         self.fields.get(self.focus).copied().unwrap_or(Field::Name)
-    }
-
-    /// Move the focus `delta` fields, wrapping at either end.
-    pub(super) fn step_focus(&mut self, delta: isize) {
-        let len = isize::try_from(self.fields.len()).unwrap_or(1).max(1);
-        let focus = isize::try_from(self.focus).unwrap_or(0);
-        self.focus = usize::try_from((focus + delta).rem_euclid(len)).unwrap_or(0);
     }
 
     /// Put the focus on `field`, when the form shows it.
@@ -603,6 +591,90 @@ impl NetworkForm {
             isolation_enabled: self.isolation,
             internet_access_enabled: self.internet,
         })
+    }
+}
+
+impl Form for NetworkForm {
+    fn title(&self) -> String {
+        let modified = if self.is_dirty() { " (modified)" } else { "" };
+        match &self.target {
+            Target::Edit { name, .. } => format!("Edit network: {name}{modified}"),
+            Target::Create => "New network".to_owned(),
+        }
+    }
+
+    fn submit_label(&self) -> &'static str {
+        match self.target {
+            Target::Edit { .. } => "save",
+            Target::Create => "create",
+        }
+    }
+
+    fn view(&self) -> Vec<FieldView<'_>> {
+        self.fields()
+            .iter()
+            .map(|field| FieldView {
+                label: field.label(),
+                value: match self.input(*field) {
+                    Some(input) => FieldValue::Text {
+                        input,
+                        placeholder: field.placeholder(),
+                    },
+                    None => FieldValue::Switch(self.flag(*field)),
+                },
+                note: self.note(*field),
+                // Everything in a new network is new, so only an edit
+                // marks changes.
+                changed: self.target != Target::Create && self.changed(*field),
+                under: field.is_dhcp_setting().then_some(self.dhcp),
+                starts_group: field.starts_group(),
+            })
+            .collect()
+    }
+
+    fn focus(&self) -> usize {
+        self.focus
+    }
+
+    fn set_focus(&mut self, index: usize) {
+        self.focus = index;
+    }
+
+    fn is_saving(&self) -> bool {
+        self.saving
+    }
+
+    fn problem(&self) -> Option<(Option<usize>, &str)> {
+        let error = self.error.as_ref()?;
+        let field = error
+            .field
+            .and_then(|field| self.fields.iter().position(|other| *other == field));
+        Some((field, &error.message))
+    }
+
+    fn sent(&mut self) {
+        self.saving = true;
+        self.error = None;
+    }
+
+    fn refused(&mut self, message: String) {
+        self.saving = false;
+        self.error = Some(FormError {
+            field: None,
+            message,
+        });
+    }
+
+    fn step_value(&mut self, _delta: isize) {
+        self.toggle();
+    }
+
+    fn type_key(&mut self, key: KeyEvent) {
+        self.edit_key(key);
+    }
+
+    fn paste_text(&mut self, text: &str) {
+        self.paste(text);
     }
 }
 

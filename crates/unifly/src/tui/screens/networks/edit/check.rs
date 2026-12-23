@@ -79,11 +79,9 @@ impl NetworkForm {
     /// Check the DHCP server's settings as a whole: they need the server
     /// on, a gateway to serve from, and a range inside its subnet.
     fn check_dhcp(&self) -> Result<(), FormError> {
-        let settings_changed = [Field::RangeStart, Field::RangeStop, Field::Dns]
-            .into_iter()
-            .any(|field| self.changed(field));
+        let range_changed = self.changed(Field::RangeStart) || self.changed(Field::RangeStop);
         if !self.dhcp {
-            return if settings_changed {
+            return if range_changed || self.changed(Field::Dns) {
                 Err(FormError::at(
                     Field::Dhcp,
                     "Turn the DHCP server on to change its range or DNS",
@@ -99,9 +97,20 @@ impl NetworkForm {
                 "A DHCP server needs a gateway address to serve from",
             ));
         }
-        if !(settings_changed || self.changed(Field::Dhcp) || self.changed(Field::Gateway)) {
-            return Ok(());
+        // A redacted range is blank here, and stays as the controller has it
+        // unless it is typed anew. One that shows has to fit a new gateway.
+        let shown = !self.value(Field::RangeStart).is_empty();
+        let readdressed = self.changed(Field::Gateway) && shown;
+        if range_changed || readdressed || self.changed(Field::Dhcp) {
+            self.check_range(gateway)?;
         }
+        if self.changed(Field::Dns) {
+            self.dns_servers()?;
+        }
+        Ok(())
+    }
+
+    fn check_range(&self, gateway: &str) -> Result<(), FormError> {
         let address = |field: Field, input: &LineInput| {
             input
                 .text()
@@ -137,7 +146,7 @@ impl NetworkForm {
                 ));
             }
         }
-        self.dns_servers().map(|_| ())
+        Ok(())
     }
 
     pub(super) fn check(&self) -> Result<(), FormError> {

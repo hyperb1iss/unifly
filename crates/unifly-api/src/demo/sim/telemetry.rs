@@ -33,7 +33,13 @@ impl Simulation {
             let wave = 0.38
                 + 0.26 * (t / 23.0 + demo.phase).sin()
                 + 0.16 * (t / 7.3 + 2.0 * demo.phase).sin();
-            let activity = (wave + self.rng.between(-0.08, 0.08)).clamp(0.03, 1.1);
+            // Remote users ride the wave without noise: they draw nothing,
+            // so who is on the VPN does not change how a seed plays out.
+            let noise = match client.client_type {
+                ClientType::Vpn => 0.0,
+                _ => self.rng.between(-0.08, 0.08),
+            };
+            let activity = (wave + noise).clamp(0.03, 1.1);
             let rx = demo.rate * activity * 0.7;
             let mut tx = demo.rate * activity * 0.3;
             if client.device_class.as_deref() == Some("Render Node") {
@@ -245,11 +251,7 @@ impl Simulation {
                 ..summary("lan", "ok", Some(3), Some(wired), (lan_tx, lan_rx))
             },
             HealthSummary {
-                extra: json!({
-                    "remote_user_enabled": true,
-                    "remote_user_num_active": 2,
-                    "site_to_site_enabled": false,
-                }),
+                extra: self.vpn_health(),
                 ..summary("vpn", "ok", None, None, (0, 0))
             },
         ]

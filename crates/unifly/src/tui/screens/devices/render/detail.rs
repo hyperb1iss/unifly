@@ -90,7 +90,7 @@ pub(super) fn detail_height(screen: &DevicesScreen, device: &Device, width: u16,
             room.saturating_sub(CHROME_ROWS),
         ),
         DeviceDetailTab::Radios => list_rows(device.radios.len()),
-        DeviceDetailTab::Clients => list_rows(screen.device_clients(device).len()),
+        DeviceDetailTab::Clients => list_rows(screen.detail_clients().len()),
         DeviceDetailTab::Ports => super::ports::wanted_rows(device, detail, width),
     };
     content.saturating_add(CHROME_ROWS)
@@ -211,7 +211,7 @@ fn overview_fields(screen: &DevicesScreen, device: &Device) -> Vec<Field> {
         theme::accent_secondary()
     };
     // The controller's count, or the clients listed when it reports none.
-    let listed = screen.device_clients(device).len();
+    let listed = screen.detail_clients().len();
     let client_count = device
         .client_count
         .map(|count| usize::try_from(count).unwrap_or(listed).max(listed))
@@ -269,7 +269,7 @@ fn overview_fields(screen: &DevicesScreen, device: &Device) -> Vec<Field> {
 
 /// What `device` connects up through: the upstream device's name and the
 /// port on it, or that the link is wireless.
-fn uplink_label(screen: &DevicesScreen, device: &Device) -> Option<String> {
+pub(super) fn uplink_label(screen: &DevicesScreen, device: &Device) -> Option<String> {
     let upstream = screen.devices.iter().find(|other| {
         device
             .uplink_device_mac
@@ -292,7 +292,7 @@ fn uplink_label(screen: &DevicesScreen, device: &Device) -> Option<String> {
 }
 
 /// Green through red as a load percentage climbs.
-fn load_color(value: f64) -> Color {
+pub(super) fn load_color(value: f64) -> Color {
     if value < 50.0 {
         theme::success()
     } else if value < 75.0 {
@@ -365,7 +365,7 @@ fn render_radios_tab(frame: &mut Frame, area: Rect, device: &Device) {
             .channel_width_mhz
             .map_or_else(dash, |v| format!("{v} MHz"));
         let standard = radio.wlan_standard.as_deref().unwrap_or(grid::DASH);
-        let (util, util_color) = graded(radio.channel_utilization_pct, 0, 30.0, 60.0);
+        let (util, util_color) = graded(radio.channel_utilization_pct, 0, 40.0, 70.0);
         let (retries, retries_color) = graded(radio.tx_retries_pct, 1, 5.0, 15.0);
 
         lines.push(Line::from(vec![

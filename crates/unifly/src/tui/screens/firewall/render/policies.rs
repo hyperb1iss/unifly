@@ -7,14 +7,15 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Paragraph, Row, Table};
+use ratatui::widgets::{Paragraph, Table};
 use unifly_api::EntityId;
-use unifly_api::model::{FirewallAction, FirewallPolicy, FirewallZone};
+use unifly_api::model::{FirewallAction, FirewallPolicy, FirewallZone, IpVersion};
 
-use super::{enabled_cell, header_row, name_style, position_label, row_style};
+use super::detail::origin_label;
+use super::{enabled_cell, position_cell};
 use crate::tui::screens::firewall::FirewallScreen;
 use crate::tui::screens::firewall::reorder::{Stage, is_fixed};
-use crate::tui::table::{Column, plan_columns};
+use crate::tui::table::{Laid, Sheet, group_row, known, marker};
 use crate::tui::theme;
 use crate::tui::widgets::click::Click;
 use crate::tui::widgets::detail_grid::NONE;
@@ -31,27 +32,10 @@ enum Shown {
     Policy(usize),
 }
 
-/// One policy's table cells as text, measured once for column sizing and
-/// then styled into a row.
-struct PolicyCells {
-    position: String,
-    enabled: bool,
-    fixed: bool,
-    /// Set on the policy being moved, with whether the move is still only
-    /// on screen.
-    moving: Option<bool>,
-    name: String,
-    action: FirewallAction,
-    protocol: String,
-    source: String,
-    destination: String,
-}
-
 impl FirewallScreen {
-    /// The Policies table's rows under their zone pairs, each policy
-    /// numbered by its place in its pair.
-    fn policy_rows(&self, view: &[Arc<FirewallPolicy>]) -> (Vec<Shown>, Vec<PolicyCells>) {
-        let selected_idx = self.policy_table.selected().unwrap_or(0);
+    /// The Policies table's rows under their zone pairs, and each policy's
+    /// place in its pair, counted from one.
+    fn policy_rows(&self, view: &[Arc<FirewallPolicy>]) -> (Vec<Shown>, Vec<usize>) {
         let zone_names = self.zone_names();
         let zone = |id: Option<&EntityId>| {
             id.and_then(|id| zone_names.get(id).copied())
@@ -59,7 +43,7 @@ impl FirewallScreen {
         };
 
         let mut shown = Vec::new();
-        let mut cells = Vec::new();
+        let mut positions = Vec::new();
         let mut previous_pair = None;
         let mut position = 0;
         for (index, policy) in view.iter().enumerate() {
@@ -78,62 +62,118 @@ impl FirewallScreen {
             }
             position += 1;
             shown.push(Shown::Policy(index));
-            let moving = self
-                .reorder
-                .as_ref()
-                .filter(|reorder| reorder.policy.id == policy.id)
-                .map(|reorder| reorder.stage == Stage::Draft);
-            cells.push(PolicyCells {
-                position: if moving.is_some() {
-                    format!("\u{2195}{position}")
-                } else {
-                    position_label(index == selected_idx, position)
-                },
-                enabled: policy.enabled,
-                fixed: is_fixed(policy),
-                moving,
-                name: policy.name.clone(),
-                action: policy.action,
-                protocol: policy
-                    .protocol_summary
-                    .clone()
-                    .unwrap_or_else(|| "Any".into()),
-                source: policy.source_summary.clone().unwrap_or_else(|| NONE.into()),
-                destination: policy
-                    .destination_summary
-                    .clone()
-                    .unwrap_or_else(|| NONE.into()),
-            });
+            positions.push(position);
         }
-        (shown, cells)
+        (shown, positions)
+    }
+
+    /// Whether `policy` is the one being moved: `Some(true)` while the move
+    /// is still only on screen, `Some(false)` once it is on its way.
+    fn moving(&self, policy: &FirewallPolicy) -> Option<bool> {
+        self.reorder
+            .as_ref()
+            .filter(|reorder| reorder.policy.id == policy.id)
+            .map(|reorder| reorder.stage == Stage::Draft)
+    }
+
+    /// The Policies table at `width`, a row to each policy in `view`.
+    fn policy_table<'a>(
+        &'a self,
+        view: &'a [Arc<FirewallPolicy>],
+        positions: &'a [usize],
+        selected: usize,
+        width: u16,
+    ) -> Laid<'a> {
+        let last = positions.iter().copied().max().unwrap_or(0);
+        let mut sheet = Sheet::new(view.len(), Some(selected));
+        sheet
+            .column(" #", move |row| {
+                let mark = match self.moving(&view[row]) {
+                    Some(_) => Span::raw("\u{2195}"),
+                    None => marker(row == selected),
+                };
+                position_cell(mark, positions[row], last)
+            })
+            .number()
+            .tight();
+        sheet
+            .column("On", |row| enabled_cell(view[row].enabled))
+            .tight();
+        sheet
+            .column("", |row| {
+                let mark = if is_fixed(&view[row]) {
+                    FIXED_MARK
+                } else {
+                    " "
+                };
+                Line::styled(mark, Style::default().fg(theme::text_muted()))
+            })
+            .tight();
+        sheet
+            .column("Name", move |row| {
+                // A policy being moved wears the style of its whole row.
+                let style = match self.moving(&view[row]) {
+                    Some(_) => Style::default(),
+                    None => theme::row_name(row == selected),
+                };
+                Line::styled(view[row].name.clone(), style)
+            })
+            .max(40)
+            .shrink_to(12);
+        sheet
+            .column("Action", |row| {
+                let action = view[row].action;
+                let color = match self.moving(&view[row]) {
+                    Some(false) => theme::text_muted(),
+                    _ => action_color(action),
+                };
+                Line::styled(action_label(action), Style::default().fg(color))
+            })
+            .at_least(6);
+        sheet
+            .column("Protocol", |row| {
+                let protocol = view[row].protocol_summary.clone();
+                protocol.unwrap_or_else(|| "Any".into())
+            })
+            .max(12);
+        sheet
+            .column("Source", |row| known(view[row].source_summary.clone()))
+            .max(48)
+            .shrink_to(8);
+        sheet
+            .column("Destination", |row| {
+                known(view[row].destination_summary.clone())
+            })
+            .max(48)
+            .shrink_to(11);
+        sheet
+            .column("States", |row| states_label(&view[row]))
+            .max(32)
+            .rank(2);
+        sheet
+            .column("IP", |row| ip_version_label(view[row].ip_version))
+            .rank(3);
+        sheet
+            .column("Log", |row| {
+                if view[row].logging_enabled {
+                    Line::styled("on", Style::default().fg(theme::accent_secondary()))
+                } else {
+                    Line::styled("off", Style::default().fg(theme::text_muted()))
+                }
+            })
+            .rank(1);
+        sheet.lay_out(width)
     }
 
     pub(super) fn render_policies(&self, frame: &mut Frame, area: Rect) {
         let selected_idx = self.policy_table.selected().unwrap_or(0);
         let view = self.policy_view();
-        let (shown, cells) = self.policy_rows(&view);
-
-        let columns = [
-            Column::fit("#", cells.iter().map(|c| &c.position), 6).tight(),
-            Column::fixed(2).tight(),
-            Column::fixed(1).tight(),
-            Column::fit("Name", cells.iter().map(|c| &c.name), 40).shrink_to(12),
-            Column::fit("Action", cells.iter().map(|c| action_label(c.action)), 6),
-            Column::fit("Protocol", cells.iter().map(|c| &c.protocol), 12),
-            Column::fit("Source", cells.iter().map(|c| &c.source), 32).shrink_to(8),
-            Column::fit("Destination", cells.iter().map(|c| &c.destination), 32).shrink_to(11),
-        ];
-        let widths = plan_columns(&columns, area.width);
-        let header = header_row(&[
-            "#",
-            "On",
-            "",
-            "Name",
-            "Action",
-            "Protocol",
-            "Source",
-            "Destination",
-        ]);
+        let (shown, positions) = self.policy_rows(&view);
+        let Laid {
+            header,
+            rows: policies,
+            widths,
+        } = self.policy_table(&view, &positions, selected_idx, area.width);
         let row = |y: u16| Rect {
             y,
             height: 1,
@@ -162,18 +202,28 @@ impl FirewallScreen {
         }
         self.policy_offset.set(offset);
 
-        let mut cells = cells.into_iter().map(Some).collect::<Vec<_>>();
+        let mut policies = policies.into_iter().map(Some).collect::<Vec<_>>();
         let rows = (area.y.saturating_add(1)..area.bottom()).zip(shown.iter().skip(offset));
         for (y, shown) in rows {
             match shown {
                 Shown::Pair(label) => {
-                    frame.render_widget(Paragraph::new(pair_line(label, area.width)), row(y));
+                    frame.render_widget(Paragraph::new(group_row(label, area.width)), row(y));
                 }
                 Shown::Policy(index) => {
-                    let Some(cells) = cells.get_mut(*index).and_then(Option::take) else {
+                    let Some(line) = policies.get_mut(*index).and_then(Option::take) else {
                         continue;
                     };
-                    let line = policy_row(*index == selected_idx, cells);
+                    // A policy picked up to move stands out; once sent it
+                    // steps back until the controller has it.
+                    let line = match self.moving(&view[*index]) {
+                        Some(true) => line.style(
+                            Style::default()
+                                .fg(theme::warning())
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Some(false) => line.style(Style::default().fg(theme::text_muted())),
+                        None => line,
+                    };
                     frame.render_widget(Table::new([line], widths.clone()), row(y));
                     self.hits.borrow_mut().push(row(y), Click::Row(*index));
                 }
@@ -182,53 +232,39 @@ impl FirewallScreen {
     }
 
     pub(super) fn render_zones(&self, frame: &mut Frame, area: Rect) {
-        let selected_idx = self.zone_table.selected().unwrap_or(0);
+        let selected = self.zone_table.selected().unwrap_or(0);
         let network_names: HashMap<&EntityId, &str> = self
             .networks
             .iter()
             .map(|network| (&network.id, network.name.as_str()))
             .collect();
 
-        let cells: Vec<[String; 3]> = self
-            .zones
-            .iter()
-            .enumerate()
-            .map(|(index, zone)| {
-                let prefix = if index == selected_idx { "▸" } else { " " };
-                [
-                    format!("{prefix}{}", zone.name),
-                    self.zone_policy_count(zone).to_string(),
-                    zone_networks_label(zone, &network_names),
-                ]
+        let zones = &self.zones;
+        let len = zones.len();
+        let mut sheet = Sheet::new(len, Some(selected));
+        sheet
+            .column(" Name", |row| {
+                let name = Span::styled(zones[row].name.clone(), theme::row_name(row == selected));
+                Line::from(vec![marker(row == selected), name])
             })
-            .collect();
-
-        let columns = [
-            Column::fit("Name", cells.iter().map(|c| &c[0]), 32).shrink_to(10),
-            Column::fit("Policies", cells.iter().map(|c| &c[1]), 8),
-            Column::fit("Networks", cells.iter().map(|c| &c[2]), 80).shrink_to(10),
-        ];
-        let header = header_row(&["Name", "Policies", "Networks"]);
-
-        let rows: Vec<Row> = cells
-            .into_iter()
-            .enumerate()
-            .map(|(index, [name, policies, networks])| {
-                let is_selected = index == selected_idx;
-                Row::new(vec![
-                    Cell::from(name).style(name_style(is_selected)),
-                    Cell::from(policies),
-                    Cell::from(networks).style(Style::default().fg(theme::text_secondary())),
-                ])
-                .style(row_style(is_selected))
+            .max(32)
+            .shrink_to(10);
+        sheet
+            .column("Policies", |row| {
+                self.zone_policy_count(&zones[row]).to_string()
             })
-            .collect();
+            .number();
+        sheet
+            .column("Networks", |row| {
+                zone_networks_label(&zones[row], &network_names)
+            })
+            .max(80)
+            .shrink_to(10);
+        sheet
+            .column("Origin", |row| origin_label(zones[row].origin))
+            .rank(1);
 
-        let len = rows.len();
-        let table = Table::new(rows, plan_columns(&columns, area.width))
-            .header(header)
-            .row_highlight_style(theme::table_selected());
-
+        let table = sheet.lay_out(area.width).into_table();
         let state = self
             .zone_scroll
             .render(frame, table, area, &self.zone_table, len);
@@ -283,25 +319,6 @@ impl FirewallScreen {
     }
 }
 
-/// The row that names a zone pair, ruled out to the table's width so the
-/// groups read as groups.
-fn pair_line(label: &str, width: u16) -> Line<'static> {
-    let lead = format!("\u{2500}\u{2500} {label} ");
-    let rule = usize::from(width).saturating_sub(Span::raw(lead.as_str()).width());
-    Line::from(vec![
-        Span::styled(
-            lead,
-            Style::default()
-                .fg(theme::text_secondary())
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            "\u{2500}".repeat(rule),
-            Style::default().fg(theme::border_unfocused()),
-        ),
-    ])
-}
-
 /// The zone's member networks by name; a count when some are unknown.
 pub(super) fn zone_networks_label(zone: &FirewallZone, names: &HashMap<&EntityId, &str>) -> String {
     let resolved: Vec<&str> = zone
@@ -334,38 +351,22 @@ pub(super) fn action_color(action: FirewallAction) -> ratatui::style::Color {
     }
 }
 
-fn policy_row(is_selected: bool, cells: PolicyCells) -> Row<'static> {
-    let muted = Style::default().fg(theme::text_muted());
-    // A policy picked up to move stands out; once sent it steps back
-    // until the controller has it.
-    let style = match cells.moving {
-        Some(true) => Style::default()
-            .fg(theme::warning())
-            .add_modifier(Modifier::BOLD),
-        Some(false) => muted,
-        None => row_style(is_selected),
-    };
-    let name = if cells.moving.is_some() {
-        style
-    } else {
-        name_style(is_selected)
-    };
-    let action = if cells.moving == Some(false) {
-        muted
-    } else {
-        Style::default().fg(action_color(cells.action))
-    };
-    Row::new(vec![
-        Cell::from(cells.position),
-        enabled_cell(cells.enabled),
-        Cell::from(if cells.fixed { FIXED_MARK } else { "" }).style(muted),
-        Cell::from(cells.name).style(name),
-        Cell::from(action_label(cells.action)).style(action),
-        Cell::from(cells.protocol),
-        Cell::from(cells.source),
-        Cell::from(cells.destination),
-    ])
-    .style(style)
+/// The connection states a policy matches: "Established, related".
+pub(super) fn states_label(policy: &FirewallPolicy) -> String {
+    let states = policy.connection_states.join(", ").to_lowercase();
+    let mut letters = states.chars();
+    letters.next().map_or_else(
+        || "Any".to_owned(),
+        |first| first.to_uppercase().chain(letters).collect(),
+    )
+}
+
+pub(super) fn ip_version_label(version: IpVersion) -> &'static str {
+    match version {
+        IpVersion::Ipv4 => "IPv4",
+        IpVersion::Ipv6 => "IPv6",
+        IpVersion::Both => "IPv4 and IPv6",
+    }
 }
 
 #[cfg(test)]

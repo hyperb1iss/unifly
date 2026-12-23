@@ -201,7 +201,7 @@ fn the_detail_spells_out_what_the_row_cuts() {
         "wan \u{2192} lan",
         "1 of 1",
         "IPv4",
-        "NEW, ESTABLISHED",
+        "New, established",
         "Weekdays 09:00-17:00",
         "User-defined",
         "addresses 192.0.2.10, 192.0.2.11, 198.51.100.0/24,",

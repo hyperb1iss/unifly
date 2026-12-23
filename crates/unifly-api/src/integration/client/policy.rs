@@ -204,8 +204,10 @@ impl IntegrationClient {
         site_id: &Uuid,
         body: &types::VoucherCreateRequest,
     ) -> Result<Vec<types::VoucherResponse>, Error> {
-        self.post(&format!("v1/sites/{site_id}/hotspot/vouchers"), body)
-            .await
+        let created: types::VoucherCreationResult = self
+            .post(&format!("v1/sites/{site_id}/hotspot/vouchers"), body)
+            .await?;
+        Ok(created.vouchers)
     }
 
     pub async fn delete_voucher(

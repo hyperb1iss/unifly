@@ -75,9 +75,30 @@ impl ClientsScreen {
         matches!(client.client_type, ClientType::Wired | ClientType::Wireless)
     }
 
+    /// A toast for a client without a MAC address, such as one on a VPN.
+    /// The controller keeps its history, and what it blocks, by address.
+    fn unaddressed(client: &Client, what: &str) -> Option<Action> {
+        client.hardware_mac().is_none().then(|| {
+            info(format!(
+                "{} has no MAC address, so the controller cannot {what} it",
+                client_name(client)
+            ))
+        })
+    }
+
+    /// `D`: open the client's diagnosis.
+    pub(super) fn request_diagnosis(&self) -> Option<Action> {
+        let client = self.action_client()?;
+        Self::unaddressed(client, "keep a history for")
+            .or_else(|| Some(Action::DiagnoseClient(client.mac.clone())))
+    }
+
     /// `b`: block the client, or unblock it when it is blocked.
     pub(super) fn request_block_toggle(&self) -> Option<Action> {
         let client = self.action_client()?;
+        if let Some(refused) = Self::unaddressed(client, "block") {
+            return Some(refused);
+        }
         Some(if client.blocked {
             Action::RequestUnblockClient(client.id.clone())
         } else {
@@ -103,6 +124,9 @@ impl ClientsScreen {
 
     pub(super) fn request_forget(&self) -> Option<Action> {
         let client = self.action_client()?;
+        if let Some(refused) = Self::unaddressed(client, "forget") {
+            return Some(refused);
+        }
         if !self.has_session() {
             return Some(info(format!("Forgetting a client {NEEDS_SESSION}")));
         }

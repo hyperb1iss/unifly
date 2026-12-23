@@ -25,6 +25,7 @@ use unifly_api::{Client, Device, EntityId};
 
 use crate::tui::action::{Access, Action, DeviceDetailTab};
 use crate::tui::component::{Component, LIST_HELP};
+use crate::tui::copy::Copyable;
 use crate::tui::table::TableScroll;
 use crate::tui::widgets::click::{Click, Hint, HitMap};
 
@@ -96,6 +97,14 @@ impl Component for DevicesScreen {
 
     fn hints(&self) -> Vec<(u8, Hint)> {
         self.status_hints()
+    }
+
+    fn copyable(&self) -> Vec<Copyable> {
+        match (self.cursor_client(), self.action_device()) {
+            (Some(client), _) => Copyable::client(client),
+            (None, Some(device)) => Copyable::device(device),
+            (None, None) => Vec::new(),
+        }
     }
 
     fn help(&self) -> Vec<(&'static str, &'static str)> {

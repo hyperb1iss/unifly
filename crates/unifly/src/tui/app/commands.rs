@@ -1,12 +1,16 @@
 use std::future::Future;
 
-use color_eyre::eyre::Result;
 use tracing::warn;
 
-use unifly_api::{Command, EntityId, MacAddress};
+use unifly_api::{Command, Controller, EntityId, MacAddress};
 
 use super::App;
+use crate::sanitizer::Sanitizer;
 use crate::tui::action::{Action, ConfirmRequest, Notice, Notification};
+
+/// Why a name that `App::is_masked` finds a stand-in in is not sent.
+pub(super) const MASKED_NAME: &str =
+    "the name shown is masked by --demo, so type the whole new name";
 
 /// The action that runs `command` with `pending` and `done` toasts.
 fn run(command: Command, pending: String, done: String) -> Action {
@@ -18,7 +22,7 @@ fn run(command: Command, pending: String, done: String) -> Action {
 
 impl App {
     #[allow(clippy::too_many_lines)]
-    pub(super) fn handle_command_action(&mut self, action: &Action) -> Result<bool> {
+    pub(super) fn handle_command_action(&mut self, action: &Action) -> bool {
         match action {
             Action::RequestRestart(id) => {
                 let name = self.resolve_device_name(id);
@@ -38,7 +42,7 @@ impl App {
                 let name = self.resolve_device_name(id);
                 let Some(mac) = self.resolve_device_mac(id) else {
                     self.report_gone(&name);
-                    return Ok(true);
+                    return true;
                 };
                 // The controller does not report the locate LED, so the
                 // app tracks what it switched on, and only once the
@@ -57,21 +61,21 @@ impl App {
                 };
                 let Some(controller) = self.controller.clone() else {
                     self.show_notification(Notification::error("Not connected"));
-                    return Ok(true);
+                    return true;
                 };
-                let (tx, id) = (self.action_tx.clone(), id.clone());
+                let (deliveries, id) = (self.deliveries(), id.clone());
                 self.spawn_op(&pending, async move {
                     match controller
                         .execute(Command::LocateDevice { mac, enable })
                         .await
                     {
                         Ok(_) => {
-                            let _ = tx.send(Action::LocateSet(id, enable));
+                            deliveries.send(Action::LocateSet(id, enable));
                             Notification::success(done)
                         }
                         Err(error) => {
                             warn!(%error, "locate failed");
-                            Notification::error(format!("{error}"))
+                            Notification::failure(error)
                         }
                     }
                 });
@@ -87,7 +91,7 @@ impl App {
                 let name = self.resolve_device_name(id);
                 let Some(mac) = self.resolve_device_mac(id) else {
                     self.report_gone(&name);
-                    return Ok(true);
+                    return true;
                 };
                 self.confirm(
                     ConfirmRequest::new(
@@ -173,55 +177,26 @@ impl App {
                 });
             }
             Action::ShowConfirm(confirm) => self.open_confirm(confirm),
-            Action::ConfirmYes => {
-                if let Some(confirm) = self.pending_confirm.take() {
-                    self.action_tx.send(*confirm.action)?;
-                }
-            }
-            Action::ConfirmNo => {
-                self.pending_confirm = None;
-            }
             Action::Run { command, notice } => {
                 self.run_command((**command).clone(), notice);
             }
             Action::OpFinished {
                 progress,
                 notification,
+                ..
             } => {
                 self.finish_progress(*progress, notification);
             }
-            _ => return Ok(false),
+            _ => return false,
         }
 
-        Ok(true)
+        true
     }
 
-    /// Open a confirmation, unless the keyboard already belongs to another
-    /// question. A confirm can arrive late, from background work started
-    /// by a key press; it must never replace the dialog being read, or
-    /// land over a prompt or the search bar and take a typed `y` as its
-    /// answer.
-    fn open_confirm(&mut self, confirm: &ConfirmRequest) {
-        if self.pending_confirm.is_some()
-            || self.prompt.is_some()
-            || self.search_active
-            || self.diagnosis.is_some()
-        {
-            self.show_notification(Notification::warning(format!(
-                "Not asked while something else was open: {} Press the key again.",
-                confirm.prompt
-            )));
-            return;
-        }
-        self.pending_confirm = Some(confirm.clone());
-    }
-
-    /// Ask before `request` runs. Opens on the next action, so a second
-    /// request cannot replace a dialog the user is reading.
+    /// Ask before `request` runs. Opens on the next action, behind any
+    /// question already on its way.
     pub(super) fn confirm(&mut self, request: ConfirmRequest) {
-        if self.pending_confirm.is_none() {
-            let _ = self.action_tx.send(Action::ShowConfirm(request));
-        }
+        let _ = self.action_tx.send(Action::ShowConfirm(request));
     }
 
     /// Ask before a client command, built from the client's name and real
@@ -288,24 +263,57 @@ impl App {
         )
     }
 
-    /// Text as it may be drawn. With a sanitizer on, SSIDs, names, WAN
-    /// addresses, and MACs inside it become the stand-ins the screens use,
-    /// so an error carrying a real identifier cannot leak one onto the
-    /// screen.
-    pub(super) fn shown_text(&self, text: &str) -> String {
-        let Some(sanitizer) = &self.sanitizer else {
-            return text.to_owned();
-        };
-        let text = sanitizer.sanitize_text(text);
-        // A connect or command error names the controller it could not
-        // reach; that address is as private as the names behind it.
-        let host = self
-            .controller
+    /// Whether `name`, on its way to the controller, still holds something
+    /// this session shows in place of a real value.
+    pub(super) fn is_masked(&self, name: &str) -> bool {
+        self.sanitizer
             .as_ref()
-            .and_then(|controller| controller.config().url.host_str().map(str::to_owned));
-        match host {
-            Some(host) if !host.is_empty() => text.replace(&host, "controller.example"),
-            _ => text,
+            .is_some_and(|sanitizer| sanitizer.holds_stand_in(name))
+    }
+
+    /// Put the real address back in each of `texts` that is a stand-in,
+    /// with or without a prefix length. A form under redaction is filled
+    /// from what the screens show, and the controller has never seen that.
+    pub(super) fn unmask<'a>(&self, texts: impl IntoIterator<Item = &'a mut String>) {
+        let Some(sanitizer) = &self.sanitizer else {
+            return;
+        };
+        for text in texts {
+            let shown = text.split('/').next().unwrap_or_default().to_owned();
+            if let Ok(ip) = shown.parse() {
+                *text = text.replacen(&shown, &sanitizer.real_ip(ip).to_string(), 1);
+            }
+        }
+    }
+
+    /// The app's own words as they may be drawn. The names in them are the
+    /// ones the screens show, and looking for names again would take the
+    /// client `Guest` for the SSID `Guest` and call it by that one's
+    /// stand-in. Addresses are replaced wherever they stand.
+    pub(super) fn shown_message(&self, text: &str) -> String {
+        self.sanitizer.as_ref().map_or_else(
+            || text.to_owned(),
+            |sanitizer| sanitizer.redact_addresses(text),
+        )
+    }
+
+    /// Text from outside, such as an error, as it may be drawn. With a
+    /// sanitizer on, SSIDs, names, WAN addresses, and MACs inside it become
+    /// the stand-ins the screens use, and the controller's host is hidden.
+    pub(super) fn shown_text(&self, text: &str) -> String {
+        self.sanitizer.as_ref().map_or_else(
+            || text.to_owned(),
+            |sanitizer| sanitizer.sanitize_error(text),
+        )
+    }
+
+    /// Keep `controller`'s host out of what a redacting session shows.
+    pub(super) fn hide_host(sanitizer: Option<&Sanitizer>, controller: Option<&Controller>) {
+        let (Some(sanitizer), Some(controller)) = (sanitizer, controller) else {
+            return;
+        };
+        if let Some(host) = controller.config().url.host_str() {
+            sanitizer.hide_host(host);
         }
     }
 
@@ -336,26 +344,46 @@ impl App {
                 }
                 Err(error) => {
                     warn!(%error, "command execution failed");
-                    Notification::error(format!("{error}"))
+                    Notification::failure(error)
                 }
             }
         });
     }
 
-    /// Run controller work in the background under a progress toast that
-    /// the notification it returns takes over.
+    /// Run a write in the background under a progress toast that the
+    /// notification it returns takes over.
     pub(super) fn spawn_op(
         &mut self,
         pending: &str,
         op: impl Future<Output = Notification> + Send + 'static,
     ) {
+        self.spawn_tracked(pending, true, op);
+    }
+
+    /// The same for a read, whose failure nobody waits for once the session
+    /// is on another controller.
+    pub(super) fn spawn_read(
+        &mut self,
+        pending: &str,
+        op: impl Future<Output = Notification> + Send + 'static,
+    ) {
+        self.spawn_tracked(pending, false, op);
+    }
+
+    fn spawn_tracked(
+        &mut self,
+        pending: &str,
+        write: bool,
+        op: impl Future<Output = Notification> + Send + 'static,
+    ) {
         let progress = Some(self.begin_progress(pending));
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         tokio::spawn(async move {
             let notification = op.await;
-            let _ = tx.send(Action::OpFinished {
+            deliveries.send(Action::OpFinished {
                 progress,
                 notification,
+                write,
             });
         });
     }
@@ -379,9 +407,9 @@ mod tests {
         );
         assert!(app.action_rx.try_recv().is_err());
         app.process_action(&queued).expect("show confirmation");
-        assert!(app.pending_confirm.is_some());
-        app.process_action(&Action::ConfirmNo).expect("cancel");
-        assert!(app.pending_confirm.is_none());
+        assert!(app.asked().is_some());
+        assert!(app.answer('n').is_none());
+        assert!(app.asked().is_none());
         assert!(app.action_rx.try_recv().is_err());
     }
 
@@ -489,7 +517,7 @@ mod tests {
         app.process_action(&ask("Delete network Guest?"))
             .expect("second");
         assert_eq!(
-            app.pending_confirm.as_ref().map(|c| c.prompt.as_str()),
+            app.asked().map(|c| c.prompt.as_str()),
             Some("Restart sw-core?"),
             "the dialog being read was replaced"
         );
@@ -502,7 +530,7 @@ mod tests {
             "{}",
             toast.message
         );
-        app.process_action(&Action::ConfirmNo).expect("dismiss");
+        app.answer('n');
 
         // A prompt and the search bar hold the keyboard the same way.
         app.process_action(&Action::OpenPrompt(
@@ -511,12 +539,12 @@ mod tests {
         .expect("prompt");
         app.process_action(&ask("Delete network Guest?"))
             .expect("over a prompt");
-        assert!(app.pending_confirm.is_none());
-        app.prompt = None;
+        assert!(app.asked().is_none());
+        app.overlay = None;
         app.search_active = true;
         app.process_action(&ask("Delete network Guest?"))
             .expect("over search");
-        assert!(app.pending_confirm.is_none());
+        assert!(app.asked().is_none());
     }
 
     #[test]
@@ -528,7 +556,10 @@ mod tests {
 
         let app = App::new(
             None,
-            Some(Arc::new(Sanitizer::new(&DemoConfig::default()))),
+            Some(Arc::new(Sanitizer::new(&DemoConfig {
+                show: vec![crate::config::DemoShow::Macs],
+                ..DemoConfig::default()
+            }))),
             false,
             true,
         );
@@ -536,7 +567,6 @@ mod tests {
         assert_eq!(app.shown_text(text), text);
 
         let sanitizer = Arc::new(Sanitizer::new(&DemoConfig {
-            redact_macs: true,
             ..DemoConfig::default()
         }));
         let stand_in = sanitizer.sanitize_mac(&MacAddress::new("aa:bb:cc:dd:ee:ff"));
@@ -580,8 +610,6 @@ mod tests {
             &crate::config::DemoConfig {
                 enabled: true,
                 redact_names: names.iter().map(ToString::to_string).collect(),
-                redact_ssids: true,
-                redact_macs: true,
                 ..crate::config::DemoConfig::default()
             },
         ));
@@ -597,8 +625,7 @@ mod tests {
 
     /// Fail if the frame `app` draws shows any of `secrets`.
     fn assert_hidden(app: &mut App, secrets: &[&str], what: &str) {
-        let text =
-            crate::tui::table::render_lines(140, 30, |frame, _| app.render(frame)).join("\n");
+        let text = app.frame(140, 30).join("\n");
         for secret in secrets {
             assert!(!text.contains(secret), "{what} shows {secret}:\n{text}");
         }
@@ -610,7 +637,9 @@ mod tests {
                 tokio::time::timeout(std::time::Duration::from_secs(10), app.action_rx.recv())
                     .await
                     .expect("the request reports back")
-                    .expect("the action channel stays open");
+                    .expect("the action channel stays open")
+                    .inner()
+                    .clone();
             // Bookkeeping a locate sends ahead of its result.
             if matches!(action, Action::LocateSet(..)) {
                 app.process_action(&action).expect("locate state");
@@ -643,14 +672,6 @@ mod tests {
         assert!(!app.locating.contains(&id));
     }
 
-    /// What a WiFi fetch brought back, out of its controller tag.
-    async fn next_wifi_answer(app: &mut App) -> Action {
-        match next_action(app).await {
-            Action::WifiAnswer { answer, .. } => *answer,
-            other => other,
-        }
-    }
-
     #[tokio::test]
     async fn under_a_sanitizer_dialogs_and_toasts_show_no_real_names_or_macs() {
         let demo = demo_fleet().await;
@@ -677,9 +698,9 @@ mod tests {
             .expect("restart request");
         let confirm = app.action_rx.try_recv().expect("a confirmation is queued");
         app.process_action(&confirm).expect("show the confirmation");
-        assert!(app.pending_confirm.is_some());
+        assert!(app.asked().is_some());
         assert_hidden(&mut app, &secrets, "the restart confirmation");
-        app.process_action(&Action::ConfirmNo).expect("dismiss");
+        app.answer('n');
 
         for request in [
             Action::RequestLocate(device.id.clone()),
@@ -690,9 +711,7 @@ mod tests {
             if matches!(next, Action::ShowConfirm(_)) {
                 app.process_action(&next).expect("show confirmation");
                 assert_hidden(&mut app, &secrets, "the kick confirmation");
-                app.process_action(&Action::ConfirmYes)
-                    .expect("confirm kick");
-                let run = next_action(&mut app).await;
+                let run = app.answer('y').expect("yes runs the kick");
                 app.process_action(&run).expect("run the command");
                 next = next_action(&mut app).await;
             }
@@ -703,11 +722,61 @@ mod tests {
         }
 
         // An error from the controller can carry real identifiers too.
-        app.process_action(&Action::Notify(Notification::error(format!(
+        app.process_action(&Action::Notify(Notification::failure(format!(
             "{device_name} ({device_mac}) did not answer"
         ))))
         .expect("show the error");
         assert_hidden(&mut app, &secrets, "an error toast");
+    }
+
+    /// A name the screens show as it is can be the same word as an SSID or
+    /// hold a redacted one. The question and the toasts call the record what
+    /// its row does, or they would name another one.
+    #[test]
+    fn a_question_and_its_toasts_name_the_record_as_the_screens_do() {
+        use crate::tui::screens::devices::fixtures::client;
+
+        let sanitizer = std::sync::Arc::new(crate::sanitizer::Sanitizer::new(
+            &crate::config::DemoConfig {
+                redact_names: vec!["Alice".into()],
+                keep_names: vec!["Bliss".into()],
+                ..crate::config::DemoConfig::default()
+            },
+        ));
+        assert_eq!(sanitizer.sanitize_ssid("Guest"), "NeonWave");
+        let mut app = App::new(None, Some(sanitizer), false, true);
+        for (n, name) in [(1, "Guest"), (2, "Alice and Bliss")] {
+            let mut held = (*client(n, name, &serde_json::json!({}))).clone();
+            held.blocked = true;
+            let id = held.id.clone();
+            let blocked = std::sync::Arc::new(vec![std::sync::Arc::new(held)]);
+            app.process_action(&Action::BlockedClientsLoaded(blocked))
+                .expect("a blocked client");
+            app.process_action(&Action::RequestUnblockClient(id))
+                .expect("unblock");
+            let ask = app.action_rx.try_recv().expect("a question");
+            app.process_action(&ask).expect("ask");
+            let question = app.asked().expect("it is open").clone();
+            assert_eq!(question.prompt, format!("Unblock {name}?"));
+            app.overlay = None;
+            let Action::Run { notice, .. } = *question.action else {
+                panic!("yes runs the unblock");
+            };
+            app.show_notification(Notification::success(notice.done));
+            let toast = app.notices.latest().expect("a toast").message.clone();
+            assert_eq!(toast, format!("Unblocked {name}"));
+        }
+
+        // What the controller says is no name off a screen, and an address
+        // is hidden whoever says it.
+        app.show_notification(
+            Notification::warning("Guest keeps 8.8.8.8").because("SSID Guest of Alice is full"),
+        );
+        let toast = app.notices.latest().expect("a toast").message.clone();
+        assert_eq!(
+            toast,
+            "Guest keeps 198.51.100.2: SSID NeonWave of Moonbeam is full"
+        );
     }
 
     #[tokio::test]
@@ -735,10 +804,9 @@ mod tests {
         let (mut app, sanitizer) = sanitized_app(demo, &[&client_name]);
 
         // The WiFi detail payload is what the WiFi screen's panel draws.
-        let ip = client.ip.map(|ip| ip.to_string()).unwrap_or_default();
-        app.process_action(&Action::RequestWifiClientDetail(ip))
+        app.process_action(&Action::RequestWifiClientDetail(client.id.clone()))
             .expect("detail request");
-        let loaded = next_wifi_answer(&mut app).await;
+        let loaded = next_action(&mut app).await;
         let Action::WifiClientDetailLoaded { data, .. } = loaded else {
             panic!("expected the detail, got {loaded:?}");
         };
@@ -763,15 +831,14 @@ mod tests {
             .expect("event");
         app.switch_screen(crate::tui::screen::ScreenId::Events)
             .expect("switch to Events");
-        let events =
-            crate::tui::table::render_lines(140, 30, |frame, _| app.render(frame)).join("\n");
+        let events = app.frame(140, 30).join("\n");
         assert!(
             events.contains("connected to"),
             "the event is not drawn:\n{events}"
         );
         assert_hidden(&mut app, &secrets, "the Events screen");
 
-        app.process_action(&Action::Notify(Notification::error(format!(
+        app.process_action(&Action::Notify(Notification::failure(format!(
             "roamed to {ssid} via {}",
             ap_macs.first().map_or("", String::as_str)
         ))))
@@ -782,10 +849,16 @@ mod tests {
     #[tokio::test]
     async fn under_a_sanitizer_roam_history_loads_by_the_real_mac() {
         let demo = demo_fleet().await;
-        let client = wireless_client(demo.store(), None);
-        let real_mac = client.mac.to_string();
+        let store = demo.store();
+        let mobile = store
+            .clients_snapshot()
+            .iter()
+            .find(|client| client.is_guest && client.wireless.is_some())
+            .map(|client| client.mac.clone())
+            .expect("a guest, whose visits the fleet records");
+        let real_mac = mobile.to_string();
         let (mut app, sanitizer) = sanitized_app(demo, &[]);
-        let shown = sanitizer.sanitize_mac(&client.mac).to_string();
+        let shown = sanitizer.sanitize_mac(&mobile).to_string();
         assert_ne!(shown, real_mac);
 
         app.process_action(&Action::RequestWifiRoamHistory {
@@ -794,7 +867,7 @@ mod tests {
         })
         .expect("roam history request");
 
-        let loaded = next_wifi_answer(&mut app).await;
+        let loaded = next_action(&mut app).await;
         let Action::WifiRoamHistoryLoaded { mac, events } = loaded else {
             panic!("expected the roam history, got {loaded:?}");
         };
@@ -858,8 +931,7 @@ mod tests {
             .expect("restart request");
         let confirm = app.action_rx.try_recv().expect("a confirmation is queued");
         app.process_action(&confirm).expect("show the confirmation");
-        app.process_action(&Action::ConfirmYes).expect("confirm");
-        let run = app.action_rx.try_recv().expect("the command is queued");
+        let run = app.answer('y').expect("yes runs the restart");
         app.process_action(&run).expect("run the command");
 
         let toast = tokio::time::timeout(Duration::from_secs(10), app.action_rx.recv())
@@ -867,7 +939,7 @@ mod tests {
             .expect("the restart reports back")
             .expect("the action channel stays open");
         assert!(
-            matches!(toast, Action::OpFinished { ref notification, .. }
+            matches!(toast.inner(), Action::OpFinished { notification, .. }
                 if notification.level == crate::tui::action::NotificationLevel::Success),
             "{toast:?}"
         );

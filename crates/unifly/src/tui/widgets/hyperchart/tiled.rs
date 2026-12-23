@@ -13,7 +13,7 @@ use crate::tui::theme;
 pub(super) fn render(chart: &HyperChart<'_>, area: Rect, buf: &mut Buffer) {
     let scene = chart.scene();
     let bounds = scene.bounds;
-    let axis_style = Style::default().fg(theme::border_unfocused());
+    let axis_style = Style::default().fg(theme::text_muted());
     let fill_density = (usize::from(area.width.saturating_sub(8)) * 3).max(120);
     let caps = chart.caps();
 

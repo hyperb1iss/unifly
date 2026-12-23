@@ -43,7 +43,7 @@ impl ClientsScreen {
     /// Commands that act on a client, in the table and in the detail.
     fn handle_command_key(&mut self, key: KeyEvent) -> Option<Action> {
         match key.code {
-            KeyCode::Char('D') => Some(Action::DiagnoseClient(self.action_client()?.mac.clone())),
+            KeyCode::Char('D') => self.request_diagnosis(),
             KeyCode::Char('b') => self.request_block_toggle(),
             KeyCode::Char('x') => self.request_kick(),
             KeyCode::Char('F') => self.request_forget(),
@@ -148,9 +148,8 @@ mod tests {
     }
 
     fn shown(screen: &ClientsScreen) -> Option<String> {
-        let filtered = screen.filtered_clients();
         screen
-            .detail_client(&filtered)
+            .detail_client()
             .and_then(|client| client.name.clone())
     }
 

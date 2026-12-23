@@ -17,11 +17,11 @@ pub enum HotspotCommand {
     /// List vouchers
     #[command(alias = "ls")]
     List {
-        /// Max results (1-1000)
+        /// Maximum number of vouchers
         #[arg(long, short = 'l', default_value = "100")]
         limit: u32,
 
-        /// Pagination offset
+        /// Skip this many vouchers
         #[arg(long, default_value = "0")]
         offset: u32,
     },
@@ -42,11 +42,11 @@ pub enum HotspotCommand {
         #[arg(long, default_value = "1")]
         count: u32,
 
-        /// Time limit in minutes
+        /// Minutes of access, counted from when the first guest uses the voucher
         #[arg(long, required = true)]
         minutes: u32,
 
-        /// Max guests per voucher
+        /// How many guests one voucher admits; unlimited when left out
         #[arg(long)]
         guest_limit: Option<u32>,
 
@@ -71,7 +71,7 @@ pub enum HotspotCommand {
 
     /// Bulk delete vouchers by filter
     Purge {
-        /// Filter expression (required)
+        /// UniFi filter, for example "status.eq('EXPIRED')"
         #[arg(long, required = true)]
         filter: String,
     },
@@ -86,17 +86,30 @@ pub enum GuestCommand {
         #[arg(long)]
         filter: Option<String>,
     },
-    /// Show one guest authorization by UUID
-    Get { id: String },
-    /// End access for one guest by authorization UUID
-    End { id: String },
+    /// Show one guest authorization
+    Get {
+        /// Guest authorization ID, from `hotspot guests list`
+        id: String,
+    },
+    /// End access for one guest
+    End {
+        /// Guest authorization ID, from `hotspot guests list`
+        id: String,
+    },
     /// End access for every guest matching a UniFi filter
     EndMatching {
+        /// UniFi guest filter expression
         #[arg(long)]
         filter: String,
     },
     /// Issue a personal WiFi password and store it in the OS keyring
-    IssuePassword { id: String },
+    IssuePassword {
+        /// Guest authorization ID, from `hotspot guests list`
+        id: String,
+    },
     /// Revoke a guest's personal WiFi password
-    RevokePassword { id: String },
+    RevokePassword {
+        /// Guest authorization ID, from `hotspot guests list`
+        id: String,
+    },
 }

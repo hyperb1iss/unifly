@@ -98,6 +98,21 @@ fn ensure_dns_required_number(
     }
 }
 
+fn ensure_ttl(
+    fields: &serde_json::Map<String, serde_json::Value>,
+    policy_type: DnsPolicyType,
+    most: u64,
+) -> Result<(), CoreError> {
+    ensure_dns_required_number(fields, "ttlSeconds", policy_type)?;
+    let ttl = fields.get("ttlSeconds").and_then(serde_json::Value::as_u64);
+    if ttl.is_some_and(|ttl| ttl > most) {
+        return Err(validation_failed(format!(
+            "the TTL of a {policy_type} record is at most {most} seconds"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_dns_policy_fields(
     policy_type: DnsPolicyType,
     fields: &serde_json::Map<String, serde_json::Value>,
@@ -107,15 +122,15 @@ fn validate_dns_policy_fields(
     match policy_type {
         DnsPolicyType::ARecord => {
             ensure_dns_required_string(fields, "ipv4Address", policy_type)?;
-            ensure_dns_required_number(fields, "ttlSeconds", policy_type)?;
+            ensure_ttl(fields, policy_type, 86_400)?;
         }
         DnsPolicyType::AaaaRecord => {
             ensure_dns_required_string(fields, "ipv6Address", policy_type)?;
-            ensure_dns_required_number(fields, "ttlSeconds", policy_type)?;
+            ensure_ttl(fields, policy_type, 86_400)?;
         }
         DnsPolicyType::CnameRecord => {
             ensure_dns_required_string(fields, "targetDomain", policy_type)?;
-            ensure_dns_required_number(fields, "ttlSeconds", policy_type)?;
+            ensure_ttl(fields, policy_type, 604_800)?;
         }
         DnsPolicyType::MxRecord => {
             ensure_dns_required_string(fields, "mailServerDomain", policy_type)?;
@@ -140,7 +155,7 @@ fn validate_dns_policy_fields(
     Ok(())
 }
 
-pub(in super::super) fn build_create_dns_policy_fields(
+pub(crate) fn build_create_dns_policy_fields(
     req: &crate::command::CreateDnsPolicyRequest,
 ) -> Result<serde_json::Map<String, serde_json::Value>, CoreError> {
     let mut fields = serde_json::Map::new();
@@ -220,7 +235,70 @@ pub(in super::super) fn build_create_dns_policy_fields(
     Ok(fields)
 }
 
-pub(in super::super) fn build_update_dns_policy_fields(
+/// Refuses an update that names a field this record type does not have.
+/// It would be dropped, and the update reported as made.
+fn refuse_foreign_fields(
+    policy_type: DnsPolicyType,
+    update: &crate::command::UpdateDnsPolicyRequest,
+) -> Result<(), CoreError> {
+    use DnsPolicyType::{
+        ARecord, AaaaRecord, CnameRecord, ForwardDomain, MxRecord, SrvRecord, TxtRecord,
+    };
+
+    let named: [(&str, bool, &[DnsPolicyType]); 15] = [
+        // A record is known by its domain.
+        ("name", update.name.is_some(), &[]),
+        (
+            "ttl_seconds",
+            update.ttl_seconds.is_some(),
+            &[ARecord, AaaaRecord, CnameRecord],
+        ),
+        (
+            "priority",
+            update.priority.is_some(),
+            &[MxRecord, SrvRecord],
+        ),
+        ("ipv4_address", update.ipv4_address.is_some(), &[ARecord]),
+        ("ipv6_address", update.ipv6_address.is_some(), &[AaaaRecord]),
+        (
+            "target_domain",
+            update.target_domain.is_some(),
+            &[CnameRecord],
+        ),
+        (
+            "mail_server_domain",
+            update.mail_server_domain.is_some(),
+            &[MxRecord],
+        ),
+        ("text", update.text.is_some(), &[TxtRecord]),
+        ("ip_address", update.ip_address.is_some(), &[ForwardDomain]),
+        ("upstream", update.upstream.is_some(), &[ForwardDomain]),
+        (
+            "server_domain",
+            update.server_domain.is_some(),
+            &[SrvRecord],
+        ),
+        ("service", update.service.is_some(), &[SrvRecord]),
+        ("protocol", update.protocol.is_some(), &[SrvRecord]),
+        ("port", update.port.is_some(), &[SrvRecord]),
+        ("weight", update.weight.is_some(), &[SrvRecord]),
+    ];
+    let foreign: Vec<&str> = named
+        .iter()
+        .filter(|(_, set, types)| *set && !types.contains(&policy_type))
+        .map(|(field, ..)| *field)
+        .collect();
+    if foreign.is_empty() {
+        return Ok(());
+    }
+    Err(validation_failed(format!(
+        "DNS records of type {} have no {}",
+        policy_type.wire_name(),
+        foreign.join(", ")
+    )))
+}
+
+pub(crate) fn build_update_dns_policy_fields(
     existing: &crate::integration_types::DnsPolicyResponse,
     update: &crate::command::UpdateDnsPolicyRequest,
 ) -> Result<serde_json::Map<String, serde_json::Value>, CoreError> {
@@ -230,6 +308,7 @@ pub(in super::super) fn build_update_dns_policy_fields(
             existing.policy_type
         ))
     })?;
+    refuse_foreign_fields(policy_type, update)?;
     let mut fields: serde_json::Map<String, serde_json::Value> =
         existing.extra.clone().into_iter().collect();
 
@@ -371,6 +450,24 @@ mod tests {
                 .unwrap_or_else(|_| panic!("serde must accept `{token}`"));
             assert_eq!(parsed, expected, "serde alias for `{token}`");
         }
+    }
+
+    #[test]
+    fn a_ttl_is_held_to_the_limit_of_its_record_type() {
+        let create = |policy_type: &str, value: &str, ttl: u32| {
+            build_create_dns_policy_fields(
+                &serde_json::from_value(json!({
+                    "name": "nas.example.net", "policy_type": policy_type, "enabled": true,
+                    "domain": "nas.example.net", "value": value, "ttl_seconds": ttl,
+                }))
+                .expect("a request"),
+            )
+        };
+        assert!(create("CNAME", "files.example.net", 604_800).is_ok());
+        assert!(create("CNAME", "files.example.net", 604_801).is_err());
+        assert!(create("A", "10.0.1.9", 86_400).is_ok());
+        let refused = create("A", "10.0.1.9", 172_800).expect_err("too long for an A record");
+        assert!(refused.to_string().contains("86400"), "{refused}");
     }
 
     #[test]

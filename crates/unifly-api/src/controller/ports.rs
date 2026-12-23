@@ -570,7 +570,7 @@ fn parse_apply_poe(raw: &str) -> Result<PoeMode, CoreError> {
     match raw {
         "on" | "auto" => Ok(PoeMode::Auto),
         "off" => Ok(PoeMode::Off),
-        "pasv24" => Ok(PoeMode::Passive24V),
+        "pasv24" | "passive24v" => Ok(PoeMode::Passive24V),
         "passthrough" => Ok(PoeMode::Passthrough),
         _ => Err(CoreError::ValidationFailed {
             message: format!(
@@ -1250,5 +1250,13 @@ mod tests {
         };
         let err = entry_to_update(&entry, &networks).expect_err("conflict should error");
         assert!(matches!(err, CoreError::ValidationFailed { .. }));
+    }
+
+    #[test]
+    fn a_passive_port_can_be_written_the_way_it_reads() {
+        let read = serde_json::to_value(PoeMode::Passive24V).expect("mode serializes");
+        let read = read.as_str().expect("mode is a string");
+        assert_eq!(parse_apply_poe(read).ok(), Some(PoeMode::Passive24V));
+        assert_eq!(parse_apply_poe("pasv24").ok(), Some(PoeMode::Passive24V));
     }
 }

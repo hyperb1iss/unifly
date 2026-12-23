@@ -2621,9 +2621,9 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "opaline"
-version = "0.5.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ad2e55d1738ab66f2df69b8eaec89d21e236f8cf5466930975ab8d67ac5c084"
+checksum = "7ea26569777595408e11e08aaea8d7ebc66f1dc4aaaf97402a73fce81465e037"
 dependencies = [
  "crossterm 0.29.0",
  "dirs",
@@ -3700,6 +3700,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_path_to_error"
+version = "0.1.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457"
+dependencies = [
+ "itoa",
+ "serde",
+ "serde_core",
+]
+
+[[package]]
 name = "serde_repr"
 version = "0.1.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4760,6 +4771,7 @@ name = "unifly"
 version = "0.17.0"
 dependencies = [
  "assert_cmd",
+ "base64 0.23.1",
  "clap",
  "clap_complete",
  "clap_mangen",
@@ -4827,6 +4839,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "sha2 0.11.0",
  "tempfile",
  "thiserror 2.0.21",

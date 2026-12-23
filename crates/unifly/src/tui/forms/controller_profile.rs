@@ -31,7 +31,7 @@ impl AuthMode {
 
     pub(crate) fn description(self) -> &'static str {
         match self {
-            Self::ApiKey => "Create one in Network > Settings > Integrations",
+            Self::ApiKey => "Create in Settings > Control Plane > Integrations",
             Self::Session => "Use a controller login for live events",
             Self::Hybrid => "API key access plus live events",
             Self::Cloud => "Need a host ID? Run unifly config cloud-setup",

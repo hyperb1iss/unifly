@@ -4,7 +4,7 @@ use unifly_api::Controller;
 use unifly_api::model::timestamp::{parse_rfc3339, unix_millis};
 
 use crate::cli::args::{
-    DpiGroupBy, GlobalOpts, OutputFormat, StatsArgs, StatsCommand, StatsInterval,
+    DpiGroupBy, GlobalOpts, OutputFormat, StatsArgs, StatsCommand, StatsInterval, StatsTargetQuery,
 };
 use crate::cli::error::CliError;
 use crate::cli::output;
@@ -74,7 +74,7 @@ pub async fn handle(
                 .get_site_stats(interval, start, end, query.attrs.as_deref())
                 .await?
         }
-        StatsCommand::Device(query) => {
+        StatsCommand::Device(StatsTargetQuery { query, macs }) => {
             let interval = interval_str(&query.interval);
             let (start, end) = parse_time_range(query.start.as_deref(), query.end.as_deref())?;
             controller
@@ -82,12 +82,12 @@ pub async fn handle(
                     interval,
                     start,
                     end,
-                    query.macs.as_deref(),
+                    macs.as_deref(),
                     query.attrs.as_deref(),
                 )
                 .await?
         }
-        StatsCommand::Client(query) => {
+        StatsCommand::Client(StatsTargetQuery { query, macs }) => {
             let interval = interval_str(&query.interval);
             let (start, end) = parse_time_range(query.start.as_deref(), query.end.as_deref())?;
             controller
@@ -95,7 +95,7 @@ pub async fn handle(
                     interval,
                     start,
                     end,
-                    query.macs.as_deref(),
+                    macs.as_deref(),
                     query.attrs.as_deref(),
                 )
                 .await?
@@ -117,7 +117,7 @@ pub async fn handle(
     };
 
     let out = render_stats(&data, &global.output);
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }
 

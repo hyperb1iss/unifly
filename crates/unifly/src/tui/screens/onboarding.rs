@@ -177,6 +177,20 @@ impl Component for OnboardingScreen {
         self.active_text_field().is_some()
     }
 
+    fn stage(&self) -> &'static str {
+        match (self.step, self.phase) {
+            (WizardStep::Welcome, _) => "welcome",
+            (WizardStep::AuthMode, _) => "auth mode",
+            (WizardStep::Url, _) => "url",
+            (WizardStep::Credentials, _) => "credentials",
+            (WizardStep::Testing, TestPhase::Testing) => "testing",
+            (WizardStep::Testing, TestPhase::Saving) => "saving",
+            (WizardStep::Testing, TestPhase::Idle) => "failed",
+            (WizardStep::Site, _) => "site",
+            (WizardStep::Done, _) => "done",
+        }
+    }
+
     /// The wizard's keys. The help overlay gives a key 11 columns and
     /// its description 24, and cuts what does not fit.
     fn help(&self) -> Vec<(&'static str, &'static str)> {
@@ -190,7 +204,7 @@ impl Component for OnboardingScreen {
         ];
         // A redacting session reveals nothing.
         if !self.private {
-            keys.push(("Ctrl+T", "Show or hide a secret"));
+            keys.push(("^t", "Show or hide a secret"));
         }
         keys.extend([("r", "Retry a failed test"), ("t", "Turn TLS checks off")]);
         keys

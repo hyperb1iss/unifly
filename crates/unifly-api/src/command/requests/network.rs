@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::{EntityId, NetworkManagement, NetworkPurpose, WifiSecurityMode};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct CreateNetworkRequest {
     pub name: String,
@@ -75,6 +76,7 @@ pub struct UpdateNetworkRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct CreateWifiBroadcastRequest {
     pub name: String,
@@ -119,6 +121,7 @@ fn default_enabled() -> bool {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateWifiBroadcastRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,

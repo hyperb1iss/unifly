@@ -39,7 +39,11 @@ fn voucher_row(v: &Arc<Voucher>, p: &output::Painter) -> VoucherRow {
                 .map(|m| m.to_string())
                 .unwrap_or_default(),
         ),
-        expired: p.enabled(!v.expired),
+        expired: if v.expired {
+            p.warning("yes")
+        } else {
+            p.muted("no")
+        },
     }
 }
 
@@ -93,7 +97,7 @@ pub async fn handle(
                 |v| voucher_row(v, &p),
                 |v| v.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -101,7 +105,7 @@ pub async fn handle(
             let snap = controller.fetch_vouchers().await?;
             let v = util::lookup::resolve(snap.as_slice(), &id)?;
             let out = output::render_single(&global.output, v, detail, |v| v.id.to_string());
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -133,7 +137,7 @@ pub async fn handle(
                     |v| voucher_row(v, &p),
                     |v| v.id.to_string(),
                 );
-                output::print_output(&out, global.quiet);
+                output::print_after_write(&out, global.quiet);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }

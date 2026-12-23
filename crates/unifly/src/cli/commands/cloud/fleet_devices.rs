@@ -50,6 +50,6 @@ pub async fn handle(
         |device| device_row(device, &painter),
         |device| device.id.clone(),
     );
-    output::print_output(&rendered, global.quiet);
+    output::print_output(&rendered, global.quiet)?;
     Ok(())
 }

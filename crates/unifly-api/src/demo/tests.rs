@@ -124,6 +124,12 @@ fn clients_attach_to_real_devices_and_sit_in_their_subnets() {
 
     for demo in &fleet.clients {
         let client = &demo.client;
+        // A remote user has an address on the VPN and nothing behind it.
+        if client.client_type == ClientType::Vpn {
+            assert!(client.uplink_device_mac.is_none() && client.network_id.is_none());
+            assert!(client.ip.is_some());
+            continue;
+        }
         let uplink = client
             .uplink_device_mac
             .as_ref()

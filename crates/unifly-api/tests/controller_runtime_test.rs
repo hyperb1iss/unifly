@@ -2783,6 +2783,8 @@ mod inventory_refresh;
 #[path = "controller_runtime/network11.rs"]
 mod network11;
 
+#[path = "controller_runtime/creates.rs"]
+mod creates;
 #[path = "controller_runtime/devices_clients.rs"]
 mod devices_clients;
 #[path = "controller_runtime/round_trip.rs"]
@@ -2790,5 +2792,9 @@ mod round_trip;
 
 #[path = "controller_runtime/network_writes.rs"]
 mod network_writes;
+#[path = "controller_runtime/vouchers.rs"]
+mod vouchers;
+#[path = "controller_runtime/vpn.rs"]
+mod vpn;
 #[path = "controller_runtime/wifi.rs"]
 mod wifi_broadcasts;

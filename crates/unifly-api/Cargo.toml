@@ -12,6 +12,9 @@ categories = ["api-bindings", "network-programming"]
 readme = "README.md"
 documentation = "https://docs.rs/unifly-api"
 
+[package.metadata.docs.rs]
+all-features = true
+
 [lints]
 workspace = true
 
@@ -27,6 +30,7 @@ tokio-util        = { workspace = true }
 tokio-stream      = { workspace = true, features = ["sync"] }
 serde             = { workspace = true }
 serde_json        = { workspace = true }
+serde_path_to_error.workspace = true
 sha2              = { workspace = true }
 thiserror         = { workspace = true }
 tracing           = { workspace = true }

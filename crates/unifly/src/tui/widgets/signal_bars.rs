@@ -1,7 +1,7 @@
 //! WiFi signal strength bars — ▂▄▆█ with color thresholds.
 
 use ratatui::style::Style;
-use ratatui::text::Span;
+use ratatui::text::{Line, Span};
 
 use crate::tui::theme;
 
@@ -14,7 +14,6 @@ use crate::tui::theme;
 /// | `▂▄  ` | -60 to -70| Electric Yellow|
 /// | `▂   ` | -70 to -80| Coral         |
 /// | `·   ` | < -80     | Error Red     |
-#[allow(dead_code)]
 pub fn signal_span(dbm: Option<i32>) -> Span<'static> {
     let Some(dbm) = dbm else {
         return Span::styled("····", Style::default().fg(theme::text_muted()));
@@ -35,8 +34,18 @@ pub fn signal_span(dbm: Option<i32>) -> Span<'static> {
     Span::styled(bars.to_string(), Style::default().fg(color))
 }
 
-/// Returns a styled `Span` for wired clients (no signal data).
-#[allow(dead_code)]
-pub fn wired_span() -> Span<'static> {
-    Span::styled("····", Style::default().fg(theme::text_muted()))
+/// The bars and the dBm behind them, in one width whatever the signal.
+pub fn signal_reading(dbm: i32) -> Line<'static> {
+    Line::from(vec![signal_span(Some(dbm)), Span::raw(format!("{dbm:>4}"))])
+}
+
+/// A signal in a word, at the thresholds the bars change on.
+pub fn signal_word(dbm: i32) -> &'static str {
+    match dbm {
+        -50.. => "strong",
+        -60..=-51 => "good",
+        -70..=-61 => "fair",
+        -80..=-71 => "weak",
+        _ => "very weak",
+    }
 }

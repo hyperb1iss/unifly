@@ -3,23 +3,20 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
-use ratatui::widgets::{Cell, Row, Table};
+use ratatui::style::Style;
+use ratatui::text::Line;
 
 use unifly_api::model::ClientType;
 use unifly_api::{Client, Device};
 
-use super::grid::{self, DASH};
+use super::grid;
 use super::ports::register_rows;
 use crate::tui::screens::devices::DevicesScreen;
-use crate::tui::screens::devices::commands::device_name;
 use crate::tui::screens::devices::detail::Detail;
 use crate::tui::screens::devices::view::counted;
-use crate::tui::table::{Column, plan_columns};
+use crate::tui::table::{Sheet, known, marker};
 use crate::tui::theme;
-
-/// Width from which the list has room for a MAC column.
-const MAC_WIDTH: u16 = 88;
+use crate::tui::widgets::signal_bars;
 
 pub(super) fn render(
     screen: &DevicesScreen,
@@ -28,168 +25,96 @@ pub(super) fn render(
     device: &Device,
     detail: &Detail,
 ) {
-    let clients = screen.device_clients(device);
-    if clients.is_empty() {
+    let Some(rows) = screen.detail_rows().filter(|rows| !rows.is_empty()) else {
         grid::note(frame, area, &empty_note(screen, device));
         return;
-    }
+    };
 
-    let cells: Vec<ClientCells> = clients
-        .iter()
-        .map(|client| ClientCells::new(screen, device, client))
-        .collect();
-    let show_mac = area.width >= MAC_WIDTH;
-    let mut headers = vec!["", "Name", "IP"];
-    let mut columns = vec![
-        Column::fixed(1).tight(),
-        Column::fit("Name", cells.iter().map(|c| &c.name), 32).shrink_to(10),
-        Column::fit("IP", cells.iter().map(|c| &c.ip), 39).shrink_to(15),
-    ];
-    if show_mac {
-        headers.push("MAC");
-        columns.push(Column::fixed(17));
-    }
+    let selected = detail.cursor_index();
+    let len = rows.len();
+    let client = |row: usize| &*rows[row].client;
+    let mut sheet = Sheet::new(len, Some(selected));
+    sheet.column("", |row| marker(row == selected)).tight();
+    sheet
+        .column("Name", |row| {
+            let name = client_name(client(row)).to_owned();
+            Line::styled(name, theme::row_name(row == selected))
+        })
+        .max(32)
+        .shrink_to(10);
+    sheet
+        .column("IP", |row| {
+            let address = Style::default().fg(theme::accent_tertiary());
+            let ip = client(row).primary_address();
+            known(ip.map(|ip| Line::styled(ip.to_string(), address)))
+        })
+        .max(39)
+        .shrink_to(15);
+    sheet
+        .column("MAC", |row| {
+            known(client(row).hardware_mac().map(ToString::to_string))
+        })
+        .rank(1);
     // A gateway lists the clients of the devices behind it, so each row
     // says which one; a list that is all this device's own needs no column.
-    let via_column = cells.iter().any(|c| c.via != DASH).then(|| {
-        headers.push("Via");
-        columns.push(Column::fit("Via", cells.iter().map(|c| &c.via), 24).shrink_to(8));
-        columns.len() - 1
-    });
-    headers.push("Link");
-    columns.push(Column::fit("Link", cells.iter().map(|c| &c.link), 12));
+    if rows.iter().any(|listed| listed.via.is_some()) {
+        sheet
+            .column("Via", |row| known(rows[row].via.clone()))
+            .max(24)
+            .shrink_to(8);
+    }
+    sheet.column("Link", |row| known(link_label(client(row))));
     // A switch's clients are wired: a column of dashes says nothing.
-    let show_signal = clients.iter().any(|client| client.wireless.is_some());
-    if show_signal {
-        headers.push("Signal");
-        columns.push(Column::fit("Signal", cells.iter().map(|c| &c.signal), 8));
+    if rows.iter().any(|listed| listed.client.wireless.is_some()) {
+        sheet
+            .column("Signal", |row| {
+                let wireless = client(row).wireless.as_ref();
+                let dbm = wireless.and_then(|wireless| wireless.signal_dbm);
+                known(dbm.map(signal_bars::signal_reading))
+            })
+            .number();
     }
 
-    let widths = plan_columns(&columns, area.width);
-    let selected = detail.cursor_index();
-    let rows: Vec<Row> = cells
-        .into_iter()
-        .enumerate()
-        .map(|(index, cells)| {
-            let is_selected = index == selected;
-            let mut row = vec![
-                Cell::from(if is_selected { "▸" } else { " " }),
-                Cell::from(grid::clipped(&widths, 1, cells.name, 0))
-                    .style(Style::default().fg(theme::accent_secondary())),
-                Cell::from(cells.ip).style(Style::default().fg(theme::accent_tertiary())),
-            ];
-            if show_mac {
-                row.push(Cell::from(cells.mac));
-            }
-            if let Some(column) = via_column {
-                row.push(Cell::from(grid::clipped(&widths, column, cells.via, 0)));
-            }
-            row.push(Cell::from(cells.link));
-            if show_signal {
-                row.push(Cell::from(cells.signal).style(Style::default().fg(cells.signal_color)));
-            }
-            Row::new(row).style(if is_selected {
-                theme::table_selected()
-            } else {
-                theme::table_row()
-            })
-        })
-        .collect();
-
-    let header = Row::new(
-        headers
-            .into_iter()
-            .map(|label| Cell::from(label).style(theme::table_header())),
-    );
-    let len = rows.len();
-    let table = Table::new(rows, widths).header(header);
-    let drawn = detail
-        .scroll
-        .render(frame, table, area, &detail.cursor, len);
+    let drawn = sheet.draw(frame, area, &detail.scroll, rows);
     register_rows(screen, area, drawn.offset(), len);
+}
+
+pub(super) fn client_name(client: &Client) -> &str {
+    client
+        .name
+        .as_deref()
+        .or(client.hostname.as_deref())
+        .unwrap_or("unknown")
+}
+
+/// How `client` connects: its switch port, or the kind of link.
+fn link_label(client: &Client) -> Option<String> {
+    Some(match (client.client_type, client.switch_port) {
+        (ClientType::Wired, Some(port)) => format!("port {port}"),
+        (ClientType::Wired, None) => "Wired".to_owned(),
+        (ClientType::Wireless, _) => "WiFi".to_owned(),
+        (ClientType::Vpn, _) => "VPN".to_owned(),
+        (ClientType::Teleport, _) => "Teleport".to_owned(),
+        _ => return None,
+    })
 }
 
 /// What stands in for the list when it is empty. A device can report
 /// clients the list cannot place: before the client list arrives, or where
 /// the controller's client records carry no uplink.
 fn empty_note(screen: &DevicesScreen, device: &Device) -> String {
-    let reported = usize::try_from(device.client_count.unwrap_or(0)).unwrap_or(0);
-    if reported == 0 {
-        return "No clients connected through this device".to_owned();
-    }
-    let reported = counted(reported, "client", "clients");
+    let reported = match device.client_count {
+        Some(0) => return "No clients connected through this device".to_owned(),
+        Some(count) => {
+            let count = usize::try_from(count).unwrap_or(usize::MAX);
+            counted(count, "client", "clients")
+        }
+        None => return "The client list has no one on this device".to_owned(),
+    };
     if screen.clients.is_empty() {
         format!("{reported} reported, the client list has not loaded yet")
     } else {
         format!("{reported} reported, but the client list links none to this device")
-    }
-}
-
-/// One client's cells as text.
-struct ClientCells {
-    name: String,
-    ip: String,
-    mac: String,
-    /// The device it attaches to, where that is not the open one.
-    via: String,
-    /// How it connects: the switch port, or the kind of link.
-    link: String,
-    signal: String,
-    signal_color: Color,
-}
-
-impl ClientCells {
-    fn new(screen: &DevicesScreen, device: &Device, client: &Client) -> Self {
-        let via = screen
-            .attach_device(client)
-            .filter(|attached| attached.id != device.id)
-            .map_or_else(
-                || DASH.to_owned(),
-                |attached| device_name(attached).to_owned(),
-            );
-        let link = match (client.client_type, client.switch_port) {
-            (ClientType::Wired, Some(port)) => format!("port {port}"),
-            (ClientType::Wired, None) => "wired".to_owned(),
-            (ClientType::Wireless, _) => "WiFi".to_owned(),
-            (ClientType::Vpn, _) => "VPN".to_owned(),
-            (ClientType::Teleport, _) => "Teleport".to_owned(),
-            _ => DASH.to_owned(),
-        };
-        let dbm = client
-            .wireless
-            .as_ref()
-            .and_then(|wireless| wireless.signal_dbm);
-        let (signal, signal_color) = dbm.map_or_else(
-            || (DASH.to_owned(), theme::text_muted()),
-            |dbm| {
-                let color = if dbm > -50 {
-                    theme::success()
-                } else if dbm > -70 {
-                    theme::accent_secondary()
-                } else if dbm > -80 {
-                    theme::warning()
-                } else {
-                    theme::error()
-                };
-                (format!("{dbm} dBm"), color)
-            },
-        );
-        Self {
-            name: client
-                .name
-                .as_deref()
-                .or(client.hostname.as_deref())
-                .unwrap_or("unknown")
-                .to_owned(),
-            ip: client
-                .primary_address()
-                .map_or_else(|| DASH.to_owned(), |ip| ip.to_string()),
-            mac: client.mac.to_string(),
-            via,
-            link,
-            signal,
-            signal_color,
-        }
     }
 }
 
@@ -234,8 +159,8 @@ mod tests {
         Arc::new(serde_json::from_value(value).expect("device fixture"))
     }
 
-    /// The Clients tab of the device on row `row`, as text.
-    fn clients_tab(devices: Vec<Arc<Device>>, clients: Vec<Arc<Client>>, row: usize) -> String {
+    /// The Clients tab open on the device on row `row`.
+    fn open_tab(devices: Vec<Arc<Device>>, clients: Vec<Arc<Client>>, row: usize) -> DevicesScreen {
         let mut screen = DevicesScreen::new();
         screen.apply_action(&Action::AccessUpdated(Access {
             integration: true,
@@ -247,7 +172,22 @@ mod tests {
         screen.select(row);
         screen.handle_key_input(KeyEvent::from(KeyCode::Enter));
         screen.set_detail_tab(DeviceDetailTab::Clients);
+        screen
+    }
+
+    fn text(screen: &DevicesScreen) -> String {
         render_lines(120, 30, |frame, area| screen.render_screen(frame, area)).join("\n")
+    }
+
+    /// The same tab, as text.
+    fn clients_tab(devices: Vec<Arc<Device>>, clients: Vec<Arc<Client>>, row: usize) -> String {
+        text(&open_tab(devices, clients, row))
+    }
+
+    fn renamed(device: &Arc<Device>, name: &str) -> Arc<Device> {
+        let mut device = Device::clone(device);
+        device.name = Some(name.to_owned());
+        Arc::new(device)
     }
 
     fn everyone() -> Vec<Arc<Client>> {
@@ -296,6 +236,44 @@ mod tests {
     }
 
     #[test]
+    fn the_list_follows_a_device_that_is_renamed_or_taken_off_the_gateway() {
+        let mut screen = open_tab(fleet(3), everyone(), 1);
+        assert!(text(&screen).contains("client 1 of 3"));
+
+        let mut devices = fleet(3);
+        devices[1] = renamed(&devices[1], "sw-core-basement-rack");
+        screen.apply_action(&Action::DevicesUpdated(Arc::new(devices.clone())));
+        // The table above names the switch as well, so look at the row.
+        let shown = text(&screen);
+        let vault = shown.lines().find(|line| line.contains("nas-vault"));
+        assert!(
+            vault.is_some_and(|row| row.contains("sw-core-basement-rack")),
+            "{shown}"
+        );
+
+        devices[2] = device(3, "ap-loft", &json!({}));
+        screen.apply_action(&Action::DevicesUpdated(Arc::new(devices)));
+        let shown = text(&screen);
+        assert!(shown.contains("client 1 of 2"), "{shown}");
+        assert!(!shown.contains("phone"), "{shown}");
+    }
+
+    #[test]
+    fn a_client_whose_uplink_mac_is_not_here_is_not_placed_by_its_uplink_id() {
+        let elsewhere = client(
+            1,
+            "nas-vault",
+            &json!({
+                "uplink_device_mac": "aa:bb:cc:dd:ee:99",
+                "uplink_device_id": "device-2",
+                "switch_port": 3
+            }),
+        );
+        let shown = clients_tab(fleet(3), vec![elsewhere], 2);
+        assert!(!shown.contains("nas-vault"), "{shown}");
+    }
+
+    #[test]
     fn a_count_the_list_cannot_place_does_not_blame_loading() {
         let unplaced = vec![client(1, "nas-vault", &json!({}))];
         let text = clients_tab(fleet(41), unplaced, 1);
@@ -309,6 +287,23 @@ mod tests {
             text.contains("41 clients reported, the client list has not loaded yet"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_device_that_reports_no_count_is_not_said_to_have_no_clients() {
+        let mut devices = fleet(0);
+        let said = clients_tab(devices.clone(), Vec::new(), 1);
+        assert!(said.contains("No clients connected"), "{said}");
+
+        let mut gateway = Device::clone(&devices[0]);
+        gateway.client_count = None;
+        devices[0] = Arc::new(gateway);
+        let unplaced = vec![client(1, "nas-vault", &json!({}))];
+        for clients in [Vec::new(), unplaced] {
+            let said = clients_tab(devices.clone(), clients, 1);
+            assert!(said.contains("The client list has no one on"), "{said}");
+            assert!(!said.contains("No clients connected"), "{said}");
+        }
     }
 
     #[test]

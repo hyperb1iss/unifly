@@ -7,6 +7,19 @@ use super::{
     require_uuid,
 };
 
+/// The address the station manager knows a client by. A VPN client has
+/// none, and the stand-in that keys its record would name no station.
+fn station(mac: &MacAddress) -> Result<&str, CoreError> {
+    if MacAddress::try_new(mac.as_str()).is_err() {
+        return Err(CoreError::ValidationFailed {
+            message: "this client has no MAC address, which is how the controller knows a client \
+                      it can block, disconnect, or forget"
+                .into(),
+        });
+    }
+    Ok(mac.as_str())
+}
+
 /// Run a client action through the Integration API, for a connection
 /// with no Session API. The station manager is preferred where there is
 /// one: it takes a MAC, so it also reaches a blocked client that has left
@@ -65,7 +78,12 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             Ok(CommandResult::Ok)
         }
         Command::LocateDevice { mac, enable } => {
-            if let (Some(ic), Some(sid)) = (integration, site_id) {
+            // Network 11 documents RESTART as the only Integration device
+            // action, so that path is for profiles with no other.
+            if let Some(session) = session {
+                session.locate_device(mac.as_str(), enable).await?;
+            } else {
+                let (ic, sid) = require_integration(integration, site_id, "LocateDevice")?;
                 let device =
                     store
                         .device_by_mac(&mac)
@@ -75,9 +93,6 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
                 let device_uuid = require_uuid(&device.id)?;
                 let action = if enable { "LOCATE_ON" } else { "LOCATE_OFF" };
                 ic.device_action(&sid, &device_uuid, action).await?;
-            } else {
-                let session = require_session(session)?;
-                session.locate_device(mac.as_str(), enable).await?;
             }
             Ok(CommandResult::Ok)
         }
@@ -116,7 +131,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         }
         Command::BlockClient { mac } => {
             if let Some(session) = session {
-                session.block_client(mac.as_str()).await?;
+                session.block_client(station(&mac)?).await?;
             } else {
                 integration_client_action(ctx, &mac, "BLOCK").await?;
             }
@@ -124,7 +139,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         }
         Command::UnblockClient { mac } => {
             if let Some(session) = session {
-                session.unblock_client(mac.as_str()).await?;
+                session.unblock_client(station(&mac)?).await?;
             } else {
                 integration_client_action(ctx, &mac, "UNBLOCK").await?;
             }
@@ -132,7 +147,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         }
         Command::KickClient { mac } => {
             if let Some(session) = session {
-                session.kick_client(mac.as_str()).await?;
+                session.kick_client(station(&mac)?).await?;
             } else {
                 integration_client_action(ctx, &mac, "RECONNECT").await?;
             }
@@ -140,7 +155,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         }
         Command::ForgetClient { mac } => {
             let session = require_session(session)?;
-            session.forget_client(mac.as_str()).await?;
+            session.forget_client(station(&mac)?).await?;
             Ok(CommandResult::Ok)
         }
         Command::AuthorizeGuest {
@@ -182,7 +197,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             let records = session.list_network_conf().await?;
             let network = fixed_ip::reservation_network(&records, network_id.as_ref(), ip)?;
             session
-                .set_client_fixed_ip(mac.as_str(), &ip.to_string(), &network)
+                .set_client_fixed_ip(station(&mac)?, &ip.to_string(), &network)
                 .await?;
             Ok(CommandResult::Ok)
         }
@@ -196,7 +211,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
                 None => None,
             };
             session
-                .remove_client_fixed_ip(mac.as_str(), network.as_deref())
+                .remove_client_fixed_ip(station(&mac)?, network.as_deref())
                 .await?;
             Ok(CommandResult::Ok)
         }

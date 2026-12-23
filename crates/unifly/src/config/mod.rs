@@ -124,57 +124,43 @@ impl Default for Config {
 ///
 /// Activated by `[demo] enabled = true` in config, `--demo` CLI flag,
 /// or `UNIFI_DEMO=1` environment variable.
-#[derive(Debug, Deserialize, Serialize, Clone)]
-#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Default, Deserialize, Serialize, Clone)]
 pub struct DemoConfig {
     #[serde(default)]
     pub enabled: bool,
 
-    /// Names to redact (case-insensitive substring match across all text).
+    /// Words to redact names by: any name that holds one is replaced
+    /// (case-insensitive, across all text). An empty list hides no name.
     #[serde(default)]
     pub redact_names: Vec<String>,
 
-    /// Names to keep visible even if they'd otherwise match a redact pattern.
+    /// Words that keep a name readable although it holds one to redact.
     #[serde(default)]
     pub keep_names: Vec<String>,
 
-    /// Replace WiFi SSID names with generic alternatives.
+    /// What stays readable. Everything `DemoShow` lists is hidden unless
+    /// it is named here.
+    ///
+    /// Releases up to 0.17 had a `redact_*` switch for each, and wrote most
+    /// of them into every new config file as `false`. Such a line says
+    /// nothing about what its owner wants, so it is not read.
     #[serde(default)]
-    pub redact_ssids: bool,
-
-    /// Replace public/WAN IP addresses with RFC 5737 documentation IPs.
-    #[serde(default = "default_true")]
-    pub redact_wan_ips: bool,
-
-    /// Replace MAC addresses with locally-administered fakes.
-    #[serde(default)]
-    pub redact_macs: bool,
-
-    /// Replace ISP name and upstream DNS in health data.
-    #[serde(default)]
-    pub redact_isp: bool,
+    pub show: Vec<DemoShow>,
 
     /// Fixed seed for deterministic replacements across sessions.
     pub seed: Option<String>,
 }
 
-impl Default for DemoConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            redact_names: Vec::new(),
-            keep_names: Vec::new(),
-            redact_ssids: false,
-            redact_wan_ips: true,
-            redact_macs: false,
-            redact_isp: false,
-            seed: None,
-        }
-    }
-}
-
-fn default_true() -> bool {
-    true
+/// Something redaction hides unless `[demo] show` names it.
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DemoShow {
+    Ssids,
+    Macs,
+    /// The ISP's name and its DNS servers in health data.
+    Isp,
+    /// Public addresses, which become documentation addresses.
+    WanIps,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -529,13 +515,7 @@ fn value_is_safe_to_show(path: &[String]) -> bool {
         "insecure",
         "timeout",
     ];
-    const DEMO: [&str; 5] = [
-        "enabled",
-        "redact_ssids",
-        "redact_wan_ips",
-        "redact_macs",
-        "redact_isp",
-    ];
+    const DEMO: [&str; 2] = ["enabled", "show"];
 
     match path {
         [key] => key == "default_profile",
@@ -998,12 +978,26 @@ pub fn profile_to_controller_config(
 #[cfg(test)]
 mod tests {
     use super::{
-        Config, ConfigError, DEFAULT_CLOUD_CONTROLLER_URL, Defaults, Profile, load_config_from,
-        profile_to_controller_config, resolve_api_key, resolve_auth,
+        Config, ConfigError, DEFAULT_CLOUD_CONTROLLER_URL, Defaults, DemoShow, Profile,
+        load_config_from, profile_to_controller_config, resolve_api_key, resolve_auth,
     };
     use secrecy::ExposeSecret;
     use std::time::Duration;
     use unifly_api::{AuthCredentials, TlsVerification};
+
+    #[test]
+    fn the_switches_older_releases_wrote_do_not_turn_redaction_off() {
+        // The table 0.17 put in every new config file.
+        let old = "[demo]\nenabled = false\nredact_names = []\nkeep_names = []\n\
+                   redact_ssids = false\nredact_wan_ips = true\nredact_macs = false\n\
+                   redact_isp = false\n";
+        let config: Config = toml::from_str(old).expect("an old config parses");
+        assert_eq!(config.demo.show, []);
+
+        let chosen: Config =
+            toml::from_str("[demo]\nshow = [\"isp\", \"wan_ips\"]\n").expect("config parses");
+        assert_eq!(chosen.demo.show, [DemoShow::Isp, DemoShow::WanIps]);
+    }
 
     #[test]
     fn windows_config_override_is_absolute_and_keeps_the_existing_suffix() {

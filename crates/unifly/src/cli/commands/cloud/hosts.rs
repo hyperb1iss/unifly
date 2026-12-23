@@ -50,7 +50,7 @@ pub async fn handle(
                 |host| host_row(host, &painter),
                 |host| host.id.clone(),
             );
-            output::print_output(&rendered, global.quiet);
+            output::print_output(&rendered, global.quiet)?;
             Ok(())
         }
         Some(CloudHostsCommand::Get { id }) => {
@@ -59,7 +59,7 @@ pub async fn handle(
                 output::render_single(&global.output, &host, output::render_json_pretty, |host| {
                     host.id.clone()
                 });
-            output::print_output(&rendered, global.quiet);
+            output::print_output(&rendered, global.quiet)?;
             Ok(())
         }
     }

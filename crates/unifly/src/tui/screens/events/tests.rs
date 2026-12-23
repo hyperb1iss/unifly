@@ -2,14 +2,14 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
 use serde_json::json;
-use unifly_api::model::EventCategory;
+use unifly_api::model::{EventCategory, EventSeverity};
 use unifly_api::{Client, Device, Event};
 
 use super::EventsScreen;
 use super::feed::tests::{event, event_at, idless_at};
 use crate::tui::action::{Access, Action};
 use crate::tui::component::Component;
-use crate::tui::table::render_lines;
+use crate::tui::table::{day_label, render_lines};
 use crate::tui::widgets::click::{click_label, hint_text, mouse};
 
 const FULL: Access = Access {
@@ -316,7 +316,7 @@ fn a_paused_feed_holds_still_and_counts_what_arrived() {
 #[test]
 fn a_paused_cursor_follows_its_event_through_evictions_and_late_arrivals() {
     let mut screen = connected(FULL);
-    screen.feed = super::feed::Feed::new(5);
+    screen.feed = super::listing::Listing::new(5);
     receive(&mut screen, 2..7);
     press(&mut screen, KeyCode::Char(' '));
     press(&mut screen, KeyCode::Char('k'));
@@ -350,13 +350,20 @@ fn enter_opens_the_event_in_full_and_esc_closes_it() {
         .update(&Action::EventReceived(custom(5, "Device", long, None)))
         .expect("update");
 
+    // The detail gives the reader's own date for it.
+    let at = "2026-10-12T10:05:00Z".parse().expect("timestamp");
+    let day = jiff::tz::TimeZone::system()
+        .to_datetime(at)
+        .strftime("%Y-%m-%d")
+        .to_string();
+
     press(&mut screen, KeyCode::Enter);
     assert!(screen.paused && screen.detail_open);
     let text = draw(&screen).join("\n");
     for expected in [
-        "EVT_SW_PoeDisconnect",
+        "\u{256d} PoE disconnect \u{2500}",
         "Warning",
-        "2026-10-12",
+        day.as_str(),
         "north panel",
     ] {
         assert!(text.contains(expected), "missing {expected:?}:\n{text}");
@@ -364,7 +371,12 @@ fn enter_opens_the_event_in_full_and_esc_closes_it() {
 
     // The detail follows the cursor.
     press(&mut screen, KeyCode::Char('k'));
-    assert!(draw(&screen).join("\n").contains("EVT_WU_Connected"));
+    let text = draw(&screen).join("\n");
+    assert!(text.contains("\u{256d} Connected \u{2500}"), "{text}");
+    assert!(
+        !text.contains("EVT_"),
+        "a controller code reached the screen"
+    );
 
     let closed = press(&mut screen, KeyCode::Esc);
     assert!(closed.is_some(), "the screen takes the Esc that closes it");
@@ -558,7 +570,7 @@ fn h_and_l_step_the_category_filter() {
     assert!(draw(&screen)[0].contains("Events (6)"));
     // The strip wraps.
     press(&mut screen, KeyCode::Char('h'));
-    assert_eq!(screen.category, Some(EventCategory::Unknown));
+    assert_eq!(screen.feed.category(), Some(EventCategory::Unknown));
     assert!(
         draw(&screen)
             .iter()
@@ -630,17 +642,105 @@ fn a_filter_that_hides_the_open_event_closes_its_detail() {
     );
 }
 
-#[test]
-fn rows_carry_the_date_unless_every_event_is_from_today() {
+/// Forty events five hours apart, each naming its number and the local
+/// day it happened on, under the day's name as the list writes it.
+fn spread_over_days() -> (EventsScreen, Vec<(String, String)>) {
+    let timezone = jiff::tz::TimeZone::system();
+    let today = timezone.to_datetime(jiff::Timestamp::now()).date();
     let mut screen = connected(FULL);
-    receive(&mut screen, 0..3);
-    let dated = shown_events(&screen);
-    let day = jiff::tz::TimeZone::system()
-        .to_datetime(event(0).timestamp)
-        .strftime("%m-%d")
-        .to_string();
-    assert!(dated[0].starts_with(&day), "{dated:?}");
+    let mut expected = Vec::new();
+    for step in 0..40_i64 {
+        let mut late = (*idless_at("2026-10-03T00:30:00Z")).clone();
+        late.timestamp += jiff::SignedDuration::from_hours(5 * step);
+        late.message = format!("event-{step:02} connected");
+        let day = timezone.to_datetime(late.timestamp).date();
+        expected.push((late.message.clone(), day_label(day, today)));
+        screen
+            .update(&Action::EventReceived(Arc::new(late)))
+            .expect("update");
+    }
+    (screen, expected)
+}
 
+#[test]
+fn a_list_over_several_days_names_each_day_above_its_events() {
+    let (mut screen, expected) = spread_over_days();
+    let check = |screen: &EventsScreen, cursor: &str| {
+        let rows = draw(screen);
+        let text = rows.join("\n");
+        let mut day = None;
+        let mut shown = 0;
+        for row in &rows[3..29] {
+            if row.starts_with("\u{2502}\u{2500}\u{2500} ") {
+                day = Some(row.clone());
+            } else if let Some((_, on)) = expected.iter().find(|(name, _)| row.contains(name)) {
+                // An event at the top with no day of its own is older than
+                // the day named right under it.
+                match &day {
+                    Some(day) => assert!(day.contains(on), "{row} under {day}:\n{text}"),
+                    None => assert_eq!(shown, 0, "no day above {row}:\n{text}"),
+                }
+                shown += 1;
+            }
+        }
+        assert!(
+            !rows[28].trim_matches(['\u{2502}', ' ']).is_empty(),
+            "{text}"
+        );
+        assert!(shown > 10, "{shown} events:\n{text}");
+        assert!(text.contains(cursor), "{cursor} is off screen:\n{text}");
+        rows
+    };
+
+    // A live list ends on its newest event, on the last row.
+    let live = check(&screen, "event-39");
+    assert!(live[28].contains("event-39"), "{}", live.join("\n"));
+    // The cursor stays in view all the way up and back.
+    for step in (0..39).rev() {
+        press(&mut screen, KeyCode::Char('k'));
+        check(&screen, &format!("event-{step:02}"));
+    }
+    press(&mut screen, KeyCode::Char('G'));
+    let rows = check(&screen, "event-39");
+
+    // A tap lands on the event drawn there, day lines or not.
+    let tap = click_label(&rows, "event-30", "event-30");
+    screen.handle_mouse_event(tap).expect("tap");
+    let tapped = screen.selected().expect("cursor");
+    assert_eq!(tapped.message, "event-30 connected");
+}
+
+#[test]
+fn an_event_that_needs_attention_is_marked_by_shape() {
+    let mut screen = connected(FULL);
+    receive(&mut screen, 0..1);
+    screen
+        .update(&Action::EventReceived(custom(
+            2,
+            "Device",
+            "port lost PoE",
+            None,
+        )))
+        .expect("update");
+    let mut lost = (*custom(3, "Device", "ap-dock lost contact", None)).clone();
+    lost.severity = EventSeverity::Error;
+    screen
+        .update(&Action::EventReceived(Arc::new(lost)))
+        .expect("update");
+
+    let rows = draw(&screen);
+    let lead = |message: &str| {
+        let row = rows.iter().find(|row| row.contains(message));
+        let row = row.unwrap_or_else(|| panic!("no {message}: {rows:#?}"));
+        row.chars().skip(2).take(2).collect::<String>()
+    };
+    assert_eq!(lead("client-00"), "  ");
+    assert_eq!(lead("lost PoE"), "\u{25b2} ");
+    assert_eq!(lead("lost contact"), "\u{25a0} ");
+}
+
+#[test]
+fn a_list_from_today_alone_names_no_day() {
     let mut today = connected(FULL);
     let mut now: Event = (*event(1)).clone();
     now.timestamp = jiff::Timestamp::now();
@@ -649,6 +749,8 @@ fn rows_carry_the_date_unless_every_event_is_from_today() {
         .expect("update");
     let rows = shown_events(&today);
     assert!(rows[0].chars().nth(2) == Some(':'), "time only: {rows:?}");
+    let text = draw(&today).join("\n");
+    assert!(!text.contains("Today"), "{text}");
 }
 
 #[test]
@@ -942,7 +1044,7 @@ fn an_empty_window_widens_by_itself_until_there_is_nothing_older() {
 #[test]
 fn a_full_feed_says_the_limit_is_why_nothing_older_shows() {
     let mut screen = connected(FULL);
-    screen.feed = super::feed::Feed::new(6);
+    screen.feed = super::listing::Listing::new(6);
     receive(&mut screen, 10..14);
 
     // The page fills the feed and its oldest rows have nowhere to go.
@@ -1089,7 +1191,7 @@ fn a_paused_feed_holds_its_rows_when_older_history_lands() {
 #[test]
 fn a_paused_feed_at_its_cap_holds_its_rows_as_new_events_arrive() {
     let mut screen = connected(FULL);
-    screen.feed = super::feed::Feed::new(40);
+    screen.feed = super::listing::Listing::new(40);
     receive(&mut screen, 10..50);
     press(&mut screen, KeyCode::Char(' '));
     let before = shown_events(&screen);
@@ -1106,7 +1208,7 @@ fn a_paused_feed_at_its_cap_holds_its_rows_as_new_events_arrive() {
 #[test]
 fn a_detail_closes_when_its_event_falls_off_a_full_feed() {
     let mut screen = connected(FULL);
-    screen.feed = super::feed::Feed::new(5);
+    screen.feed = super::listing::Listing::new(5);
     receive(&mut screen, 0..5);
     press(&mut screen, KeyCode::Char('g'));
     press(&mut screen, KeyCode::Enter);
@@ -1176,6 +1278,35 @@ fn the_heatmap_yields_to_the_list_on_short_terminals_and_p_toggles_it() {
     assert!(heatmap(&screen, 22), "asked for, it shows where it fits");
     press(&mut screen, KeyCode::Char('p'));
     assert!(!heatmap(&screen, 40));
+}
+
+#[test]
+fn a_detail_beside_the_list_leaves_the_heatmap_and_the_rows_in_place() {
+    let mut screen = connected(FULL);
+    receive(&mut screen, 0..40);
+    let draw = |screen: &EventsScreen, width| {
+        render_lines(width, 50, |frame, area| screen.render(frame, area))
+    };
+    let events = |rows: &[String]| rows.iter().filter(|row| row.contains(" connected")).count();
+    let list = events(&draw(&screen, 183));
+
+    press(&mut screen, KeyCode::Enter);
+    let wide = draw(&screen, 183);
+    let header = wide
+        .iter()
+        .find(|row| row.contains("Category  Message"))
+        .unwrap_or_else(|| panic!("no header: {wide:#?}"));
+    assert!(header.contains("\u{256d} Connected "), "{header}");
+    assert!(wide.iter().any(|row| row.contains("  Mon ")), "{wide:#?}");
+    assert!(events(&wide) >= list, "{wide:#?}");
+
+    let narrow = draw(&screen, 100);
+    assert!(!narrow.iter().any(|row| row.contains("  Mon ")));
+    let pane = narrow
+        .iter()
+        .position(|row| row.contains("\u{256d} Connected "))
+        .unwrap_or_else(|| panic!("no detail: {narrow:#?}"));
+    assert!(narrow[pane - 1].contains(" connected"), "{narrow:#?}");
 }
 
 #[test]
@@ -1329,6 +1460,26 @@ fn with_alarms() -> EventsScreen {
 }
 
 #[test]
+fn an_alarm_list_adds_its_age_and_category_only_beside_whole_messages() {
+    let long = "a camera on the loading dock went dark: sw-core port 12 link down";
+    let mut screen = with_alarms();
+    let mut recent = alarm("alarm-now", 41, long, false);
+    recent.timestamp = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3);
+    screen
+        .update(&Action::AlarmsLoaded(Arc::new(vec![recent])))
+        .expect("alarms");
+    press(&mut screen, KeyCode::Char('v'));
+
+    let at = |width| render_lines(width, 5, |frame, area| screen.render(frame, area));
+    let narrow = at(100);
+    assert!(narrow[2].contains(long), "{narrow:#?}");
+    assert!(!narrow[1].contains("Category") && !narrow[1].contains("Age"));
+    let wide = at(140);
+    assert!(wide[2].contains("3 h ago"), "{wide:#?}");
+    assert!(wide[1].contains("Category"), "{wide:#?}");
+}
+
+#[test]
 fn v_opens_the_alarms_view_and_reads_them_again() {
     let mut screen = with_alarms();
     let feed = draw(&screen).join("\n");
@@ -1443,6 +1594,30 @@ fn the_alarm_cursor_stays_on_its_alarm_when_the_list_changes() {
     assert_eq!(hints(&screen), "r reload  v events");
     let help = screen.help();
     assert!(help.iter().all(|(keys, _)| *keys != "x" && *keys != "X"));
+}
+
+#[test]
+fn an_alarm_opened_from_elsewhere_is_under_the_cursor() {
+    let mut screen = with_alarms();
+    let cursor_row = |screen: &EventsScreen| {
+        let rows = draw(screen);
+        let row = rows.iter().find(|row| row.contains('\u{25B8}'));
+        row.cloned().unwrap_or_default()
+    };
+    for (alarm, shown) in [
+        (Some("alarm-old"), "ap-dock lost contact"),
+        // One that has been archived since leaves the newest selected, and
+        // the view already being open does not close it.
+        (Some("alarm-done"), "sw-core port 12 lost PoE"),
+        (None, "sw-core port 12 lost PoE"),
+    ] {
+        let read = screen
+            .update(&Action::ShowAlarms(alarm.map(Into::into)))
+            .expect("show");
+        assert!(matches!(read, Some(Action::RequestAlarms)), "{read:?}");
+        let row = cursor_row(&screen);
+        assert!(row.contains(shown), "{alarm:?}: {row}");
+    }
 }
 
 #[test]

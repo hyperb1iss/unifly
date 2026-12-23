@@ -41,7 +41,7 @@ pub(super) async fn handle(
                 |device| device_row(device, &painter),
                 |device| device.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -50,7 +50,7 @@ pub(super) async fn handle(
             let out = output::render_single(&global.output, &device, detail, |device| {
                 device.id.to_string()
             });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -77,6 +77,12 @@ pub(super) async fn handle(
 
         DevicesCommand::Restart { device } => {
             let id = util::resolve_device_id(controller, &device)?;
+            if !util::confirm(
+                &format!("Restart {device}? Its clients lose their connection while it boots."),
+                global.yes,
+            )? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::RestartDevice { id })
                 .await?;
@@ -92,6 +98,12 @@ pub(super) async fn handle(
 
         DevicesCommand::PortCycle { device, port } => {
             let device_id = util::resolve_device_id(controller, &device)?;
+            if !util::confirm(
+                &format!("Power-cycle port {port} on {device}? Whatever it powers restarts."),
+                global.yes,
+            )? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::PowerCyclePort {
                     device_id,
@@ -109,7 +121,7 @@ pub(super) async fn handle(
             let out = output::render_single(&global.output, &device, stats_detail, |device| {
                 device.id.to_string()
             });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -125,12 +137,18 @@ pub(super) async fn handle(
                 |value| pending_device_row(value, &painter),
                 pending_device_identity,
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
         DevicesCommand::Upgrade { device, url } => {
             let mac = util::resolve_device_mac(controller, &device)?;
+            if !util::confirm(
+                &format!("Upgrade the firmware on {device}? It restarts to finish."),
+                global.yes,
+            )? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::UpgradeDevice {
                     mac,
@@ -145,6 +163,12 @@ pub(super) async fn handle(
 
         DevicesCommand::Provision { device } => {
             let mac = util::resolve_device_mac(controller, &device)?;
+            if !util::confirm(
+                &format!("Provision {device} again? Its clients may briefly disconnect."),
+                global.yes,
+            )? {
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::ProvisionDevice { mac })
                 .await?;
@@ -171,7 +195,7 @@ pub(super) async fn handle(
                 |value| device_tag_row(value, &painter),
                 device_tag_identity,
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -296,7 +320,7 @@ async fn dispatch_port_set(
             .filter(|change| change.after.is_none())
             .count();
         let count = changes.len();
-        super::preview::show_port_preview(controller, &mac, &changes, global);
+        super::preview::show_port_preview(controller, &mac, &changes, global)?;
         if dry_run
             || count == 0
             || !util::confirm(
@@ -354,7 +378,7 @@ async fn handle_ports(
             |port| enriched_port_row(port, painter),
             |port| port.profile.index.to_string(),
         );
-        output::print_output(&out, global.quiet);
+        output::print_output(&out, global.quiet)?;
     } else {
         let out = output::render_list(
             &global.output,
@@ -362,7 +386,7 @@ async fn handle_ports(
             |profile| port_row(profile, painter),
             |profile| profile.index.to_string(),
         );
-        output::print_output(&out, global.quiet);
+        output::print_output(&out, global.quiet)?;
     }
     Ok(())
 }
@@ -377,7 +401,7 @@ async fn handle_ports_export(
     let mac = util::resolve_device_mac(controller, device)?;
     let output =
         render_ports_export(controller, &mac, all, with_clients, jiff::Timestamp::now).await?;
-    print!("{output}");
+    output::write_stdout(&output)?;
     Ok(())
 }
 

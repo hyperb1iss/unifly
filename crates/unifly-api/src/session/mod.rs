@@ -26,3 +26,20 @@ pub mod wireguard;
 
 pub use client::{ReauthCredentials, SessionAuth, SessionClient};
 pub use totp::TotpProvider;
+
+use serde_json::Value;
+
+use crate::error::Error;
+
+/// The rows of a v2 list. Anything else is an answer this client cannot
+/// read, which is not the same as an empty list.
+fn expect_list(value: Value, what: &str) -> Result<Vec<Value>, Error> {
+    match value {
+        Value::Array(rows) => Ok(rows),
+        Value::Null => Ok(Vec::new()),
+        other => Err(Error::Deserialization {
+            message: format!("{what}: the controller did not answer with a list"),
+            body: other.to_string().into(),
+        }),
+    }
+}

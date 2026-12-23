@@ -10,22 +10,22 @@ pub struct SystemArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum SystemCommand {
-    /// Application version info (Integration API)
+    /// Show the Network application version
     Info,
 
-    /// Site health summary (session API)
+    /// Site health summary
     Health,
 
-    /// Controller system info (session API)
+    /// Controller system info
     Sysinfo,
 
-    /// Backup management (session API)
+    /// Backup management
     Backup(BackupArgs),
 
-    /// Reboot controller hardware (session API, UDM only)
+    /// Reboot controller hardware (UniFi OS consoles only)
     Reboot,
 
-    /// Power off controller hardware (session API, UDM only)
+    /// Power off controller hardware (UniFi OS consoles only)
     Poweroff,
 }
 

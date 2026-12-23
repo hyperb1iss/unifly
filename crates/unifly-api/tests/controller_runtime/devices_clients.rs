@@ -342,6 +342,15 @@ async fn block_unblock_and_kick_go_to_the_station_manager_by_mac() {
         })
         .await
         .unwrap();
+    // A VPN client is keyed by its record's ID, which names no station.
+    let vpn = MacAddress::new("9b2f6c1e-7a3d-4c5b-8e9f-0a1b2c3d4e5f");
+    for command in [
+        Command::BlockClient { mac: vpn.clone() },
+        Command::ForgetClient { mac: vpn },
+    ] {
+        let refused = controller.execute(command).await.unwrap_err().to_string();
+        assert!(refused.contains("has no MAC address"), "{refused}");
+    }
 
     assert_eq!(
         bodies(&server, "POST", "/cmd/stamgr").await,
@@ -523,6 +532,79 @@ async fn pending_devices_join_the_snapshot_and_adopt_sends_the_spec_body() {
             .device_by_mac(&MacAddress::new(PENDING_MAC))
             .is_none()
     );
+
+    controller.disconnect().await;
+}
+
+/// The controller documents no locate action on the Integration API.
+#[tokio::test]
+async fn an_api_key_profile_locates_a_device_over_session_http() {
+    let server = MockServer::start().await;
+    mock_api_key_with_legacy(&server).await;
+    mount_write(&server, "POST", "/proxy/network/api/s/default/cmd/devmgr").await;
+    let controller = api_key_controller(&server).await;
+    for enable in [true, false] {
+        controller
+            .execute(Command::LocateDevice {
+                mac: unifly_api::MacAddress::new(CLIENT_MAC),
+                enable,
+            })
+            .await
+            .expect("located");
+    }
+    assert_eq!(
+        bodies(&server, "POST", "/cmd/devmgr").await,
+        [
+            json!({"cmd": "set-locate", "mac": CLIENT_MAC}),
+            json!({"cmd": "unset-locate", "mac": CLIENT_MAC}),
+        ]
+    );
+    controller.disconnect().await;
+}
+
+#[tokio::test]
+async fn a_session_only_profile_reads_site_health() {
+    let server = MockServer::start().await;
+    mock_legacy_connect(&server, legacy_site_envelope()).await;
+    let health = legacy_envelope(&json!([{"subsystem": "wan", "status": "warning"}]));
+    mount_get(&server, "/api/s/default/stat/health", health).await;
+    let controller = legacy_controller(&server);
+    controller.connect().await.unwrap();
+
+    let health = controller.site_health().borrow().clone();
+    assert_eq!(health.len(), 1);
+    assert_eq!(health[0].subsystem, "wan");
+    assert_eq!(health[0].status, "warning");
+
+    controller.disconnect().await;
+}
+
+#[tokio::test]
+async fn a_failed_health_read_keeps_the_last_report_and_says_so() {
+    let server = MockServer::start().await;
+    mock_legacy_connect(&server, legacy_site_envelope()).await;
+    let phase = mount_switchable_routes(
+        &server,
+        vec![(
+            "/api/s/default/stat/health".to_owned(),
+            legacy_envelope(&json!([{"subsystem": "wan", "status": "ok"}])),
+            empty_legacy_envelope(),
+        )],
+    )
+    .await;
+    let controller = legacy_controller(&server);
+    controller.connect().await.unwrap();
+    let mut failed = controller.site_health_failed();
+    assert!(!*failed.borrow_and_update());
+
+    set_phase(&phase, RoutePhase::Failing(500));
+    controller.full_refresh().await.unwrap();
+    assert!(*failed.borrow_and_update());
+    assert_eq!(controller.site_health().borrow().len(), 1);
+
+    set_phase(&phase, RoutePhase::Populated);
+    controller.full_refresh().await.unwrap();
+    assert!(!*failed.borrow_and_update());
 
     controller.disconnect().await;
 }

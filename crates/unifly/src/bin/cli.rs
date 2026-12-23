@@ -1,11 +1,12 @@
 //! `unifly` — kubectl-style CLI for managing UniFi Network controllers.
 
-use clap::{CommandFactory, FromArgMatches};
+use std::io::Write as _;
+
+use clap::parser::ValueSource;
+use clap::{CommandFactory, FromArgMatches, ValueEnum};
 use tracing_subscriber::EnvFilter;
 
-use unifly::cli::args::{
-    Cli, Command, ConfigCommand, DevicesArgs, DevicesCommand, EventsCommand, GlobalOpts,
-};
+use unifly::cli::args::{Cli, Command, ConfigCommand, EventsCommand, GlobalOpts};
 use unifly::cli::demo_fleet::{self, DemoSwitch};
 use unifly::cli::error::{CliError, CredentialSource};
 use unifly::cli::{commands, updates};
@@ -18,21 +19,83 @@ use unifly_api::Controller;
 fn main() {
     let matches = Cli::command().get_matches();
     let command_path = demo_fleet::command_path(&matches);
-    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|err| err.exit());
+    let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|err| err.exit());
+    let unset = UnsetOptions {
+        output: matches.value_source("output") == Some(ValueSource::DefaultValue),
+        color: matches.value_source("color") == Some(ValueSource::DefaultValue),
+    };
+
+    // Asked for by flag, the demo fleet is no surprise. From an environment
+    // someone else set, its data passes for the real network's.
+    if matches.value_source("demo_fleet") == Some(ValueSource::EnvVariable)
+        && cli.global.demo_fleet
+        && !cli.global.quiet
+    {
+        let _ = writeln!(
+            std::io::stderr(),
+            "note: UNIFI_DEMO_FLEET is set, so this is synthetic data, not your network"
+        );
+    }
 
     let runtime = match build_runtime(worker_threads_for(&cli.command)) {
         Ok(runtime) => runtime,
         Err(err) => {
-            eprintln!("failed to start async runtime: {err}");
+            let _ = writeln!(std::io::stderr(), "failed to start async runtime: {err}");
             std::process::exit(1);
         }
     };
 
-    if let Err(err) = runtime.block_on(run(cli, &command_path)) {
+    if let Err(err) = apply_output_defaults(&mut cli, &unset)
+        .and_then(|()| runtime.block_on(run(cli, &command_path)))
+    {
         let code = err.exit_code();
-        eprintln!("{:?}", miette::Report::new(err));
+        // Not eprintln!, which panics once the terminal window is gone.
+        let _ = writeln!(std::io::stderr(), "{:?}", miette::Report::new(err));
         std::process::exit(code);
     }
+}
+
+/// Which output options neither a flag nor the environment set.
+struct UnsetOptions {
+    output: bool,
+    color: bool,
+}
+
+/// Fill output options left unset from `[defaults]` in the config. Commands
+/// that promise not to read the config keep the built-in values, and a
+/// config that fails to load is left for the command itself to report.
+fn apply_output_defaults(cli: &mut Cli, unset: &UnsetOptions) -> Result<(), CliError> {
+    let reads_config = !matches!(
+        cli.command,
+        Command::Skill(_) | Command::Completions(_) | Command::CheckUpdate
+    );
+    if cli.global.demo_fleet || !reads_config {
+        return Ok(());
+    }
+    let Ok(cfg) = resolve::load_config() else {
+        return Ok(());
+    };
+    if unset.output {
+        cli.global.output = default_value("output", &cfg.defaults.output)?;
+    }
+    if unset.color {
+        cli.global.color = default_value("color", &cfg.defaults.color)?;
+    }
+    Ok(())
+}
+
+/// Parse one `[defaults]` value the way its flag would be parsed.
+fn default_value<T: ValueEnum>(key: &str, value: &str) -> Result<T, CliError> {
+    T::from_str(value, true).map_err(|_| {
+        let choices: Vec<_> = T::value_variants()
+            .iter()
+            .filter_map(|choice| Some(choice.to_possible_value()?.get_name().to_owned()))
+            .collect();
+        CliError::Validation {
+            field: format!("defaults.{key}"),
+            reason: format!("'{value}' is not one of: {}", choices.join(", ")),
+        }
+    })
 }
 
 /// Pick the tokio worker-thread count for a command.
@@ -69,7 +132,9 @@ fn init_tracing(verbosity: u8) {
     };
 
     tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
+        // It reports a failed write with `eprintln!`, which panics when
+        // stderr is what failed.
+        .log_internal_errors(false)
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(filter)),
         )
@@ -83,13 +148,7 @@ async fn run(cli: Cli, command_path: &str) -> Result<(), CliError> {
     // Refuse before anything reads config, the keyring, or the network.
     if cli.global.demo_fleet
         && !demo_fleet::supports(command_path)
-        && !matches!(
-            &cli.command,
-            Command::Devices(DevicesArgs {
-                command: DevicesCommand::PortSet { dry_run: true, .. },
-                ..
-            })
-        )
+        && !demo_fleet::previews(&cli.command)
     {
         return Err(demo_fleet::refuse(command_path));
     }
@@ -147,7 +206,10 @@ async fn run_command(
             use clap_complete::generate;
 
             let mut cmd = Cli::command();
-            generate(args.shell, &mut cmd, "unifly", &mut std::io::stdout());
+            // Written whole: `generate` panics when its writer fails.
+            let mut script = Vec::new();
+            generate(args.shell, &mut cmd, "unifly", &mut script);
+            unifly::cli::output::write_stdout(&String::from_utf8_lossy(&script))?;
             Ok(())
         }
 
@@ -199,7 +261,7 @@ async fn run_command(
             }
             for warning in controller.take_warnings().await {
                 if !global.quiet {
-                    eprintln!("warning: {warning}");
+                    let _ = writeln!(std::io::stderr(), "warning: {warning}");
                 }
             }
 
@@ -212,7 +274,7 @@ async fn run_command(
                 && let Some(mut task) = check
                 && let Ok(notice) = task.try_recv()
             {
-                eprintln!("{}", notice.message());
+                let _ = writeln!(std::io::stderr(), "{}", notice.message());
                 notice.shown();
             }
             result
@@ -370,6 +432,7 @@ mod tests {
         let list = Command::Events(EventsArgs {
             command: EventsCommand::List {
                 limit: 100,
+                all: false,
                 within: 24,
                 include_firewall: false,
             },

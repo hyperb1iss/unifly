@@ -1,7 +1,7 @@
 {
   "name": "HTTPS to webserver",
   "type": "destination",
-  "description": "Forward WAN TCP 443 to internal webserver",
+  "interface_id": "REPLACE_WITH_WAN_NAME_OR_ID",
   "enabled": true,
   "protocol": "tcp",
   "dst_port": "443",

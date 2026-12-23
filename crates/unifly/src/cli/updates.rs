@@ -90,7 +90,7 @@ pub async fn handle(global: &GlobalOpts) -> Result<(), CliError> {
     let rendered = output::render_single(&global.output, &report, Report::describe, |r| {
         r.latest.clone()
     });
-    output::print_output(&rendered, global.quiet);
+    output::print_output(&rendered, global.quiet)?;
     Ok(())
 }
 

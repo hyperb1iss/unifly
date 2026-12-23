@@ -48,19 +48,25 @@ pub async fn handle(
     let p = output::Painter::new(global);
 
     match args.command {
-        AlarmsCommand::List { unarchived, limit } => {
+        AlarmsCommand::List {
+            unarchived,
+            limit,
+            all,
+        } => {
             let mut alarms = controller.list_alarms().await?;
             if unarchived {
                 alarms.retain(|a| !a.archived);
             }
-            alarms.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+            if !all {
+                alarms.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+            }
             let out = output::render_list(
                 &global.output,
                 &alarms,
                 |a| alarm_row(a, &p),
                 |a| a.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 

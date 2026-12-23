@@ -5,8 +5,12 @@ mod raw;
 mod settings;
 mod stats;
 mod system;
-mod vpn;
+pub(crate) mod unredacted;
+pub(crate) mod vpn;
 mod wifi;
+
+#[cfg(feature = "demo")]
+pub(crate) use vpn::inventory_from_raw as vpn_inventory_from_raw;
 
 #[cfg(test)]
 mod concurrency;

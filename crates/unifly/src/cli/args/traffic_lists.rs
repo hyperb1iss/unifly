@@ -42,8 +42,8 @@ pub enum TrafficListsCommand {
         #[arg(long, value_delimiter = ',', required_unless_present = "from_file")]
         items: Option<Vec<String>>,
 
-        /// Create from JSON file
-        #[arg(long, short = 'F', conflicts_with_all = &["name", "list_type"])]
+        /// Read the request from a JSON or JSONC file
+        #[arg(long, short = 'F', conflicts_with_all = ["name", "list_type", "items"])]
         from_file: Option<PathBuf>,
     },
 
@@ -52,7 +52,7 @@ pub enum TrafficListsCommand {
         /// Traffic list ID (UUID)
         id: String,
 
-        /// Load full payload from JSON file
+        /// Read the changes from a JSON or JSONC file
         #[arg(long, short = 'F')]
         from_file: Option<PathBuf>,
     },

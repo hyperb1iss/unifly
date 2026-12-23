@@ -1,6 +1,5 @@
 //! Canvas renderer for hero HyperChart panels.
 
-use jiff::Timestamp;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -9,13 +8,13 @@ use ratatui::widgets::{Paragraph, Widget};
 
 use super::annotations;
 use super::axis;
-use super::geometry::{fraction, render_text, x_to_col, y_to_row};
+use super::geometry::{fraction, render_text, y_to_row};
 use super::model::{Baseline, SeriesDirection, XAxis};
-use super::scene::{ChartScene, PlotBounds, transform_y};
+use super::scene::{ChartScene, transform_y};
 use super::time_series::HyperChart;
+use super::x_axis::render_x_axis;
 use crate::tui::theme;
 
-const X_AXIS_TICK_COUNT: usize = 4;
 const MIN_HEIGHT_FOR_X_AXIS: u16 = 7;
 
 pub(super) fn render(chart: &HyperChart<'_>, area: Rect, buf: &mut Buffer, gutter_width: u16) {
@@ -242,84 +241,6 @@ fn gutter_row(gutter_area: Rect, row: u16) -> Rect {
     }
 }
 
-fn render_x_axis(
-    x_axis: XAxis,
-    axis_area: Rect,
-    plot_area: Rect,
-    bounds: PlotBounds,
-    buf: &mut Buffer,
-) {
-    let axis_style = Style::default().fg(theme::text_muted());
-    let mut occupied_until = axis_area.x;
-    for (idx, (x, label)) in x_labels(x_axis, bounds).iter().enumerate() {
-        let column = x_to_col(plot_area, bounds, *x);
-        let width = u16::try_from(label.chars().count()).unwrap_or(u16::MAX);
-        let mut start = column.saturating_sub(width / 2);
-        if idx + 1 == X_AXIS_TICK_COUNT {
-            start = column.saturating_sub(width.saturating_sub(1));
-        }
-        start = start.max(plot_area.x);
-        let end = start
-            .saturating_add(width)
-            .min(plot_area.x + plot_area.width);
-        if end <= occupied_until || start >= plot_area.x + plot_area.width {
-            continue;
-        }
-
-        render_text(
-            buf,
-            Rect {
-                x: start,
-                y: axis_area.y,
-                width: end - start,
-                height: 1,
-            },
-            label,
-            axis_style,
-        );
-        occupied_until = end.saturating_add(1);
-    }
-}
-
-fn x_labels(x_axis: XAxis, bounds: PlotBounds) -> Vec<(f64, String)> {
-    let divisions = X_AXIS_TICK_COUNT.saturating_sub(1).max(1);
-    (0..X_AXIS_TICK_COUNT)
-        .map(|idx| {
-            let t = fraction(idx, divisions);
-            let x = bounds.x_min + (bounds.x_max - bounds.x_min) * t;
-            (
-                x,
-                format_x_label(x_axis, x, bounds.x_max, idx + 1 == X_AXIS_TICK_COUNT),
-            )
-        })
-        .collect()
-}
-
-fn format_x_label(x_axis: XAxis, x: f64, x_max: f64, is_last: bool) -> String {
-    match x_axis {
-        XAxis::Hidden => String::new(),
-        XAxis::Relative { sample_interval } => {
-            if is_last {
-                return "now".into();
-            }
-            let seconds = ((x_max - x) * sample_interval.as_secs_f64()).round();
-            format_relative_offset(seconds)
-        }
-        XAxis::Epoch => {
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                clippy::as_conversions
-            )]
-            let epoch = x.round() as i64;
-            Timestamp::from_second(epoch).map_or_else(
-                |_| format!("{x:.0}"),
-                |time| time.strftime("%H:%M").to_string(),
-            )
-        }
-    }
-}
-
 fn draw_gradient_column(
     ctx: &mut ratatui::widgets::canvas::Context<'_>,
     x: f64,
@@ -341,16 +262,5 @@ fn draw_gradient_column(
             y2: y * end,
             color: *color,
         });
-    }
-}
-
-fn format_relative_offset(seconds: f64) -> String {
-    let seconds = seconds.max(0.0).round();
-    if seconds < 60.0 {
-        format!("-{seconds:.0}s")
-    } else if seconds < 3_600.0 {
-        format!("-{:.0}m", seconds / 60.0)
-    } else {
-        format!("-{:.0}h", seconds / 3_600.0)
     }
 }

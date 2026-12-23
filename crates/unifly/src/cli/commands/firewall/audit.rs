@@ -108,6 +108,6 @@ pub(super) async fn handle(
         .map(|p| entry(p, &zones))
         .collect();
     let out = output::render_list(&global.output, &entries, row, |e| e.policy.id.to_string());
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }

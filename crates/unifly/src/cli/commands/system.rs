@@ -113,7 +113,7 @@ pub async fn handle(
             let out = output::render_single(&global.output, &info, system_info_detail, |i| {
                 i.version.clone()
             });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -125,7 +125,7 @@ pub async fn handle(
                 |h| health_row(h, &p),
                 |h| h.subsystem.clone(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -133,7 +133,7 @@ pub async fn handle(
             let info = controller.get_sysinfo().await?;
             let out =
                 output::render_single(&global.output, &info, sysinfo_detail, |_| "sysinfo".into());
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -216,7 +216,7 @@ async fn handle_backup(
                         .to_owned()
                 },
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 

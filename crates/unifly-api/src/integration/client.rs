@@ -39,6 +39,60 @@ struct ErrorResponse {
     code: Option<String>,
 }
 
+/// What of an answer says no. The fields are loose, so that nothing beside
+/// a refusal can hide it.
+#[derive(serde::Deserialize)]
+struct Refusal {
+    error: Option<serde_json::Value>,
+    message: Option<serde_json::Value>,
+    #[serde(rename = "statusCode")]
+    status_code: Option<serde_json::Value>,
+    #[serde(rename = "statusName")]
+    status_name: Option<serde_json::Value>,
+}
+
+/// The refusal in an answer that has a success status: the API's own error,
+/// or the `{"error":{"code":N,"message":"..."}}` UniFi OS puts around some.
+fn refusal(body: &str) -> Option<Error> {
+    // Serde would read an array as the struct too, field by field.
+    if !body.trim_start().starts_with('{') {
+        return None;
+    }
+    let answer: Refusal = serde_json::from_str(body).ok()?;
+    let wrapped = answer.error.filter(serde_json::Value::is_object);
+    let (status, message) = if let Some(error) = &wrapped {
+        (
+            error.get("statusCode").or_else(|| error.get("code")),
+            error.get("message"),
+        )
+    } else {
+        (answer.status_code.as_ref(), answer.message.as_ref())
+    };
+    let status = status
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|status| u16::try_from(status).ok());
+    // The status is optional in the API's own error, its name is not a
+    // field of anything else.
+    let named = answer.status_name.is_some() && message.is_some();
+    if wrapped.is_none() && status.map_or(!named, |status| status < 400) {
+        return None;
+    }
+    Some(Error::Integration {
+        status: status.unwrap_or(200),
+        message: message
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("the controller refused the request")
+            .to_owned(),
+        code: None,
+    })
+}
+
+/// The names of query parameters, for the log. A filter can hold a voucher
+/// code or an address.
+fn names<'a>(params: &'a [(&str, String)]) -> Vec<&'a str> {
+    params.iter().map(|(name, _)| *name).collect()
+}
+
 // ── Client ───────────────────────────────────────────────────────────
 
 /// Async client for the UniFi Integration API.
@@ -197,7 +251,7 @@ impl IntegrationClient {
         params: &[(&str, String)],
     ) -> Result<T, Error> {
         let url = self.url(path);
-        debug!("GET {url} params={params:?}");
+        debug!("GET {url} params={:?}", names(params));
 
         let resp = self.send(self.http.get(url).query(params)).await?;
         self.handle_response(resp).await
@@ -273,7 +327,7 @@ impl IntegrationClient {
         params: &[(&str, String)],
     ) -> Result<T, Error> {
         let url = self.url(path);
-        debug!("DELETE {url} params={params:?}");
+        debug!("DELETE {url} params={:?}", names(params));
 
         let resp = self.send(self.http.delete(url).query(params)).await?;
         self.handle_response(resp).await
@@ -285,30 +339,29 @@ impl IntegrationClient {
         &self,
         resp: reqwest::Response,
     ) -> Result<T, Error> {
-        let status = resp.status();
-        if status.is_success() {
-            let body = resp
-                .text()
-                .await
-                .map_err(|error| Error::from_transport(error, self.timeout))?;
-            serde_json::from_str(&body).map_err(|e| {
-                let preview = body_preview(body.as_bytes());
-                Error::Deserialization {
-                    message: format!("{e} (body preview: {preview:?})"),
-                    body,
-                }
-            })
-        } else {
-            Err(self.parse_error(status, resp).await)
-        }
+        let body = self.accepted_body(resp).await?;
+        serde_json::from_str(&body).map_err(|error| Error::undecodable(&error, body.as_bytes()))
     }
 
-    async fn handle_empty(&self, resp: reqwest::Response) -> Result<(), Error> {
+    /// The body of an answer that does not refuse, however it says so.
+    async fn accepted_body(&self, resp: reqwest::Response) -> Result<String, Error> {
         let status = resp.status();
-        if status.is_success() {
-            Ok(())
-        } else {
-            Err(self.parse_error(status, resp).await)
+        if !status.is_success() {
+            return Err(self.parse_error(status, resp).await);
+        }
+        let body = resp
+            .text()
+            .await
+            .map_err(|error| Error::from_transport(error, self.timeout))?;
+        refusal(&body).map_or(Ok(body), Err)
+    }
+
+    /// For a call whose answer holds nothing but whether it was refused. One
+    /// that breaks off after a success status is a success.
+    async fn handle_empty(&self, resp: reqwest::Response) -> Result<(), Error> {
+        match self.accepted_body(resp).await {
+            Err(Error::Transport(_) | Error::Timeout { .. }) | Ok(_) => Ok(()),
+            Err(error) => Err(error),
         }
     }
 
@@ -352,7 +405,7 @@ impl IntegrationClient {
                 message: if raw.is_empty() {
                     status.to_string()
                 } else {
-                    raw
+                    body_preview(raw.as_bytes())
                 },
                 code: None,
             }
@@ -409,7 +462,7 @@ impl IntegrationClient {
                         page.count,
                         page.total_count
                     ),
-                    body: String::new(),
+                    body: String::new().into(),
                 });
             }
             // Pagination must advance by the number of items the server

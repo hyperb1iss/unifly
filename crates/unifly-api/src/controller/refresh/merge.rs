@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
-use crate::model::{Client, Device, MacAddress};
+use crate::model::{Client, ClientType, Device, EntityId, MacAddress, WirelessInfo};
 use crate::session::models::{SessionClientEntry, SessionDevice, SessionUserEntry};
 
-use crate::convert::{parse_ipv6_list, parse_wan_ipv6};
+use crate::convert::{parse_ipv6_list, parse_wan_ipv6, station_rate, station_totals};
 
 pub(super) fn merge_session_clients(
     clients: &mut [Client],
+    devices: &[Device],
     session_clients: &[SessionClientEntry],
     session_users: &[SessionUserEntry],
 ) {
@@ -32,6 +33,8 @@ pub(super) fn merge_session_clients(
         .filter_map(|user| Some((MacAddress::try_new(&user.mac).ok()?, user)))
         .collect();
 
+    let device_macs = device_macs(devices);
+
     for client in &mut *clients {
         // An Integration record without a MAC uses a UUID as its key. Only
         // those records can use an address, and only for a unique station.
@@ -43,7 +46,8 @@ pub(super) fn merge_session_clients(
             (station, user)
         };
         if let Some(station) = station {
-            merge_station_fields(client, station);
+            let uplink = uplink(client, &device_macs);
+            merge_station_fields(client, station, uplink);
         }
         if let Some(user) = user {
             client.use_fixedip = user.use_fixedip.unwrap_or(false);
@@ -107,16 +111,40 @@ pub(super) fn merge_session_devices(devices: &mut [Device], session_devices: &[S
     }
 }
 
-fn merge_station_fields(client: &mut Client, session_client: &SessionClientEntry) {
-    if client.tx_bytes.is_none() {
-        client.tx_bytes = session_client
-            .tx_bytes
-            .and_then(|bytes| u64::try_from(bytes).ok());
-    }
-    if client.rx_bytes.is_none() {
-        client.rx_bytes = session_client
-            .rx_bytes
-            .and_then(|bytes| u64::try_from(bytes).ok());
+pub(super) fn device_macs(devices: &[Device]) -> HashMap<&EntityId, &MacAddress> {
+    devices
+        .iter()
+        .map(|device| (&device.id, &device.mac))
+        .collect()
+}
+
+/// The device Integration has `client` on, where the device list has it.
+pub(super) fn uplink<'a>(
+    client: &Client,
+    device_macs: &HashMap<&EntityId, &'a MacAddress>,
+) -> Option<&'a MacAddress> {
+    device_macs.get(client.uplink_device_id.as_ref()?).copied()
+}
+
+/// Whether a port or radio reading taken on `reader` is about the link
+/// through `uplink`. The two APIs can disagree while a client moves, and
+/// then the reading is one of a device the client is not on.
+pub(super) fn is_of_link(uplink: Option<&MacAddress>, reader: Option<&MacAddress>) -> bool {
+    uplink.is_none_or(|uplink| reader == Some(uplink))
+}
+
+/// Fill what Integration leaves out of `client` from its station record.
+/// `uplink` is the device Integration has it on.
+fn merge_station_fields(
+    client: &mut Client,
+    session_client: &SessionClientEntry,
+    uplink: Option<&MacAddress>,
+) {
+    let (tx_bytes, rx_bytes) = station_totals(session_client);
+    client.tx_bytes = client.tx_bytes.or(tx_bytes);
+    client.rx_bytes = client.rx_bytes.or(rx_bytes);
+    if client.bandwidth.is_none() {
+        client.bandwidth = station_rate(session_client);
     }
     if client.hostname.is_none() {
         client.hostname.clone_from(&session_client.hostname);
@@ -135,21 +163,46 @@ fn merge_station_fields(client: &mut Client, session_client: &SessionClientEntry
             .clone()
             .filter(|name| !name.is_empty());
     }
-    if client.wireless.is_none() {
-        let session_client: Client = Client::from((*session_client).clone());
-        client.wireless = session_client.wireless;
-    }
     let session_is_wired = session_client.is_wired.unwrap_or(false);
-    if client.uplink_device_mac.is_none() {
-        let uplink = if session_is_wired {
-            session_client.sw_mac.as_deref()
-        } else {
-            session_client.ap_mac.as_deref()
-        };
-        client.uplink_device_mac = uplink.map(MacAddress::new);
+    let station_uplink = if session_is_wired {
+        session_client.sw_mac.as_deref()
+    } else {
+        session_client.ap_mac.as_deref()
     }
-    if client.switch_port.is_none() && session_is_wired {
+    .map(MacAddress::new);
+    let of_link = is_of_link(uplink, station_uplink.as_ref());
+    if client.wireless.is_none() {
+        client.wireless = if of_link || station_uplink.is_none() {
+            Client::from((*session_client).clone()).wireless
+        } else {
+            // A client that roams stays on its SSID. All else here was
+            // measured on the AP it left.
+            session_client
+                .essid
+                .clone()
+                .filter(|_| client.client_type == ClientType::Wireless)
+                .map(only_ssid)
+        };
+    }
+    if client.switch_port.is_none() && session_is_wired && of_link {
         client.switch_port = session_client.sw_port.and_then(|p| u32::try_from(p).ok());
+    }
+    if client.uplink_device_mac.is_none() {
+        client.uplink_device_mac = uplink.cloned().or(station_uplink);
+    }
+}
+
+fn only_ssid(ssid: String) -> WirelessInfo {
+    WirelessInfo {
+        ssid: Some(ssid),
+        bssid: None,
+        channel: None,
+        frequency_ghz: None,
+        signal_dbm: None,
+        noise_dbm: None,
+        satisfaction: None,
+        tx_rate_kbps: None,
+        rx_rate_kbps: None,
     }
 }
 

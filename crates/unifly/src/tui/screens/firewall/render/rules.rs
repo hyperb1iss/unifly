@@ -3,78 +3,48 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
-use ratatui::widgets::{Cell, Row, Table};
-use unifly_api::model::{AclAction, AclRuleType, NatPolicy};
+use ratatui::text::Line;
+use unifly_api::model::{AclAction, AclRuleType};
 
-use super::{enabled_cell, header_row, name_style, position_label, row_style};
+use super::{enabled_cell, position_cell};
 use crate::tui::screens::firewall::FirewallScreen;
-use crate::tui::table::{Column, plan_columns};
+use crate::tui::table::{Sheet, known, marker};
 use crate::tui::theme;
 use crate::tui::widgets::detail_grid::NONE;
 
 impl FirewallScreen {
     pub(super) fn render_acl_rules(&self, frame: &mut Frame, area: Rect) {
-        let selected_idx = self.acl_table.selected().unwrap_or(0);
-        let cells: Vec<[String; 6]> = self
-            .acl_rules
-            .iter()
-            .enumerate()
-            .map(|(index, rule)| {
-                [
-                    position_label(index == selected_idx, index + 1),
-                    rule.name.clone(),
-                    acl_type_label(rule.rule_type).to_owned(),
-                    format!("{:?}", rule.action),
-                    rule.source_summary.clone().unwrap_or_else(|| NONE.into()),
-                    rule.destination_summary
-                        .clone()
-                        .unwrap_or_else(|| NONE.into()),
-                ]
+        let selected = self.acl_table.selected().unwrap_or(0);
+        let rules = &self.acl_rules;
+        let len = rules.len();
+        let mut sheet = Sheet::new(len, Some(selected));
+        lead_columns(&mut sheet, len, selected, |row| {
+            (rules[row].enabled, rules[row].name.clone())
+        });
+        sheet.column("Type", |row| acl_type_label(rules[row].rule_type));
+        sheet.column("Action", |row| {
+            let (label, color) = match rules[row].action {
+                AclAction::Allow => ("Allow", theme::success()),
+                AclAction::Block => ("Block", theme::error()),
+            };
+            Line::styled(label, Style::default().fg(color))
+        });
+        sheet
+            .column("Source", |row| known(rules[row].source_summary.clone()))
+            .max(48)
+            .shrink_to(8);
+        sheet
+            .column("Destination", |row| {
+                known(rules[row].destination_summary.clone())
             })
-            .collect();
+            .max(48)
+            .shrink_to(11);
+        sheet
+            .column("Scope", |row| rules[row].scope_summary())
+            .max(48)
+            .rank(1);
 
-        let columns = [
-            Column::fit("#", cells.iter().map(|c| &c[0]), 12).tight(),
-            Column::fixed(2).tight(),
-            Column::fit("Name", cells.iter().map(|c| &c[1]), 40).shrink_to(12),
-            Column::fit("Type", cells.iter().map(|c| &c[2]), 6),
-            Column::fit("Action", cells.iter().map(|c| &c[3]), 6),
-            Column::fit("Source", cells.iter().map(|c| &c[4]), 32).shrink_to(8),
-            Column::fit("Destination", cells.iter().map(|c| &c[5]), 32).shrink_to(11),
-        ];
-        let header = header_row(&["#", "On", "Name", "Type", "Action", "Source", "Destination"]);
-
-        let rows: Vec<Row> = self
-            .acl_rules
-            .iter()
-            .zip(cells)
-            .enumerate()
-            .map(
-                |(index, (rule, [number, name, kind, action, source, destination]))| {
-                    let is_selected = index == selected_idx;
-                    let action_color = match rule.action {
-                        AclAction::Allow => theme::success(),
-                        AclAction::Block => theme::error(),
-                    };
-                    Row::new(vec![
-                        Cell::from(number),
-                        enabled_cell(rule.enabled),
-                        Cell::from(name).style(name_style(is_selected)),
-                        Cell::from(kind),
-                        Cell::from(action).style(Style::default().fg(action_color)),
-                        Cell::from(source),
-                        Cell::from(destination),
-                    ])
-                    .style(row_style(is_selected))
-                },
-            )
-            .collect();
-
-        let len = rows.len();
-        let table = Table::new(rows, plan_columns(&columns, area.width))
-            .header(header)
-            .row_highlight_style(theme::table_selected());
-
+        let table = sheet.lay_out(area.width).into_table();
         let state = self
             .acl_scroll
             .render(frame, table, area, &self.acl_table, len);
@@ -82,58 +52,49 @@ impl FirewallScreen {
     }
 
     pub(super) fn render_nat_policies(&self, frame: &mut Frame, area: Rect) {
-        let selected_idx = self.nat_table.selected().unwrap_or(0);
-        let cells: Vec<[String; 6]> = self
-            .nat_policies
-            .iter()
-            .enumerate()
-            .map(|(index, policy)| {
-                [
-                    position_label(index == selected_idx, index + 1),
-                    policy.name.clone(),
-                    format!("{:?}", policy.nat_type),
-                    policy.protocol.clone().unwrap_or_else(|| NONE.into()),
-                    nat_endpoint(policy.dst_address.as_ref(), policy.dst_port.as_ref()),
-                    nat_endpoint(
-                        policy.translated_address.as_ref(),
-                        policy.translated_port.as_ref(),
-                    ),
-                ]
+        let selected = self.nat_table.selected().unwrap_or(0);
+        let rules = &self.nat_policies;
+        let len = rules.len();
+        let mut sheet = Sheet::new(len, Some(selected));
+        lead_columns(&mut sheet, len, selected, |row| {
+            (rules[row].enabled, rules[row].name.clone())
+        });
+        sheet.column("Type", |row| format!("{:?}", rules[row].nat_type));
+        sheet
+            .column("Protocol", |row| {
+                known(rules[row].protocol.as_ref().map(|name| name.to_uppercase()))
             })
-            .collect();
+            .max(10);
+        sheet
+            .column("Source", |row| {
+                nat_endpoint(
+                    rules[row].src_address.as_ref(),
+                    rules[row].src_port.as_ref(),
+                )
+            })
+            .max(48)
+            .rank(1);
+        sheet
+            .column("Destination", |row| {
+                nat_endpoint(
+                    rules[row].dst_address.as_ref(),
+                    rules[row].dst_port.as_ref(),
+                )
+            })
+            .max(48)
+            .shrink_to(11);
+        sheet
+            .column("Translation", |row| {
+                let translated = nat_endpoint(
+                    rules[row].translated_address.as_ref(),
+                    rules[row].translated_port.as_ref(),
+                );
+                Line::styled(translated, Style::default().fg(theme::accent_tertiary()))
+            })
+            .max(48)
+            .shrink_to(11);
 
-        let columns = [
-            Column::fit("#", cells.iter().map(|c| &c[0]), 12).tight(),
-            Column::fixed(2).tight(),
-            Column::fit("Name", cells.iter().map(|c| &c[1]), 40).shrink_to(12),
-            Column::fit("Type", cells.iter().map(|c| &c[2]), 12),
-            Column::fit("Protocol", cells.iter().map(|c| &c[3]), 10),
-            Column::fit("Destination", cells.iter().map(|c| &c[4]), 48).shrink_to(11),
-            Column::fit("Translation", cells.iter().map(|c| &c[5]), 48).shrink_to(11),
-        ];
-        let header = header_row(&[
-            "#",
-            "On",
-            "Name",
-            "Type",
-            "Protocol",
-            "Destination",
-            "Translation",
-        ]);
-
-        let rows: Vec<Row> = self
-            .nat_policies
-            .iter()
-            .zip(cells)
-            .enumerate()
-            .map(|(index, (policy, cells))| nat_row(index == selected_idx, policy, cells))
-            .collect();
-
-        let len = rows.len();
-        let table = Table::new(rows, plan_columns(&columns, area.width))
-            .header(header)
-            .row_highlight_style(theme::table_selected());
-
+        let table = sheet.lay_out(area.width).into_table();
         let state = self
             .nat_scroll
             .render(frame, table, area, &self.nat_table, len);
@@ -141,18 +102,29 @@ impl FirewallScreen {
     }
 }
 
-fn nat_row(is_selected: bool, policy: &NatPolicy, cells: [String; 6]) -> Row<'static> {
-    let [number, name, kind, protocol, destination, translation] = cells;
-    Row::new(vec![
-        Cell::from(number),
-        enabled_cell(policy.enabled),
-        Cell::from(name).style(name_style(is_selected)),
-        Cell::from(kind),
-        Cell::from(protocol),
-        Cell::from(destination),
-        Cell::from(translation).style(Style::default().fg(theme::accent_tertiary())),
-    ])
-    .style(row_style(is_selected))
+/// The columns every rule table opens with: its place in the evaluation
+/// order, whether it is on, and its name. `rule` gives the last two.
+fn lead_columns<'a>(
+    sheet: &mut Sheet<'a>,
+    len: usize,
+    selected: usize,
+    rule: impl Fn(usize) -> (bool, String) + Copy + 'a,
+) {
+    sheet
+        .column(" #", move |row| {
+            position_cell(marker(row == selected), row + 1, len)
+        })
+        .number()
+        .tight();
+    sheet
+        .column("On", move |row| enabled_cell(rule(row).0))
+        .tight();
+    sheet
+        .column("Name", move |row| {
+            Line::styled(rule(row).1, theme::row_name(row == selected))
+        })
+        .max(40)
+        .shrink_to(12);
 }
 
 /// `address:port` for a NAT match or translation, `*` standing in for a

@@ -25,7 +25,7 @@ impl SessionClient {
             Value::Array(rules) => Ok(rules),
             other => Err(Error::Deserialization {
                 message: "expected a JSON array of NAT rules".into(),
-                body: other.to_string(),
+                body: other.to_string().into(),
             }),
         }
     }

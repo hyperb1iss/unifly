@@ -9,6 +9,7 @@ use std::net::IpAddr;
 
 use super::common::EntityOrigin;
 use super::entity_id::EntityId;
+use crate::session::models::{lenient_i64, lenient_string};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VpnServer {
@@ -40,15 +41,25 @@ pub struct VpnTunnel {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// A tunnel missing from the list of these is down, so a field that comes
+/// in another shape is read or left out, and never costs the record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IpsecSa {
+    #[serde(default, deserialize_with = "lenient_string")]
     pub name: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
     pub remote_ip: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
     pub local_ip: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
     pub state: Option<String>,
+    #[serde(default, deserialize_with = "lenient_i64")]
     pub tx_bytes: Option<i64>,
+    #[serde(default, deserialize_with = "lenient_i64")]
     pub rx_bytes: Option<i64>,
+    #[serde(default, deserialize_with = "lenient_i64")]
     pub uptime: Option<i64>,
+    #[serde(default, deserialize_with = "lenient_string")]
     pub ike_version: Option<String>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -149,6 +160,23 @@ pub struct MagicSiteToSiteVpnConfig {
     pub remote_site_name: Option<String>,
     #[serde(default)]
     pub fields: serde_json::Map<String, Value>,
+}
+
+/// What a site has configured for VPN, and what its controller says of how
+/// each part is doing. A `None` list is one the controller did not answer
+/// for, which is not the same as an empty one.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VpnInventory {
+    pub servers: Vec<RemoteAccessVpnServer>,
+    pub site_to_site: Vec<SiteToSiteVpn>,
+    pub clients: Vec<VpnClientProfile>,
+    /// The remote users of the site's WireGuard servers.
+    pub peers: Option<Vec<WireGuardPeer>>,
+    /// The state of the connections in `clients`, under the same IDs.
+    pub connections: Option<Vec<VpnClientConnection>>,
+    /// The active IPsec security associations behind `site_to_site`.
+    pub ipsec_sas: Option<Vec<IpsecSa>>,
+    pub magic_site_to_site: Option<Vec<MagicSiteToSiteVpnConfig>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

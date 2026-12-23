@@ -20,6 +20,16 @@ pub(crate) fn parse_datetime(raw: Option<&String>) -> Option<Timestamp> {
     raw.and_then(|s| parse_iso(s))
 }
 
+/// A byte rate as a whole number. Some firmware reports fractions of one.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::as_conversions
+)]
+pub(crate) fn whole_rate(rate: f64) -> Option<u64> {
+    (rate.is_finite() && rate >= 0.0).then(|| rate.round() as u64)
+}
+
 /// The IPv6 addresses in each of `values`, where each is one address or an
 /// array of them, possibly with a prefix length. Each address appears once,
 /// widest reach first and otherwise in the order reported.

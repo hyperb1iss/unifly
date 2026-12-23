@@ -80,6 +80,6 @@ pub async fn handle(
                 .unwrap_or_default()
         },
     );
-    output::print_output(&rendered, global.quiet);
+    output::print_output(&rendered, global.quiet)?;
     Ok(())
 }

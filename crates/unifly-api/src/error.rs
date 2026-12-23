@@ -1,12 +1,17 @@
 use std::time::Duration;
 
+use secrecy::SecretString;
 use thiserror::Error;
+
+mod decode;
+
+pub(crate) use decode::{body_preview, from_record};
 
 /// Top-level error type for the `unifly-api` crate.
 ///
 /// Covers every failure mode across all API surfaces:
 /// authentication, transport, Integration API, Session API, WebSocket, and cloud.
-/// `unifly-core` maps these into user-facing diagnostics.
+/// [`CoreError`](crate::CoreError) maps these into user-facing diagnostics.
 #[derive(Debug, Error)]
 pub enum Error {
     // ── Authentication ──────────────────────────────────────────────
@@ -33,7 +38,7 @@ pub enum Error {
     // ── Transport ───────────────────────────────────────────────────
     /// HTTP transport error (connection refused, DNS failure, etc.)
     #[error("HTTP transport error: {0}")]
-    Transport(#[from] reqwest::Error),
+    Transport(#[source] reqwest::Error),
 
     /// URL parsing error.
     #[error("Invalid URL: {0}")]
@@ -84,9 +89,10 @@ pub enum Error {
     WebSocketClosed { code: u16, reason: String },
 
     // ── Data ────────────────────────────────────────────────────────
-    /// JSON deserialization failed, with the raw body for debugging.
+    /// JSON deserialization failed. The message holds no values from the
+    /// answer; `body` is the raw answer, passwords and keys included.
     #[error("Deserialization error: {message}")]
-    Deserialization { message: String, body: String },
+    Deserialization { message: String, body: SecretString },
 
     // ── Platform ────────────────────────────────────────────────────
     /// Operation not supported on this controller platform.
@@ -94,10 +100,15 @@ pub enum Error {
     UnsupportedOperation(&'static str),
 }
 
-/// First ~200 bytes of a response body for error messages, never panicking
-/// on a multi-byte character boundary.
-pub(crate) fn body_preview(body: &[u8]) -> std::borrow::Cow<'_, str> {
-    String::from_utf8_lossy(&body[..body.len().min(200)])
+impl From<reqwest::Error> for Error {
+    /// The URL stays for the message, without its query: a filter can hold a
+    /// voucher code or an address.
+    fn from(mut error: reqwest::Error) -> Self {
+        if let Some(url) = error.url_mut() {
+            url.set_query(None);
+        }
+        Self::Transport(error)
+    }
 }
 
 impl Error {
@@ -112,7 +123,7 @@ impl Error {
                     .as_secs()
                     .saturating_add(u64::from(timeout.subsec_nanos() > 0)),
             },
-            _ => Self::Transport(error),
+            _ => error.into(),
         }
     }
 

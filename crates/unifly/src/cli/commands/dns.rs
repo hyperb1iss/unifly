@@ -40,6 +40,8 @@ struct DnsRow {
     value: String,
     #[tabled(rename = "TTL")]
     ttl: String,
+    #[tabled(rename = "Enabled")]
+    enabled: String,
 }
 
 fn dns_row(d: &Arc<DnsPolicy>, p: &output::Painter) -> DnsRow {
@@ -49,20 +51,22 @@ fn dns_row(d: &Arc<DnsPolicy>, p: &output::Painter) -> DnsRow {
         domain: p.name(&d.domain),
         value: p.ip(&d.value),
         ttl: p.number(&d.ttl_seconds.map(|t| t.to_string()).unwrap_or_default()),
+        enabled: p.enabled(d.enabled),
     }
 }
 
 fn detail(d: &Arc<DnsPolicy>) -> String {
     [
-        format!("ID:     {}", d.id),
-        format!("Type:   {}", d.policy_type),
-        format!("Domain: {}", d.domain),
-        format!("Value:  {}", d.value),
+        format!("ID:      {}", d.id),
+        format!("Type:    {}", d.policy_type),
+        format!("Domain:  {}", d.domain),
+        format!("Value:   {}", d.value),
         format!(
-            "TTL:    {}",
+            "TTL:     {}",
             d.ttl_seconds
                 .map_or_else(|| "-".into(), |t: u32| t.to_string())
         ),
+        format!("Enabled: {}", if d.enabled { "yes" } else { "no" }),
     ]
     .join("\n")
 }
@@ -89,7 +93,7 @@ pub async fn handle(
                 |d| dns_row(d, &p),
                 |d| d.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -97,7 +101,7 @@ pub async fn handle(
             let snap = controller.fetch_dns_policies().await?;
             let d = util::lookup::resolve(snap.as_slice(), &id)?;
             let out = output::render_single(&global.output, d, detail, |d| d.id.to_string());
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -145,7 +149,7 @@ pub async fn handle(
                 let policy = Arc::new(policy);
                 let out =
                     output::render_single(&global.output, &policy, detail, |d| d.id.to_string());
-                output::print_output(&out, global.quiet);
+                output::print_after_write(&out, global.quiet);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }
@@ -155,17 +159,26 @@ pub async fn handle(
             Ok(())
         }
 
-        DnsCommand::Update { id, from_file } => {
-            if from_file.is_none() {
-                return Err(CliError::Validation {
-                    field: "update".into(),
-                    reason: "DNS updates currently require --from-file".into(),
-                });
-            }
+        DnsCommand::Update {
+            id,
+            enabled,
+            domain,
+            value,
+            ttl,
+            priority,
+            from_file,
+        } => {
             let update = if let Some(ref path) = from_file {
                 serde_json::from_value(util::read_json_file(path)?)?
             } else {
-                UpdateDnsPolicyRequest::default()
+                UpdateDnsPolicyRequest {
+                    enabled,
+                    domain,
+                    value,
+                    ttl_seconds: ttl,
+                    priority,
+                    ..UpdateDnsPolicyRequest::default()
+                }
             };
             let eid = EntityId::from(id);
             controller

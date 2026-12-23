@@ -2,7 +2,7 @@ use crate::command::{Command, CommandResult};
 use crate::core_error::CoreError;
 
 use super::super::{
-    CommandContext, build_create_dns_policy_fields, build_update_dns_policy_fields,
+    CommandContext, accepted, build_create_dns_policy_fields, build_update_dns_policy_fields,
     dns_policy_type_name, require_integration, require_uuid,
 };
 
@@ -20,9 +20,9 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
                 enabled: req.enabled,
                 fields,
             };
-            let created = ic.create_dns_policy(&sid, &body).await?;
-            Ok(crate::convert::dns_policy_from_integration(created)
-                .map_or(CommandResult::Ok, CommandResult::DnsPolicy))
+            let created = accepted(ic.create_dns_policy(&sid, &body).await)?
+                .and_then(crate::convert::dns_policy_from_integration);
+            Ok(created.map_or(CommandResult::Ok, CommandResult::DnsPolicy))
         }
         Command::UpdateDnsPolicy { id, update } => {
             let (ic, sid) = require_integration(integration, site_id, "UpdateDnsPolicy")?;

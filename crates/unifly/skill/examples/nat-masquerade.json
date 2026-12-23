@@ -1,7 +1,7 @@
 {
   "name": "Masquerade IoT to WAN",
   "type": "masquerade",
-  "description": "Source NAT for IoT VLAN outbound internet traffic",
+  "interface_id": "REPLACE_WITH_WAN_NAME_OR_ID",
   "enabled": true,
   "protocol": "all",
   "src_address": "10.0.30.0/24"

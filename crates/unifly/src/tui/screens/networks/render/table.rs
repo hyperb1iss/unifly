@@ -1,224 +1,159 @@
-use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
-use ratatui::widgets::{Block, BorderType, Borders, Cell, Row, Table};
+use ratatui::style::Color;
+use ratatui::text::Line;
 
 use unifly_api::Network;
 
 use crate::tui::screens::networks::NetworksScreen;
-use crate::tui::table::{Column, plan_columns};
+use crate::tui::screens::networks::list::Cursor;
+use crate::tui::screens::networks::offer::Offer;
+use crate::tui::screens::networks::usage::{Pool, Usage};
+use crate::tui::table::{Sheet, known};
 use crate::tui::theme;
-use crate::tui::widgets::click::{self, Hint};
-use crate::tui::widgets::detail_grid::{NONE, render_empty, render_panel, split_detail};
 
-use super::detail::{detail_grid, dhcp_label, management_label};
-use super::edit::render_form;
+use super::detail::{detail_grid, dhcp_label, management_label, zone_name};
+use super::{name_cell, stepped_back};
 
-/// Rows the table keeps when the detail panel opens: its header and three
-/// networks.
-const MIN_TABLE_ROWS: u16 = 4;
-
-pub(super) fn render_screen(screen: &NetworksScreen, frame: &mut Frame, area: Rect) {
-    screen.hits.borrow_mut().clear();
-    let count = screen.networks.len();
-    let title = format!(" Networks ({count}) ");
-    let block = Block::default()
-        .title(title)
-        .title_style(theme::title_style())
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(if screen.focused {
-            theme::border_focused()
-        } else {
-            theme::border_default()
-        });
-
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
-    if screen.networks.is_empty() {
-        render_empty(frame, inner, empty_reason(screen));
-    } else {
-        let detail = screen
-            .selected_network()
-            .filter(|_| screen.detail_open)
-            .map(|network| {
-                let lines =
-                    detail_grid(network, &screen.zones).lines(inner.width.saturating_sub(2));
-                (network.name.clone(), lines)
-            });
-        let (table_area, panel) = match &detail {
-            Some((_, lines)) => split_detail(inner, lines.len(), MIN_TABLE_ROWS),
-            None => (inner, Rect::default()),
-        };
-        render_table(screen, frame, table_area);
-        if let Some((name, lines)) = detail {
-            render_panel(frame, panel, &name, lines);
+impl NetworksScreen {
+    pub(in crate::tui::screens::networks) fn networks_empty_reason(&self) -> &'static str {
+        match self.access {
+            None => "Waiting for the controller\u{2026}",
+            Some(access) if !access.integration => {
+                "Networks come from the Integration API, which this profile cannot reach. \
+                 Add an API key to it to see them."
+            }
+            Some(_) => "No networks on this site. Press c to create one.",
         }
     }
 
-    if let Some(form) = screen.form.as_ref() {
-        render_form(frame, area, form, &mut screen.hits.borrow_mut());
-    }
-}
-
-/// Why the table has nothing in it.
-fn empty_reason(screen: &NetworksScreen) -> &'static str {
-    match screen.access {
-        None => "Waiting for the controller\u{2026}",
-        Some(access) if !access.integration => {
-            "Networks come from the Integration API, which this profile cannot reach. \
-             Add an API key to it to see them."
+    /// What the keys do for the selected network. Creating one needs the
+    /// Integration API, and the default network cannot be deleted.
+    pub(in crate::tui::screens::networks) fn network_offers(&self) -> Vec<Offer> {
+        let mut offers = Vec::new();
+        let network = self.selected_network();
+        if network.is_some() {
+            offers.push(Offer::letter(1, "e", "edit", "Edit the network"));
         }
-        Some(_) => "No networks on this site. Press c to create one.",
-    }
-}
-
-/// What the status bar offers: the actions that work on the selected
-/// network. Nothing acts on a network when there is none, creating one
-/// needs the Integration API, and the default network cannot be deleted.
-/// The form has the keyboard while it is open and shows its own keys.
-pub(in crate::tui::screens::networks) fn status_hints(screen: &NetworksScreen) -> Vec<(u8, Hint)> {
-    if screen.form.is_some() {
-        return Vec::new();
-    }
-    let create = (2, Hint::button("c", "new", click::char_key('c')));
-    let Some(network) = screen.selected_network() else {
-        let can_create = screen.access.is_some_and(|access| access.integration);
-        return if can_create { vec![create] } else { Vec::new() };
-    };
-    let mut hints = Vec::new();
-    if !screen.detail_open {
-        hints.push((0, Hint::button("Enter", "detail", KeyCode::Enter)));
-    }
-    hints.push((1, Hint::button("e", "edit", click::char_key('e'))));
-    hints.push(create);
-    if !network.is_default {
-        hints.push((3, Hint::button("D", "delete", click::char_key('D'))));
-    }
-    if screen.detail_open {
-        hints.push((0, Hint::button("Esc", "close", KeyCode::Esc)));
-    }
-    hints
-}
-
-fn render_table(screen: &NetworksScreen, frame: &mut Frame, area: Rect) {
-    let selected_idx = screen.selected_index();
-    let cells: Vec<NetworkCells> = screen
-        .networks
-        .iter()
-        .map(|n| NetworkCells::new(n))
-        .collect();
-    let columns = [
-        Column::fit("Name", cells.iter().map(|c| &c.name), 32)
-            .pad(1)
-            .shrink_to(9),
-        Column::fit("VLAN", cells.iter().map(|c| &c.vlan), 6),
-        Column::fit("Gateway", cells.iter().map(|c| &c.gateway), 39).shrink_to(15),
-        Column::fit("Subnet", cells.iter().map(|c| &c.subnet), 43).shrink_to(18),
-        Column::fit("DHCP", cells.iter().map(|c| c.dhcp), 4),
-        Column::fit("Type", cells.iter().map(|c| c.management), 12),
-        Column::fit("IPv6", cells.iter().map(|c| &c.ipv6), 18),
-    ];
-    let header = Row::new(
-        ["Name", "VLAN", "Gateway", "Subnet", "DHCP", "Type", "IPv6"]
-            .into_iter()
-            .map(|label| Cell::from(label).style(theme::table_header())),
-    );
-    let rows: Vec<Row> = cells
-        .into_iter()
-        .enumerate()
-        .map(|(index, cells)| render_table_row(index == selected_idx, cells))
-        .collect();
-
-    let len = rows.len();
-    let table = Table::new(rows, plan_columns(&columns, area.width))
-        .header(header)
-        .row_highlight_style(theme::table_selected());
-
-    let state = screen
-        .table_scroll
-        .render(frame, table, area, &screen.table_state, len);
-    screen.hits.borrow_mut().push_table_rows(area, &state, len);
-}
-
-/// One network's table cells as text, measured once for column sizing and
-/// then styled into a row.
-struct NetworkCells {
-    name: String,
-    enabled: bool,
-    vlan: String,
-    gateway: String,
-    subnet: String,
-    dhcp: &'static str,
-    management: &'static str,
-    ipv6: String,
-}
-
-impl NetworkCells {
-    fn new(network: &Network) -> Self {
-        Self {
-            name: network.name.clone(),
-            enabled: network.enabled,
-            vlan: network
-                .vlan_id
-                .map_or_else(|| NONE.into(), |value| value.to_string()),
-            gateway: network
-                .gateway_ip
-                .map_or_else(|| NONE.into(), |ip| ip.to_string()),
-            subnet: network.subnet.clone().unwrap_or_else(|| NONE.into()),
-            dhcp: dhcp_label(network),
-            management: management_label(network.management),
-            ipv6: if network.ipv6_enabled {
-                network
-                    .ipv6_mode
-                    .as_ref()
-                    .map_or_else(|| "On".into(), ToString::to_string)
-            } else {
-                "Off".into()
-            },
+        let can_create =
+            !self.networks.all().is_empty() || self.access.is_some_and(|access| access.integration);
+        if can_create {
+            offers.push(Offer::letter(2, "c", "new", "Create a network"));
         }
+        if network.is_some_and(|network| !network.is_default) {
+            offers.push(Offer::letter(3, "D", "delete", "Delete the network"));
+        }
+        offers
+    }
+
+    pub(in crate::tui::screens::networks) fn network_detail(
+        &self,
+        network: &Network,
+        width: u16,
+    ) -> (String, Vec<Line<'static>>) {
+        let grid = detail_grid(network, &self.zones, self.usage_of(network));
+        (network.name.clone(), grid.lines(width))
+    }
+
+    pub(in crate::tui::screens::networks) fn render_network_table(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+    ) {
+        let rows = self.networks.rows();
+        let selected = self.networks.selected_index();
+        // A network that is switched off carries no traffic, so its row
+        // steps back.
+        let cell = |index: usize, line: Line<'static>| stepped_back(rows[index].enabled, line);
+        let address = |text: String| Line::styled(text, theme::accent_tertiary());
+
+        let mut sheet = Sheet::new(rows.len(), Some(selected));
+        sheet
+            .column(" Name", |index| {
+                let network = &rows[index];
+                name_cell(index == selected, network.enabled, network.name.as_str())
+            })
+            .max(33)
+            .shrink_to(10);
+        sheet
+            .column("VLAN", |index| {
+                cell(index, known(rows[index].vlan_id.map(|id| id.to_string())))
+            })
+            .number();
+        sheet
+            .column("Clients", |index| {
+                let clients = self.usage_of(&rows[index]).map(|usage| usage.clients);
+                cell(index, known(clients.map(|count| count.to_string())))
+            })
+            .number();
+        sheet
+            .column("Subnet", |index| {
+                cell(index, known(rows[index].subnet.clone().map(address)))
+            })
+            .max(43)
+            .shrink_to(18);
+        sheet
+            .column("Gateway", |index| {
+                let gateway = rows[index].gateway_ip.map(|ip| address(ip.to_string()));
+                cell(index, known(gateway))
+            })
+            .rank(3);
+        sheet.column("DHCP", |index| cell(index, dhcp_label(&rows[index]).into()));
+        sheet
+            .column("Pool", |index| {
+                let pool = self.usage_of(&rows[index]).and_then(|usage| usage.pool);
+                cell(index, known(pool.map(pool_cell)))
+            })
+            .rank(2)
+            .number();
+        sheet
+            .column("IPv6", |index| cell(index, ipv6_label(&rows[index]).into()))
+            .rank(1);
+        sheet
+            .column("Zone", |index| {
+                let zone = zone_name(&rows[index], &self.zones).map(str::to_owned);
+                cell(index, known(zone))
+            })
+            .max(20)
+            .rank(4);
+        sheet
+            .column("Type", |index| {
+                cell(index, management_label(rows[index].management).into())
+            })
+            .rank(5);
+        self.draw_sheet(frame, area, &self.networks, sheet);
+    }
+
+    /// How much a network is used, once the clients are known.
+    fn usage_of(&self, network: &Network) -> Option<&Usage> {
+        self.usage.as_ref()?.get(&network.id)
     }
 }
 
-fn render_table_row(is_selected: bool, cells: NetworkCells) -> Row<'static> {
-    let prefix = if is_selected { "▸" } else { " " };
-    // A network that is switched off carries no traffic, so its row steps
-    // back.
-    let color = |color| {
-        if cells.enabled {
-            color
-        } else {
-            theme::text_muted()
-        }
-    };
-    let name_style = Style::default()
-        .fg(color(theme::accent_secondary()))
-        .add_modifier(if is_selected {
-            Modifier::BOLD
-        } else {
-            Modifier::empty()
-        });
-    let address = Style::default().fg(color(theme::accent_tertiary()));
-    let row_style = if is_selected {
-        theme::table_selected()
-    } else if cells.enabled {
-        theme::table_row()
-    } else {
-        Style::default().fg(theme::text_muted())
-    };
+/// The share of a pool the clients online hold, as a color: a nearly full
+/// one soon has no address for the next client.
+pub(super) fn pool_color(pool: Pool) -> Option<Color> {
+    match pool.percent() {
+        95.. => Some(theme::error()),
+        80.. => Some(theme::warning()),
+        _ => None,
+    }
+}
 
-    Row::new(vec![
-        Cell::from(format!("{prefix}{}", cells.name)).style(name_style),
-        Cell::from(cells.vlan),
-        Cell::from(cells.gateway).style(address),
-        Cell::from(cells.subnet).style(address),
-        Cell::from(cells.dhcp),
-        Cell::from(cells.management),
-        Cell::from(cells.ipv6),
-    ])
-    .style(row_style)
+fn pool_cell(pool: Pool) -> Line<'static> {
+    let text = format!("{}/{}", pool.held, pool.size);
+    match pool_color(pool) {
+        Some(color) => Line::styled(text, color),
+        None => text.into(),
+    }
+}
+
+fn ipv6_label(network: &Network) -> String {
+    if !network.ipv6_enabled {
+        return "Off".into();
+    }
+    let mode = network.ipv6_mode.as_ref();
+    mode.map_or_else(|| "On".into(), ToString::to_string)
 }
 
 #[cfg(test)]
@@ -249,6 +184,27 @@ mod tests {
         )
     }
 
+    /// Until the clients arrive nobody knows how many a network has.
+    #[test]
+    fn client_counts_show_once_the_clients_are_known() {
+        let mut screen = NetworksScreen::new();
+        let lan = network("Studio Floor", 10, None);
+        screen.apply_action(&Action::NetworksUpdated(Arc::new(vec![lan])));
+        let row = |screen: &NetworksScreen| {
+            let lines = render_lines(110, 6, |frame, area| screen.render_screen(frame, area));
+            let row = lines.into_iter().find(|line| line.contains("Studio Floor"));
+            let cells: Vec<String> = row
+                .iter()
+                .flat_map(|row| row.split_whitespace())
+                .map(ToOwned::to_owned)
+                .collect();
+            cells
+        };
+        assert_eq!(row(&screen)[2..4], ["10", "\u{2500}"], "{:?}", row(&screen));
+        screen.apply_action(&Action::ClientsUpdated(Arc::default()));
+        assert_eq!(row(&screen)[2..4], ["10", "0"], "{:?}", row(&screen));
+    }
+
     #[test]
     fn ipv6_mode_and_subnets_render_whole_at_80_columns() {
         let mut screen = NetworksScreen::new();
@@ -258,12 +214,7 @@ mod tests {
         ])));
 
         let text = render_lines(80, 8, |frame, area| screen.render_screen(frame, area)).join("\n");
-        for expected in [
-            "Studio Floor",
-            "10.40.140.0/24",
-            "10.40.140.1",
-            "Prefix Delegation",
-        ] {
+        for expected in ["Studio Floor", "10.40.140.0/24", "Prefix Delegation"] {
             assert!(text.contains(expected), "missing {expected:?}:\n{text}");
         }
     }

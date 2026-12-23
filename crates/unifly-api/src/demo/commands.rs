@@ -2,12 +2,14 @@
 //
 // Device, port, and client actions succeed against the simulation and
 // emit the event a real controller would, and so do the network and
-// firewall edits in `config.rs`, edits to an SSID's name, enabled state,
-// and visibility, and deleting an SSID. An access point can be removed
-// from the site and adopted again. Anything else that would need a real
-// controller to mean something (removing a gateway or switch, other WiFi
-// and VPN CRUD, site admin) is refused with a clear error instead of
-// pretending.
+// firewall edits in `config.rs`, the DNS records in `services.rs`, the
+// hotspot vouchers in `vouchers.rs`, edits to an SSID's name, enabled
+// state, and visibility, deleting an SSID, and restarting a VPN client
+// connection.
+// An access point can be removed from the site and adopted again. Anything
+// else that would need a real controller to mean something (removing a
+// gateway or switch, other WiFi and VPN CRUD, site admin) is refused with
+// a clear error instead of pretending.
 
 use jiff::{SignedDuration, Timestamp};
 
@@ -42,7 +44,7 @@ const KICK_RETURN_TICKS: u64 = 6;
 const CAMERA_REVIVE_TICKS: u64 = 8;
 
 /// The variant name of a command, for error messages.
-fn command_name(command: &Command) -> String {
+pub(super) fn command_name(command: &Command) -> String {
     let debug = format!("{command:?}");
     debug
         .split(|ch: char| !ch.is_alphanumeric())
@@ -67,11 +69,11 @@ fn wifi_not_found(id: &EntityId) -> CoreError {
     }
 }
 
-fn unavailable(operation: &str) -> CoreError {
+pub(super) fn unavailable(operation: &str) -> CoreError {
     CoreError::Unsupported {
         operation: format!("{operation} in demo mode"),
         required: "a real controller; the demo fleet simulates device and client actions \
-                   and network and firewall edits"
+                   and network, DNS, voucher, and firewall edits"
             .into(),
     }
 }
@@ -176,7 +178,10 @@ impl Simulation {
             Command::DeleteWifiBroadcast { id, .. } => self.delete_wifi(&id, now, &mut delta)?,
             Command::ArchiveAlarm { id } => self.archive_alarm(&id)?,
             Command::ArchiveAllAlarms => self.archive_all_alarms(),
-            other => return Err(unavailable(&command_name(&other))),
+            other => {
+                let result = self.apply_service_command(other, now, &mut delta)?;
+                return Ok((result, delta));
+            }
         }
         Ok((CommandResult::Ok, delta))
     }

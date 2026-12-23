@@ -3,72 +3,25 @@
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use jiff::tz::TimeZone;
+use jiff::{Timestamp, tz::TimeZone};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use unifly_api::Command;
 use unifly_api::model::Alarm;
+use unifly_api::{Command, EntityId};
 
-use super::render::{category_label, clip, severity_color, severity_label};
+use super::detail::age;
+use super::render::{
+    category_label, clip, message_style, severity_color, severity_label, severity_mark,
+};
 use super::{EventsScreen, View};
 use crate::tui::action::{Action, ConfirmRequest, Notice, Notification};
+use crate::tui::table::{Sheet, marker};
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Click, Hint};
-
-/// Columns of the list's time, severity, and category cells.
-const TIME_COLUMNS: usize = 16;
-const SEVERITY_COLUMNS: usize = 10;
-const CATEGORY_COLUMNS: usize = 10;
-
-/// The list's columns for one frame.
-struct Columns {
-    /// Zero on a screen too narrow for the category beside every message
-    /// it shows whole: an alarm cut short says less than one without its
-    /// category.
-    category: usize,
-    message: usize,
-}
-
-impl Columns {
-    fn plan(shown: &[&Alarm], width: u16) -> Self {
-        let longest = shown
-            .iter()
-            .map(|alarm| Span::raw(alarm.message.as_str()).width())
-            .max()
-            .unwrap_or(0);
-        let room = usize::from(width).saturating_sub(2 + TIME_COLUMNS + SEVERITY_COLUMNS);
-        let category = if longest + CATEGORY_COLUMNS <= room {
-            CATEGORY_COLUMNS
-        } else {
-            0
-        };
-        Self {
-            category,
-            message: room - category,
-        }
-    }
-
-    /// One row: the cursor marker, then the time, severity, category,
-    /// and message cells in their styles. With `fill` the message cell
-    /// runs to the edge, which a selected row's highlight needs.
-    fn line(&self, cells: [&str; 5], styles: [Style; 4], fill: bool) -> Line<'static> {
-        let [marker, time, severity, category, message] = cells;
-        let category_columns = self.category;
-        let category = if category_columns == 0 { "" } else { category };
-        let message = clip(message, self.message);
-        let message_columns = if fill { self.message } else { 0 };
-        Line::from(vec![
-            Span::styled(format!("{marker}{time:<TIME_COLUMNS$}"), styles[0]),
-            Span::styled(format!("{severity:<SEVERITY_COLUMNS$}"), styles[1]),
-            Span::styled(format!("{category:<category_columns$}"), styles[2]),
-            Span::styled(format!("{message:<message_columns$}"), styles[3]),
-        ])
-    }
-}
 
 /// The alarms the controller last reported, and the cursor over the
 /// unarchived ones.
@@ -133,6 +86,19 @@ impl EventsScreen {
         self.reload_alarms()
     }
 
+    /// Open the Alarms view with the cursor on `alarm`, or on the newest
+    /// when it is not given or no longer listed.
+    pub(super) fn show_alarms(&mut self, alarm: Option<&EntityId>) -> Action {
+        self.view = View::Alarms;
+        self.alarms.cursor = alarm
+            .and_then(|id| {
+                let active = self.alarms.active();
+                active.iter().position(|listed| listed.id == *id)
+            })
+            .unwrap_or(0);
+        self.reload_alarms()
+    }
+
     fn reload_alarms(&mut self) -> Action {
         if !self.access.is_some_and(|access| access.session) {
             return Action::Invalidate;
@@ -162,9 +128,12 @@ impl EventsScreen {
     }
 
     /// Ask before archiving the alarm under the cursor.
+    pub(super) fn selected_alarm(&self) -> Option<&Alarm> {
+        self.alarms.active().get(self.alarms.cursor).copied()
+    }
+
     fn archive_selected(&self) -> Option<Action> {
-        let active = self.alarms.active();
-        let alarm = active.get(self.alarms.cursor)?;
+        let alarm = self.selected_alarm()?;
         Some(Action::ShowConfirm(
             ConfirmRequest::new(
                 "Archive this alarm?",
@@ -309,47 +278,44 @@ impl EventsScreen {
             .min(active.len().saturating_sub(rows));
         self.top.set(first);
         let shown = &active[first..active.len().min(first + rows)];
-        let columns = Columns::plan(shown, area.width);
 
-        let mut lines = vec![columns.line(
-            ["  ", "Time", "Severity", "Category", "Message"],
-            [theme::table_header(); 4],
-            false,
-        )];
-        let mut hits = self.hits.borrow_mut();
         let timezone = TimeZone::system();
-        for (row, alarm) in (first..).zip(shown) {
-            let selected = row == cursor;
-            let time = timezone
-                .to_datetime(alarm.timestamp)
-                .strftime("%m-%d %H:%M:%S")
-                .to_string();
-            let severity = Style::default().fg(severity_color(alarm.severity));
-            let line = columns.line(
-                [
-                    if selected { "\u{25B8} " } else { "  " },
-                    &time,
-                    severity_label(alarm.severity),
-                    category_label(alarm.category),
-                    &alarm.message,
-                ],
-                [
-                    Style::default().fg(theme::warning()),
-                    severity,
-                    Style::default().fg(theme::text_secondary()),
-                    severity,
-                ],
-                selected,
-            );
-            lines.push(if selected {
-                line.style(theme::table_selected())
-            } else {
-                line
-            });
-            hits.push(click::paragraph_row(area, lines.len() - 1), Click::Row(row));
+        let now = Timestamp::now();
+        let color = |row: usize| Style::default().fg(severity_color(shown[row].severity));
+        let mut sheet = Sheet::new(shown.len(), Some(cursor - first));
+        sheet.column("   Time", |row| {
+            let time = timezone.to_datetime(shown[row].timestamp);
+            Line::from(vec![
+                marker(first + row == cursor),
+                Span::styled(severity_mark(shown[row].severity), color(row)),
+                Span::raw(time.strftime(" %m-%d %H:%M:%S").to_string()),
+            ])
+        });
+        sheet
+            .column("Age", |row| {
+                age(now.duration_since(shown[row].timestamp).as_secs())
+            })
+            .rank(2);
+        sheet.column("Severity", |row| {
+            Line::styled(severity_label(shown[row].severity), color(row))
+        });
+        // An alarm cut short says less than one without its category.
+        sheet
+            .column("Category", |row| category_label(shown[row].category))
+            .rank(1);
+        sheet
+            .column("Message", |row| {
+                let alarm = shown[row];
+                Line::styled(alarm.message.clone(), message_style(alarm.severity))
+            })
+            .shrink_to(10);
+        frame.render_widget(sheet.lay_out(area.width).into_table(), area);
+
+        let mut hits = self.hits.borrow_mut();
+        for line in 1..=shown.len() {
+            let row = first + line - 1;
+            hits.push(click::paragraph_row(area, line), Click::Row(row));
         }
-        drop(hits);
-        frame.render_widget(Paragraph::new(lines), area);
     }
 
     /// What the status bar offers: with no active alarm there is nothing

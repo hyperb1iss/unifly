@@ -31,7 +31,8 @@ pub use policy::{
     IpAddressItem, Ipv6IidFilter, MacAddressFilter, NatPolicyCreateUpdate, NatPolicyResponse,
     NetworkFilter, PortFilter, PortItem, RegionFilter, SiteToSiteVpnTunnelFilter,
     SourceTrafficFilter, TrafficMatchingListCreateUpdate, TrafficMatchingListResponse,
-    VoucherCreateRequest, VoucherDeletionResults, VoucherResponse, VpnServerFilter,
+    VoucherCreateRequest, VoucherCreationResult, VoucherDeletionResults, VoucherResponse,
+    VpnServerFilter,
 };
 pub use reference::{
     CountryResponse, DpiApplicationResponse, DpiCategoryResponse, RadiusProfileResponse,

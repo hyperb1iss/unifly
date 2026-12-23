@@ -4,6 +4,7 @@
 //! focused on the public screen type and the `Component` glue.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -12,21 +13,28 @@ use crossterm::event::{KeyEvent, MouseEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use unifly_api::{Client, Device, HealthSummary, Network};
+use unifly_api::{Client, Device, EntityId, MacAddress, Network};
 
 use crate::tui::action::{Access, Action};
 use crate::tui::component::Component;
 use crate::tui::screens::events::feed::Feed;
 use crate::tui::screens::link::Link;
 use crate::tui::widgets::click::{Click, Hint, HitMap};
+mod attention;
+mod experience;
 mod focus;
 mod helpers;
+mod layout;
 mod render;
+mod standing;
 mod state;
+mod subsystems;
 #[cfg(test)]
 mod tests;
+mod wan_rate;
 
 use focus::Panel;
+use wan_rate::WanRate;
 
 /// How often the live traffic chart records a real sample. The controller
 /// refreshes gateway throughput about once a second (WebSocket `device:sync`)
@@ -45,17 +53,6 @@ pub(super) const BANDWIDTH_TICK_COUNT: usize = 4;
 pub(super) const BANDWIDTH_LABEL_WIDTH: usize = 6;
 pub(super) const BANDWIDTH_GUTTER_WIDTH: u16 = 7;
 pub(super) const MIN_BANDWIDTH_SCALE: f64 = 10_000.0;
-/// Samples the y-scale percentile considers: the whole visible window, so a
-/// burst still on screen is never outside the scale reference and clamped.
-pub(super) const BANDWIDTH_SCALE_WINDOW_SAMPLES: usize = LIVE_CHART_WINDOW_SAMPLES;
-pub(super) const BANDWIDTH_SCALE_PERCENTILE: usize = 85;
-
-#[derive(Clone, Copy)]
-pub(super) struct BandwidthSample {
-    tx_bps: u64,
-    rx_bps: u64,
-    captured_at: Instant,
-}
 
 /// Dashboard screen state.
 pub struct DashboardScreen {
@@ -63,17 +60,20 @@ pub struct DashboardScreen {
     devices: Arc<Vec<Arc<Device>>>,
     clients: Arc<Vec<Arc<Client>>>,
     networks: Arc<Vec<Arc<Network>>>,
+    /// The clients with traffic, busiest first.
+    busiest: Vec<Arc<Client>>,
+    /// How many clients are on each network, where any can be placed.
+    on_networks: Option<HashMap<EntityId, usize>>,
     /// The newest events, for the Recent Events panel.
     events: Feed,
-    health: Arc<Vec<HealthSummary>>,
+    health: subsystems::Health,
     /// Chart data: `(sample_counter, bytes_per_sec)` for the Chart widget.
     bandwidth_tx: Vec<(f64, f64)>,
     bandwidth_rx: Vec<(f64, f64)>,
     /// Track peak rates for chart title.
     peak_tx: u64,
     peak_rx: u64,
-    device_bandwidth: Option<BandwidthSample>,
-    health_bandwidth: Option<BandwidthSample>,
+    wan_rate: WanRate,
     /// Monotonic sample counter - x-axis value.
     sample_counter: f64,
     chart_tx_y_max: f64,
@@ -81,27 +81,29 @@ pub struct DashboardScreen {
     last_chart_sample_at: Option<Instant>,
     /// Tracks when we last received a data update (for refresh indicator).
     last_data_update: Option<Instant>,
-    /// When a WAN rate last arrived, and the gap between the two before
-    /// it: together they tell a live rate from one that stopped updating.
-    bandwidth_seen_at: Option<Instant>,
-    bandwidth_gap: Option<Duration>,
     /// The chart stopped sampling because the rate went stale.
     chart_stalled: bool,
     link: Link,
     /// What the controller can reach, once it has said.
     access: Option<Access>,
-    /// Alarms the controller holds unarchived, once they have been read.
-    active_alarms: Option<usize>,
+    /// Whether the controller has sent its devices, even none.
+    devices_loaded: bool,
+    alarms: attention::Alarms,
+    /// The WiFi experience on each access point.
+    experience: HashMap<MacAddress, experience::Experience>,
+    /// What needs attention, as of the last data.
+    attention: attention::Attention,
     /// The panel keyboard focus is on.
     focus: Panel,
-    /// The column focus last sat in on a three-panel row.
-    column: usize,
+    /// Where focus last came from, in cells, so crossing a panel that
+    /// spans several others and coming back returns to the same one.
+    anchor: (u16, u16),
     /// The data-age label as last drawn, to redraw when it changes.
     age_drawn: RefCell<String>,
     /// What the last frame drew where, for clicks.
     hits: RefCell<HitMap<Click>>,
-    /// Which panel each part of the last frame belongs to.
-    panel_hits: RefCell<HitMap<Panel>>,
+    /// The panels the last frame drew, and where.
+    placed: RefCell<Vec<(Panel, Rect)>>,
 }
 
 impl Default for DashboardScreen {
@@ -117,30 +119,32 @@ impl DashboardScreen {
             devices: Arc::new(Vec::new()),
             clients: Arc::new(Vec::new()),
             networks: Arc::new(Vec::new()),
+            busiest: Vec::new(),
+            on_networks: None,
             events: Feed::new(RECENT_EVENTS),
-            health: Arc::new(Vec::new()),
+            health: subsystems::Health::default(),
             bandwidth_tx: Vec::new(),
             bandwidth_rx: Vec::new(),
             peak_tx: 0,
             peak_rx: 0,
-            device_bandwidth: None,
-            health_bandwidth: None,
+            wan_rate: WanRate::default(),
             sample_counter: 0.0,
             chart_tx_y_max: 0.0,
             chart_rx_y_max: 0.0,
             last_chart_sample_at: None,
             last_data_update: None,
-            bandwidth_seen_at: None,
-            bandwidth_gap: None,
             chart_stalled: false,
             link: Link::default(),
             access: None,
-            active_alarms: None,
+            devices_loaded: false,
+            alarms: attention::Alarms::default(),
+            experience: HashMap::new(),
+            attention: attention::Attention::default(),
             focus: Panel::default(),
-            column: 0,
+            anchor: (0, 0),
             age_drawn: RefCell::default(),
             hits: RefCell::default(),
-            panel_hits: RefCell::default(),
+            placed: RefCell::default(),
         }
     }
 }
@@ -155,7 +159,7 @@ impl Component for DashboardScreen {
     }
 
     fn help(&self) -> Vec<(&'static str, &'static str)> {
-        Self::help_keys()
+        self.help_keys()
     }
 
     fn hints(&self) -> Vec<(u8, Hint)> {

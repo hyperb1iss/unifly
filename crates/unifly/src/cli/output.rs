@@ -270,12 +270,33 @@ pub(crate) fn ipv6_list(addresses: &[std::net::Ipv6Addr]) -> Option<String> {
 }
 
 /// Print the rendered output to stdout, respecting quiet mode.
-pub fn print_output(output: &str, quiet: bool) {
+pub fn print_output(output: &str, quiet: bool) -> io::Result<()> {
     if quiet || output.is_empty() {
-        return;
+        return Ok(());
     }
+    write_stdout(&format!("{output}\n"))
+}
+
+/// Print what the controller answered to a write. The change is made by now,
+/// so output that cannot be written is a warning: a failure would invite a
+/// retry that makes it twice.
+pub fn print_after_write(output: &str, quiet: bool) {
+    if let Err(error) = print_output(output, quiet) {
+        eprintln!("warning: done, but the controller's answer could not be printed: {error}");
+    }
+}
+
+/// Write to stdout. A closed pipe is the reader being done, not a failure;
+/// anything else, such as a full disk, means the output was lost.
+pub fn write_stdout(text: &str) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
-    let _ = writeln!(stdout, "{output}");
+    let written = stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush());
+    match written {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        written => written,
+    }
 }
 
 // ── Format-specific renderers ────────────────────────────────────────

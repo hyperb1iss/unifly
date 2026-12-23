@@ -2,4 +2,4 @@ blank_issues_enabled: true
 contact_links:
   - name: Roadmap
     url: https://github.com/hyperb1iss/unifly/blob/main/ROADMAP.md
-    about: Check the roadmap before requesting a feature — it might already be planned.
+    about: Check the roadmap before you request a feature. It might already be planned.

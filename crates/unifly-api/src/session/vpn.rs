@@ -4,14 +4,24 @@ use tracing::debug;
 use crate::error::Error;
 use crate::model::IpsecSa;
 use crate::session::client::SessionClient;
+use crate::session::expect_list;
 
 impl SessionClient {
+    /// The active IPsec security associations, none where the controller
+    /// does not list them.
     pub async fn list_ipsec_sa(&self) -> Result<Vec<IpsecSa>, Error> {
+        Ok(self.ipsec_sa_if_listed().await?.unwrap_or_default())
+    }
+
+    /// The active IPsec security associations, or `None` where the
+    /// controller does not list them. A tunnel missing from a list is
+    /// down; a missing list says nothing about it.
+    pub async fn ipsec_sa_if_listed(&self) -> Result<Option<Vec<IpsecSa>>, Error> {
         let url = self.site_url("stat/ipsec-sa");
         debug!("listing ipsec security associations");
         match self.get(url).await {
-            Ok(sas) => Ok(sas),
-            Err(error) if error.is_not_found() => Ok(Vec::new()),
+            Ok(sas) => Ok(Some(sas)),
+            Err(error) if error.is_not_found() => Ok(None),
             Err(error) => Err(error),
         }
     }
@@ -32,13 +42,11 @@ impl SessionClient {
     pub async fn list_vpn_client_connections(&self) -> Result<Vec<Value>, Error> {
         let url = self.site_url_v2("vpn/connections");
         debug!("listing VPN client connections (v2)");
-        let value = self.get_raw(url).await?;
-        Ok(value
-            .get("connections")
-            .and_then(Value::as_array)
-            .cloned()
-            .or_else(|| value.as_array().cloned())
-            .unwrap_or_default())
+        let mut value: Value = self.get_raw(url).await?;
+        if let Some(connections) = value.get_mut("connections") {
+            value = connections.take();
+        }
+        expect_list(value, "VPN client connections")
     }
 
     /// Restart a VPN client connection via the v2 API.
@@ -56,8 +64,7 @@ impl SessionClient {
     pub async fn list_magic_site_to_site_vpn_configs(&self) -> Result<Vec<Value>, Error> {
         let url = self.site_url_v2("magicsitetositevpn/configs");
         debug!("listing magic site-to-site VPN configs (v2)");
-        let value = self.get_raw(url).await?;
-        Ok(value.as_array().cloned().unwrap_or_default())
+        expect_list(self.get_raw(url).await?, "Site Magic configs")
     }
 
     /// Download an OpenVPN client configuration via the v2 API.

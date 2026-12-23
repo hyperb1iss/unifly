@@ -13,6 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::fleet::{AP_BASE, Fleet};
 use super::rng::DemoRng;
+use crate::convert::dns_policy_from_integration;
 use crate::model::{
     Client, Device, Event, FirewallPolicy, HealthSummary, MacAddress, WifiBroadcast,
 };
@@ -48,6 +49,8 @@ pub(crate) enum Pending {
     Adopt { device: usize },
     /// The dark camera port comes back after a PoE power cycle.
     CameraRevive,
+    /// A restarted VPN client connection comes up.
+    VpnConnected { connection: usize },
 }
 
 /// A temporary WAN surge.
@@ -228,8 +231,15 @@ impl Simulation {
             zones: Some(fleet.zones.clone()),
             acls: Some(fleet.acls.clone()),
             nat: Some(fleet.nat.clone()),
-            dns: Some(Vec::new()),
-            vouchers: Some(Vec::new()),
+            dns: Some(
+                fleet
+                    .dns
+                    .iter()
+                    .cloned()
+                    .filter_map(dns_policy_from_integration)
+                    .collect(),
+            ),
+            vouchers: Some(fleet.vouchers.clone()),
             sites: vec![fleet.site.clone()],
             // A refresh lists events without firewall blocks, which are
             // read only when history is asked for them.

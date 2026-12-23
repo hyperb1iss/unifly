@@ -2,19 +2,19 @@ use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use dashmap::DashMap;
 use regex::Regex;
 
 use unifly_api::model::{
-    AclRule, Alarm, FirewallPolicy, FirewallZone, IpSpec, Ipv6Scope, NatPolicy, TrafficFilter,
-    WifiBroadcast,
+    AclRule, Alarm, DnsPolicy, FirewallPolicy, FirewallZone, IpSpec, Ipv6Scope, NatPolicy,
+    TrafficFilter, Voucher, WifiBroadcast,
 };
 use unifly_api::session::models::RogueAp;
-use unifly_api::{Client, Device, Event, HealthSummary, MacAddress, Network};
+use unifly_api::{Client, Device, Event, HealthSummary, MacAddress, Network, VpnInventory};
 
-use crate::config::DemoConfig;
+use crate::config::{DemoConfig, DemoShow};
 
 const CUTE_NAMES: &[&str] = &[
     "Starling", "Moonbeam", "Pixel", "Cosmo", "Mochi", "Nimbus", "Wren", "Ziggy", "Sprocket",
@@ -50,20 +50,35 @@ pub struct Sanitizer {
     redact_macs: bool,
     redact_isp: bool,
     name_map: DashMap<String, String>,
+    /// What the lists show for each name that holds a word to redact, a
+    /// stand-in or the name itself, by the name as it is written. Text that
+    /// holds one shows the same.
+    listed_names: DashMap<String, String>,
     ssid_map: DashMap<String, String>,
-    ip_map: DashMap<IpAddr, IpAddr>,
+    /// The SSIDs of this site, not those of its neighbors.
+    own_ssids: DashMap<String, ()>,
+    /// The MACs of this site's clients. The stand-ins do not tell: an event
+    /// may have named a client before the lists do.
+    #[cfg(feature = "tui")]
+    client_macs: DashMap<String, ()>,
+    ip_map: DashMap<Ipv4Addr, Ipv4Addr>,
     ipv6_map: DashMap<Ipv6Addr, Ipv6Addr>,
-    ipv6_stand_ins: DashMap<Ipv6Addr, ()>,
+    /// The address each stand-in was handed out for, the first one should
+    /// the IPv4 stand-ins ever run out and repeat.
+    real_ips: DashMap<IpAddr, IpAddr>,
     mac_map: DashMap<String, String>,
     /// Every stand-in handed out, so text or values that already carry
     /// one are never mapped a second time.
     name_stand_ins: DashMap<String, ()>,
     ssid_stand_ins: DashMap<String, ()>,
     mac_stand_ins: DashMap<String, ()>,
+    /// The controllers this session has talked to, by host.
+    #[cfg(feature = "tui")]
+    hosts: DashMap<String, ()>,
     name_counter: AtomicUsize,
     ssid_counter: AtomicUsize,
-    wan_ip_counter: AtomicU8,
-    ipv6_counter: AtomicU16,
+    wan_ip_counter: AtomicU32,
+    ipv6_counter: AtomicU32,
 }
 
 impl Sanitizer {
@@ -89,15 +104,15 @@ impl Sanitizer {
             Regex::new(&pattern).ok()
         };
 
-        let ip_regex =
-            Regex::new(r"\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\b").expect("valid regex");
+        let hides = |what: DemoShow| !config.show.contains(&what);
+
+        let ip_regex = Regex::new(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}").expect("valid regex");
 
         let ipv6_run = Regex::new(r"[0-9A-Fa-f:.]+").expect("valid regex");
         // A MAC in colon or dash pairs, dotted quads (aabb.ccdd.eeff), or
-        // twelve bare hex digits; word edges keep longer hex such as hashes
-        // from matching.
+        // twelve bare hex digits.
         let mac_regex = Regex::new(
-            r"(?i)\b(?:[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}|[0-9a-f]{12})\b",
+            r"(?i)[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}|[0-9a-f]{12}",
         )
         .expect("valid regex");
         // An SSID quoted after "SSID", "connected to", or "disconnected
@@ -114,74 +129,127 @@ impl Sanitizer {
             ipv6_run,
             mac_regex,
             quoted_ssid,
-            redact_ssids: config.redact_ssids,
-            redact_wan_ips: config.redact_wan_ips,
-            redact_macs: config.redact_macs,
-            redact_isp: config.redact_isp,
+            redact_ssids: hides(DemoShow::Ssids),
+            redact_wan_ips: hides(DemoShow::WanIps),
+            redact_macs: hides(DemoShow::Macs),
+            redact_isp: hides(DemoShow::Isp),
             name_map: DashMap::new(),
+            listed_names: DashMap::new(),
             ssid_map: DashMap::new(),
+            own_ssids: DashMap::new(),
+            #[cfg(feature = "tui")]
+            client_macs: DashMap::new(),
             ip_map: DashMap::new(),
             ipv6_map: DashMap::new(),
-            ipv6_stand_ins: DashMap::new(),
+            real_ips: DashMap::new(),
             mac_map: DashMap::new(),
             name_stand_ins: DashMap::new(),
             ssid_stand_ins: DashMap::new(),
             mac_stand_ins: DashMap::new(),
+            #[cfg(feature = "tui")]
+            hosts: DashMap::new(),
             name_counter: AtomicUsize::new(1),
             ssid_counter: AtomicUsize::new(1),
-            wan_ip_counter: AtomicU8::new(1),
-            ipv6_counter: AtomicU16::new(1),
+            wan_ip_counter: AtomicU32::new(0),
+            ipv6_counter: AtomicU32::new(1),
         }
     }
 
     // ── Primitive sanitizers ───────────────────────────────────────
 
+    /// Whether any name is replaced. Names go by a list of words from the
+    /// config file, so without one they all stay.
+    #[cfg(feature = "tui")]
+    pub(crate) fn hides_names(&self) -> bool {
+        !self.redact_patterns.is_empty()
+    }
+
+    /// Learn what names and text can hold before any is shown: the site's
+    /// SSIDs, and the MACs of its clients. Returns whether one is new, since
+    /// a list already on screen may hold it.
+    #[cfg(feature = "tui")]
+    pub(crate) fn learn(&self, broadcasts: &[Arc<WifiBroadcast>], clients: &[Arc<Client>]) -> bool {
+        let mut new = false;
+        for mac in clients.iter().filter_map(|client| client.hardware_mac()) {
+            if self.redact_macs && !self.client_macs.contains_key(mac.as_str()) {
+                self.client_macs.insert(mac.as_str().to_owned(), ());
+                self.sanitize_mac(mac);
+                new = true;
+            }
+        }
+        // The WiFi list is empty for a profile without the Integration API,
+        // so the clients' SSIDs count as well.
+        let used = clients
+            .iter()
+            .filter_map(|client| client.wireless.as_ref()?.ssid.as_deref());
+        for ssid in broadcasts.iter().map(|wifi| wifi.name.as_str()).chain(used) {
+            if self.redact_ssids && !ssid.trim().is_empty() && !self.own_ssids.contains_key(ssid) {
+                self.own_ssids.insert(ssid.to_owned(), ());
+                self.sanitize_ssid(ssid);
+                new = true;
+            }
+        }
+        new
+    }
+
+    /// The stand-in for a whole name when it is one of the site's SSIDs, as
+    /// a network's or an access point's often is, or holds a word to redact.
+    /// A name can also be an address, or be labeled with one, so one that
+    /// stays still has those redacted.
     pub fn sanitize_name(&self, name: &str) -> String {
-        if self.redact_patterns.is_empty() {
-            return name.to_owned();
+        if self.own_ssids.contains_key(name) {
+            return self.sanitize_ssid(name);
         }
-
         let lower = name.to_lowercase();
-
-        if self
-            .keep_patterns
-            .iter()
-            .any(|k| lower.contains(k.as_str()))
-        {
-            return name.to_owned();
+        let holds = |word: &String| lower.contains(word.as_str());
+        if !self.redact_patterns.iter().any(holds) {
+            return self.redact_addresses(name);
         }
-
-        if self
-            .redact_patterns
-            .iter()
-            .any(|p| lower.contains(p.as_str()))
-        {
+        if !self.keep_patterns.iter().any(holds) {
             return self.deterministic_name(name);
         }
-
-        name.to_owned()
+        let shown = self.redact_addresses(name);
+        self.listed_names.insert(name.to_owned(), shown.clone());
+        shown
     }
 
     pub fn sanitize_name_opt(&self, name: &Option<String>) -> Option<String> {
         name.as_ref().map(|n| self.sanitize_name(n))
     }
 
-    pub fn sanitize_wan_ip(&self, ip: IpAddr) -> IpAddr {
-        if !self.redact_wan_ips || !is_public_ip(ip) {
+    fn redacts_ipv4(&self, ip: Ipv4Addr) -> bool {
+        self.redact_wan_ips && is_public_ip(IpAddr::V4(ip))
+    }
+
+    fn sanitize_ipv4(&self, ip: Ipv4Addr) -> Ipv4Addr {
+        if !self.redacts_ipv4(ip) {
             return ip;
         }
-
         *self.ip_map.entry(ip).or_insert_with(|| {
-            let idx = self.wan_ip_counter.fetch_add(1, Ordering::Relaxed);
-            IpAddr::V4(Ipv4Addr::new(198, 51, 100, idx.wrapping_add(1)))
+            let stand_in = ipv4_stand_in(self.wan_ip_counter.fetch_add(1, Ordering::Relaxed));
+            self.real_ips.entry(stand_in.into()).or_insert(ip.into());
+            stand_in
         })
     }
 
-    pub fn sanitize_ip_opt(&self, ip: &Option<IpAddr>) -> Option<IpAddr> {
-        ip.map(|addr| match addr {
+    pub fn sanitize_ip(&self, ip: IpAddr) -> IpAddr {
+        match ip {
+            IpAddr::V4(v4) => IpAddr::V4(self.sanitize_ipv4(v4)),
             IpAddr::V6(v6) if self.redacts_ipv6() => IpAddr::V6(self.sanitize_ipv6(v6)),
-            addr => self.sanitize_wan_ip(addr),
-        })
+            IpAddr::V6(_) => ip,
+        }
+    }
+
+    pub fn sanitize_ip_opt(&self, ip: &Option<IpAddr>) -> Option<IpAddr> {
+        ip.map(|ip| self.sanitize_ip(ip))
+    }
+
+    /// The address that screens show as `shown`. A form opened on stand-ins
+    /// hands them back, and the controller has never seen them. One that
+    /// was never handed out is what the user typed.
+    #[cfg(feature = "tui")]
+    pub(crate) fn real_ip(&self, shown: IpAddr) -> IpAddr {
+        self.real_ips.get(&shown).map_or(shown, |real| *real)
     }
 
     /// The stand-in for an IPv6 address: one per address, so the same
@@ -195,18 +263,19 @@ impl Sanitizer {
         if ip.is_loopback()
             || ip.is_unspecified()
             || (first, second) == (0x2001, 0xdb8)
-            || self.ipv6_stand_ins.contains_key(&ip)
+            || self.real_ips.contains_key(&IpAddr::V6(ip))
         {
             return ip;
         }
         *self.ipv6_map.entry(ip).or_insert_with(|| {
             let index = self.ipv6_counter.fetch_add(1, Ordering::Relaxed);
-            let stand_in = match Ipv6Scope::of(&ip) {
-                Ipv6Scope::Global => Ipv6Addr::new(0x2001, 0xdb8, 0xcafe, 0, 0, 0, 0, index),
-                Ipv6Scope::UniqueLocal => Ipv6Addr::new(0xfd00, 0xdb8, 0xcafe, 0, 0, 0, 0, index),
-                Ipv6Scope::LinkLocal => Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0xcafe, index),
+            let prefix: u128 = match Ipv6Scope::of(&ip) {
+                Ipv6Scope::Global => 0x2001_0db8_cafe << 80,
+                Ipv6Scope::UniqueLocal => 0xfd00_0db8_cafe << 80,
+                Ipv6Scope::LinkLocal => (0xfe80 << 112) + (0xcafe << 16),
             };
-            self.ipv6_stand_ins.insert(stand_in, ());
+            let stand_in = Ipv6Addr::from_bits(prefix + u128::from(index));
+            self.real_ips.insert(stand_in.into(), ip.into());
             stand_in
         })
     }
@@ -233,8 +302,12 @@ impl Sanitizer {
         )
     }
 
+    /// The stand-in for an SSID. One that may be read is still a name.
     pub fn sanitize_ssid(&self, ssid: &str) -> String {
-        if !self.redact_ssids || ssid.trim().is_empty() || self.ssid_stand_ins.contains_key(ssid) {
+        if !self.redact_ssids {
+            return self.sanitize_name(ssid);
+        }
+        if ssid.trim().is_empty() || self.ssid_stand_ins.contains_key(ssid) {
             return ssid.to_owned();
         }
 
@@ -296,28 +369,54 @@ impl Sanitizer {
         mac.as_ref().map(|m| self.sanitize_mac(m))
     }
 
-    /// Sanitize free text, such as an event message or an error. SSIDs
-    /// the sanitizer has mapped become their stand-ins first, then names,
-    /// WAN addresses, and MACs are redacted as their settings say.
+    /// Keep the host of a controller out of every error from here on.
+    #[cfg(feature = "tui")]
+    pub(crate) fn hide_host(&self, host: &str) {
+        if !host.is_empty() {
+            self.hosts.insert(host.to_owned(), ());
+        }
+    }
+
+    /// Sanitize what went wrong. An error names the controller it could not
+    /// reach, and that is as private as the names behind it.
+    #[cfg(feature = "tui")]
+    pub(crate) fn sanitize_error(&self, error: &str) -> String {
+        self.hosts
+            .iter()
+            .fold(self.sanitize_text(error), |text, host| {
+                text.replace(host.key().as_str(), "controller.example")
+            })
+    }
+
+    /// Sanitize free text, such as an event message. SSIDs the sanitizer has
+    /// mapped become their stand-ins first. A name from a list then reads as
+    /// it does there, and every other word to redact is replaced by itself,
+    /// also in a name that a list would keep: text does not say where a name
+    /// ends. WAN addresses and MACs are redacted as their settings say.
     pub fn sanitize_text(&self, text: &str) -> String {
         if self.redact_ssids {
             for quoted in self.quoted_ssid.captures_iter(text) {
                 self.sanitize_ssid(&quoted[1]);
             }
         }
-        let mut result = self.redact_known_ssids(text);
+        let stand_ins = spans_of(&self.ssid_stand_ins, text);
+        let (mut result, _) = replace_known(text, &self.ssid_map, &stand_ins, str::eq);
 
         if let Some(ref re) = self.name_regex
             && re.is_match(&result)
         {
             let stand_ins = self.stand_in_spans(&result);
+            let (named, mut settled) = replace_known(
+                &result,
+                &self.listed_names,
+                &stand_ins,
+                str::eq_ignore_ascii_case,
+            );
+            settled.extend(self.stand_in_spans(&named));
             result = re
-                .replace_all(&result, |caps: &regex::Captures| {
+                .replace_all(&named, |caps: &regex::Captures| {
                     let found = caps.get(0).map_or(0..0, |found| found.range());
-                    let inside = stand_ins
-                        .iter()
-                        .any(|span| span.start <= found.start && found.end <= span.end);
-                    if inside {
+                    if within(&settled, &found) {
                         caps[0].to_owned()
                     } else {
                         self.deterministic_name(&caps[0])
@@ -326,81 +425,70 @@ impl Sanitizer {
                 .into_owned();
         }
 
+        self.redact_addresses(&result)
+    }
+
+    /// Replace the WAN addresses and MACs in `text`, as their settings
+    /// say.
+    pub(crate) fn redact_addresses(&self, text: &str) -> String {
         // IPv6 first: an IPv4-mapped address must reach its stand-in whole,
         // not with its IPv4 tail already replaced.
-        if self.redacts_ipv6() {
-            result = self.redact_ipv6(&result);
-        }
+        let mut result = if self.redacts_ipv6() {
+            self.redact_ipv6(text)
+        } else {
+            text.to_owned()
+        };
         if self.redact_wan_ips {
-            result = self
-                .ip_regex
-                .replace_all(&result, |caps: &regex::Captures| {
-                    let ip_str = &caps[0];
-                    if let Ok(ip) = ip_str.parse::<IpAddr>()
-                        && is_public_ip(ip)
-                    {
-                        return self.sanitize_wan_ip(ip).to_string();
-                    }
-                    ip_str.to_owned()
-                })
-                .into_owned();
+            result = replace_whole(&self.ip_regex, &result, |span| {
+                let ip = result.get(span)?.parse().ok()?;
+                Some(self.sanitize_ipv4(ip).to_string())
+            });
         }
 
         if self.redact_macs {
-            let text = result;
-            result = self
-                .mac_regex
-                .replace_all(&text, |found: &regex::Captures| {
-                    let mac = &found[0];
-                    let span = found.get(0).map_or(0..0, |whole| whole.range());
-                    if chained(&text, span) {
-                        mac.to_owned()
-                    } else {
-                        self.sanitize_mac(&MacAddress::new(mac)).to_string()
-                    }
-                })
-                .into_owned();
+            result = replace_whole(&self.mac_regex, &result, |span| {
+                let mac = result.get(span.clone())?;
+                (!chained(&result, span))
+                    .then(|| self.sanitize_mac(&MacAddress::new(mac)).to_string())
+            });
+            result = self.redact_glued_macs(&result);
         }
 
         result
     }
 
-    /// Replace every SSID already mapped, wherever it stands as a whole
-    /// word in `text`, with its stand-in. Longer SSIDs win, and a stand-in
-    /// once written is not scanned again.
-    fn redact_known_ssids(&self, text: &str) -> String {
-        if self.ssid_map.is_empty() {
-            return text.to_owned();
-        }
-        let mut ssids: Vec<(String, String)> = self
-            .ssid_map
-            .iter()
-            .filter(|entry| !entry.key().is_empty())
-            .map(|entry| (entry.key().clone(), entry.value().clone()))
-            .collect();
-        ssids.sort_by_key(|(real, _)| std::cmp::Reverse(real.len()));
-
-        let word_edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    /// Replace the MACs that a letter or digit touches, as in the hostname
+    /// `BRW1C2D3E4F5A6B`. Only one that a list has shown is taken for a MAC
+    /// there: twelve hex digits in a longer word are as likely part of an ID.
+    fn redact_glued_macs(&self, text: &str) -> String {
+        const DIGITS: usize = 12;
+        let touches = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
         let mut out = String::with_capacity(text.len());
-        let mut rest = text;
-        let mut before = None;
-        'scan: while let Some(next) = rest.chars().next() {
-            if word_edge(before) {
-                for (real, stand_in) in &ssids {
-                    if let Some(after) = rest.strip_prefix(real.as_str())
-                        && word_edge(after.chars().next())
-                    {
-                        out.push_str(stand_in);
-                        before = real.chars().last();
-                        rest = after;
-                        continue 'scan;
-                    }
-                }
+        let (mut kept, mut from) = (0, 0);
+        while from + DIGITS <= text.len() {
+            let end = from + DIGITS;
+            let stand_in = text
+                .get(from..end)
+                .filter(|word| word.bytes().all(|b| b.is_ascii_hexdigit()))
+                .filter(|_| {
+                    touches(text.get(..from).and_then(|s| s.chars().next_back()))
+                        || touches(text.get(end..).and_then(|s| s.chars().next()))
+                })
+                .and_then(|word| {
+                    self.mac_map
+                        .get(MacAddress::new(word).as_str())
+                        .map(|mac| bare_mac(mac.value()))
+                });
+            if let Some(stand_in) = stand_in {
+                out.push_str(text.get(kept..from).unwrap_or_default());
+                out.push_str(&stand_in);
+                kept = end;
+                from = end;
+            } else {
+                from += 1;
             }
-            out.push(next);
-            before = Some(next);
-            rest = rest.get(next.len_utf8()..).unwrap_or_default();
         }
+        out.push_str(text.get(kept..).unwrap_or_default());
         out
     }
 
@@ -412,13 +500,10 @@ impl Sanitizer {
                 ip_str.to_owned()
             };
         }
-        if self.redact_wan_ips
-            && let Ok(ip) = ip_str.parse::<IpAddr>()
-            && is_public_ip(ip)
-        {
-            return self.sanitize_wan_ip(ip).to_string();
-        }
-        ip_str.to_owned()
+        ip_str.parse().map_or_else(
+            |_| ip_str.to_owned(),
+            |ip| self.sanitize_ipv4(ip).to_string(),
+        )
     }
 
     fn deterministic_name(&self, original: &str) -> String {
@@ -427,6 +512,8 @@ impl Sanitizer {
         }
         let key = original.to_lowercase();
         if let Some(mapped) = self.name_map.get(&key) {
+            self.listed_names
+                .insert(original.to_owned(), mapped.clone());
             return mapped.clone();
         }
 
@@ -438,6 +525,8 @@ impl Sanitizer {
             format!("{cute}-{}", idx / CUTE_NAMES.len() + 1)
         };
         self.name_map.insert(key, replacement.clone());
+        self.listed_names
+            .insert(original.to_owned(), replacement.clone());
         self.name_stand_ins.insert(replacement.clone(), ());
         replacement
     }
@@ -445,16 +534,25 @@ impl Sanitizer {
     /// Where stand-ins already sit in `text`. A redacted word found inside
     /// one is part of the stand-in, not a real name.
     fn stand_in_spans(&self, text: &str) -> Vec<Range<usize>> {
-        self.name_stand_ins
-            .iter()
-            .chain(self.ssid_stand_ins.iter())
-            .flat_map(|stand_in| {
-                let len = stand_in.key().len();
-                text.match_indices(stand_in.key().as_str())
-                    .map(move |(start, _)| start..start + len)
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+        let mut spans = spans_of(&self.name_stand_ins, text);
+        spans.extend(spans_of(&self.ssid_stand_ins, text));
+        spans
+    }
+
+    /// Whether `text` holds anything handed out as a stand-in, also inside a
+    /// longer word: a name edited from what a screen shows, which must not
+    /// be written back.
+    #[cfg(feature = "tui")]
+    pub(crate) fn holds_stand_in(&self, text: &str) -> bool {
+        !self.stand_in_spans(text).is_empty()
+            || self
+                .mac_stand_ins
+                .iter()
+                .any(|mac| text.contains(mac.key().as_str()) || text.contains(&bare_mac(mac.key())))
+            || self
+                .real_ips
+                .iter()
+                .any(|ip| text.contains(&ip.key().to_string()))
     }
 
     /// Replace each IPv6 address in `text` with its documentation stand-in.
@@ -497,6 +595,11 @@ impl Sanitizer {
 
     pub fn sanitize_device(&self, device: &Device) -> Device {
         let mut d = device.clone();
+        // Addresses first: a name can spell out the MAC of its own device.
+        if self.redact_macs {
+            d.mac = self.sanitize_mac(&d.mac);
+            d.uplink_device_mac = self.sanitize_mac_opt(&d.uplink_device_mac);
+        }
         d.name = self.sanitize_name_opt(&d.name);
         // A port is labeled after what plugs into it, so its name gets the
         // stand-in that device or client shows under everywhere else.
@@ -513,34 +616,39 @@ impl Sanitizer {
                 *ip = self.sanitize_ipv6(*ip);
             }
         }
-        if self.redact_macs {
-            d.mac = self.sanitize_mac(&d.mac);
-            d.uplink_device_mac = self.sanitize_mac_opt(&d.uplink_device_mac);
-        }
+        // A serial number is the MAC without its separators.
+        d.serial = d.serial.map(|serial| self.redact_addresses(&serial));
         d
     }
 
     pub fn sanitize_client(&self, client: &Client) -> Client {
         let mut c = client.clone();
+        // What a name can be made of goes first: the SSID the client is on
+        // and its own MAC.
+        if let Some(ref mut wi) = c.wireless {
+            wi.ssid = wi.ssid.as_ref().map(|s| self.sanitize_ssid(s));
+        }
+        if self.redact_macs {
+            // A client without an address keeps the stand-in for one, or a
+            // masked one would pass for real.
+            if let Some(mac) = client.hardware_mac() {
+                c.mac = self.sanitize_mac(mac);
+            }
+            c.uplink_device_mac = self.sanitize_mac_opt(&c.uplink_device_mac);
+            if let Some(ref mut wi) = c.wireless {
+                wi.bssid = self.sanitize_mac_opt(&wi.bssid);
+            }
+        }
         c.name = self.sanitize_name_opt(&c.name);
         c.hostname = self.sanitize_name_opt(&c.hostname);
         // Networks are renamed by `sanitize_network`; the same mapping keeps
         // a client's network name matching its renamed network.
         c.network_name = self.sanitize_name_opt(&c.network_name);
         c.ip = self.sanitize_ip_opt(&c.ip);
+        c.fixed_ip = c.fixed_ip.map(|ip| self.sanitize_ipv4(ip));
         if self.redacts_ipv6() {
             for ip in &mut c.ipv6_addresses {
                 *ip = self.sanitize_ipv6(*ip);
-            }
-        }
-        if let Some(ref mut wi) = c.wireless {
-            wi.ssid = wi.ssid.as_ref().map(|s| self.sanitize_ssid(s));
-        }
-        if self.redact_macs {
-            c.mac = self.sanitize_mac(&c.mac);
-            c.uplink_device_mac = self.sanitize_mac_opt(&c.uplink_device_mac);
-            if let Some(ref mut wi) = c.wireless {
-                wi.bssid = self.sanitize_mac_opt(&wi.bssid);
             }
         }
         c
@@ -549,6 +657,24 @@ impl Sanitizer {
     pub fn sanitize_network(&self, network: &Network) -> Network {
         let mut n = network.clone();
         n.name = self.sanitize_name(&n.name);
+        n.subnet = n.subnet.map(|subnet| self.redact_addresses(&subnet));
+        n.gateway_ip = n.gateway_ip.map(|ip| self.sanitize_ipv4(ip));
+        n.ntp_server = self.sanitize_ip_opt(&n.ntp_server);
+        n.tftp_server = n.tftp_server.map(|server| self.sanitize_text(&server));
+        if let Some(dhcp) = &mut n.dhcp {
+            // Stand-ins would be next to each other and make a pool of the
+            // wrong size, so a redacted range reads as unknown.
+            for bound in [&mut dhcp.range_start, &mut dhcp.range_stop] {
+                *bound = bound.filter(|ip| !self.redacts_ipv4(*ip));
+            }
+            dhcp.gateway = dhcp.gateway.map(|ip| self.sanitize_ipv4(ip));
+            for server in dhcp.dns_servers.iter_mut().chain(&mut dhcp.relay_servers) {
+                *server = self.sanitize_ip(*server);
+            }
+        }
+        for server in &mut n.ipv6_dns_servers {
+            *server = self.sanitize_ip(*server);
+        }
         if self.redacts_ipv6() {
             n.ipv6_prefix = n
                 .ipv6_prefix
@@ -557,11 +683,6 @@ impl Sanitizer {
             for subnet in &mut n.ipv6_additional_subnets {
                 *subnet = self.sanitize_ipv6_subnet(subnet);
             }
-            for server in &mut n.ipv6_dns_servers {
-                if let IpAddr::V6(v6) = server {
-                    *v6 = self.sanitize_ipv6(*v6);
-                }
-            }
         }
         n
     }
@@ -569,20 +690,22 @@ impl Sanitizer {
     pub fn sanitize_event(&self, event: &Event) -> Event {
         let mut e = event.clone();
         e.ssid = e.ssid.as_deref().map(|ssid| self.sanitize_ssid(ssid));
-        e.message = self.sanitize_text(&e.message);
         if self.redact_macs {
             e.device_mac = self.sanitize_mac_opt(&e.device_mac);
             e.client_mac = self.sanitize_mac_opt(&e.client_mac);
         }
+        e.message = self.sanitize_text(&e.message);
         e
     }
 
     pub fn sanitize_alarm(&self, alarm: &Alarm) -> Alarm {
         let mut a = alarm.clone();
-        a.message = self.sanitize_text(&a.message);
+        a.ssid = a.ssid.as_deref().map(|ssid| self.sanitize_ssid(ssid));
         if self.redact_macs {
             a.device_mac = self.sanitize_mac_opt(&a.device_mac);
+            a.client_mac = self.sanitize_mac_opt(&a.client_mac);
         }
+        a.message = self.sanitize_text(&a.message);
         a
     }
 
@@ -602,7 +725,7 @@ impl Sanitizer {
         // `extra` is the whole raw health payload, and the dashboard draws
         // addresses straight from it: the ISP gateway, the WAN IPv6, and
         // the DNS servers. They follow the WAN address setting like every
-        // other address; ISP names go only with redact_isp.
+        // other address; the ISP has its own setting.
         h.extra = self.sanitize_json_value(&h.extra);
         if self.redact_isp {
             h.extra = self.sanitize_health_extra(&h.extra);
@@ -697,11 +820,128 @@ impl Sanitizer {
         p
     }
 
+    /// A record's name and answer are free text: either can hold a name to
+    /// redact or a public address.
+    pub fn sanitize_dns_policy(&self, record: &DnsPolicy) -> DnsPolicy {
+        let mut r = record.clone();
+        r.domain = self.sanitize_text(&r.domain);
+        r.value = self.sanitize_text(&r.value);
+        r.server_domain = r.server_domain.as_deref().map(|s| self.sanitize_text(s));
+        r
+    }
+
+    /// A code lets anyone who reads it onto the hotspot, so a redacting
+    /// session never shows one, whatever else it is set to hide. Its
+    /// stand-in comes from the voucher's ID: there are few enough codes to
+    /// find the one a stand-in was made from.
+    pub fn sanitize_voucher(&self, voucher: &Voucher) -> Voucher {
+        let mut v = voucher.clone();
+        let stand_in = simple_hash(&format!("voucher {}", v.id)) % 10_000_000_000;
+        v.code = format!("{stand_in:010}");
+        v.name = v
+            .name
+            .as_deref()
+            .map(|name| self.sanitize_text(&self.sanitize_name(name)));
+        v
+    }
+
+    /// The far end of a VPN: an address like any other, or a host name.
+    /// Public DNS turns a name into the address it stands for, so it goes
+    /// with them. Documentation names say nothing and stay.
+    fn sanitize_vpn_host(&self, host: &str) -> String {
+        if !self.redact_wan_ips || host.parse::<IpAddr>().is_ok() || host.ends_with(".example") {
+            return self.sanitize_wan_ip_str(host);
+        }
+        format!(
+            "vpn-{:04x}.example",
+            simple_hash(&host.to_lowercase()) & 0xFFFF
+        )
+    }
+
+    /// A site's VPNs as the screen may show them. The raw records go: they
+    /// hold everything the typed fields were taken from.
+    pub fn sanitize_vpn_inventory(&self, vpn: &VpnInventory) -> VpnInventory {
+        let host = |host: &mut Option<String>| {
+            *host = host.as_deref().map(|host| self.sanitize_vpn_host(host));
+        };
+        // This end is an address, or the controller's word for any of them.
+        let local = |address: &mut Option<String>| {
+            *address = address.as_deref().map(|a| self.sanitize_wan_ip_str(a));
+        };
+        let name = |name: &mut String| *name = self.sanitize_text(&self.sanitize_name(name));
+        let mut v = vpn.clone();
+        for server in &mut v.servers {
+            name(&mut server.name);
+            local(&mut server.local_wan_ip);
+            server.gateway_subnet = server
+                .gateway_subnet
+                .as_deref()
+                .map(|subnet| self.redact_addresses(subnet));
+            server.fields.clear();
+        }
+        for tunnel in &mut v.site_to_site {
+            name(&mut tunnel.name);
+            local(&mut tunnel.local_ip);
+            host(&mut tunnel.remote_host);
+            for subnet in &mut tunnel.remote_vpn_subnets {
+                *subnet = self.sanitize_text(subnet);
+            }
+            tunnel.fields.clear();
+        }
+        for client in &mut v.clients {
+            name(&mut client.name);
+            client.username.iter_mut().for_each(name);
+            host(&mut client.server_address);
+            client.local_address = client
+                .local_address
+                .as_deref()
+                .map(|a| self.sanitize_text(a));
+            client.fields.clear();
+        }
+        for peer in v.peers.iter_mut().flatten() {
+            name(&mut peer.name);
+            peer.public_key = None;
+            for address in [&mut peer.interface_ip, &mut peer.interface_ipv6]
+                .into_iter()
+                .flatten()
+                .chain(&mut peer.allowed_ips)
+            {
+                *address = self.sanitize_text(address);
+            }
+            peer.fields.clear();
+        }
+        for connection in v.connections.iter_mut().flatten() {
+            connection.name.iter_mut().for_each(name);
+            connection.username.iter_mut().for_each(name);
+            host(&mut connection.remote_address);
+            connection.local_address = connection
+                .local_address
+                .as_deref()
+                .map(|address| self.sanitize_text(address));
+            connection.fields.clear();
+        }
+        for association in v.ipsec_sas.iter_mut().flatten() {
+            association.name.iter_mut().for_each(name);
+            host(&mut association.remote_ip);
+            local(&mut association.local_ip);
+            association.extra.clear();
+        }
+        for tunnel in v.magic_site_to_site.iter_mut().flatten() {
+            for site in [
+                &mut tunnel.name,
+                &mut tunnel.local_site_name,
+                &mut tunnel.remote_site_name,
+            ] {
+                site.iter_mut().for_each(name);
+            }
+            tunnel.fields.clear();
+        }
+        v
+    }
+
     pub fn sanitize_rogue_ap(&self, ap: &RogueAp) -> RogueAp {
         let mut r = ap.clone();
-        if self.redact_ssids {
-            r.essid = r.essid.as_ref().map(|s| self.sanitize_ssid(s));
-        }
+        r.essid = r.essid.as_ref().map(|s| self.sanitize_ssid(s));
         // The same MAC mapping as every list, so a neighbor's BSSID that
         // is also one of ours shows the same stand-in in both.
         if self.redact_macs {
@@ -850,6 +1090,22 @@ impl Sanitizer {
         )
     }
 
+    pub fn sanitize_dns_policies(&self, v: &[Arc<DnsPolicy>]) -> Arc<Vec<Arc<DnsPolicy>>> {
+        Arc::new(
+            v.iter()
+                .map(|r| Arc::new(self.sanitize_dns_policy(r)))
+                .collect(),
+        )
+    }
+
+    pub fn sanitize_vouchers(&self, v: &[Arc<Voucher>]) -> Arc<Vec<Arc<Voucher>>> {
+        Arc::new(
+            v.iter()
+                .map(|voucher| Arc::new(self.sanitize_voucher(voucher)))
+                .collect(),
+        )
+    }
+
     pub fn sanitize_health_vec(&self, v: &[HealthSummary]) -> Arc<Vec<HealthSummary>> {
         Arc::new(v.iter().map(|h| self.sanitize_health(h)).collect())
     }
@@ -909,6 +1165,7 @@ fn is_public_ip(ip: IpAddr) -> bool {
                 && !v4.is_unspecified()
                 && !is_cgnat(v4)
                 && !is_documentation(v4)
+                && !is_benchmark(v4)
         }
         IpAddr::V6(_) => false,
     }
@@ -927,15 +1184,171 @@ fn is_documentation(ip: Ipv4Addr) -> bool {
     )
 }
 
-/// Whether the MAC-shaped text at `span` is only part of a longer chain of
-/// hex groups, such as `aabb.ccdd.eeff.0011`, and so not a MAC at all.
+/// The range set aside for benchmarks, which no real host has.
+fn is_benchmark(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    octets[0] == 198 && (octets[1] & 0xfe) == 18
+}
+
+/// The stand-in for the `index`th public address: the documentation ranges
+/// first, then the benchmark range. A long session sees many public
+/// addresses, firewall events alone name one after another, and two that
+/// shared a stand-in could be mistaken for each other.
+fn ipv4_stand_in(index: u32) -> Ipv4Addr {
+    const DOCUMENTATION: [Ipv4Addr; 3] = [
+        Ipv4Addr::new(198, 51, 100, 0),
+        Ipv4Addr::new(203, 0, 113, 0),
+        Ipv4Addr::new(192, 0, 2, 0),
+    ];
+    const HOSTS: u32 = 253;
+    const BENCHMARK: Ipv4Addr = Ipv4Addr::new(198, 18, 0, 0);
+    const BENCHMARK_SIZE: u32 = 1 << 17;
+
+    let range = usize::try_from(index / HOSTS).unwrap_or(usize::MAX);
+    match DOCUMENTATION.get(range) {
+        Some(range) => Ipv4Addr::from_bits(range.to_bits() + 2 + index % HOSTS),
+        None => Ipv4Addr::from_bits(BENCHMARK.to_bits() + index % BENCHMARK_SIZE),
+    }
+}
+
+/// `text` with each match of `shape` that no letter or digit touches
+/// replaced by what `stand_in` gives for it. `\b` in the shape would not do:
+/// it takes an underscore for a letter and misses `WAN_8.8.4.1`. After a
+/// match that stays, the search goes on one character later, since the real
+/// one can overlap it, as in `mac12-aa-bb-cc-dd-ee-ff`. That holds for a
+/// shape of ASCII characters only.
+fn replace_whole(
+    shape: &Regex,
+    text: &str,
+    stand_in: impl Fn(Range<usize>) -> Option<String>,
+) -> String {
+    let touches = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let mut out = String::with_capacity(text.len());
+    let (mut kept, mut from) = (0, 0);
+    while let Some(found) = shape.find_at(text, from) {
+        let before = text.get(..found.start()).unwrap_or_default();
+        let after = text.get(found.end()..).unwrap_or_default();
+        let whole = !touches(before.chars().next_back()) && !touches(after.chars().next());
+        if let Some(stand_in) = whole.then(|| stand_in(found.range())).flatten() {
+            out.push_str(text.get(kept..found.start()).unwrap_or_default());
+            out.push_str(&stand_in);
+            kept = found.end();
+            from = found.end();
+        } else {
+            from = found.start() + 1;
+        }
+    }
+    out.push_str(text.get(kept..).unwrap_or_default());
+    out
+}
+
+/// Where `text` holds any of `words`.
+fn spans_of(words: &DashMap<String, ()>, text: &str) -> Vec<Range<usize>> {
+    words
+        .iter()
+        .flat_map(|word| {
+            let len = word.key().len();
+            text.match_indices(word.key().as_str())
+                .map(move |(start, _)| start..start + len)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Whether `found` lies inside one of `spans`.
+fn within(spans: &[Range<usize>], found: &Range<usize>) -> bool {
+    spans
+        .iter()
+        .any(|span| span.start <= found.start && found.end <= span.end)
+}
+
+/// `text` with every key of `known` that stands in it as a whole word, as
+/// `same` compares them, replaced by its value, and where those values now
+/// are. Longer keys win, a value once written is not scanned again, and
+/// nothing inside `written`, the stand-ins the text came with, is touched.
+fn replace_known(
+    text: &str,
+    known: &DashMap<String, String>,
+    written: &[Range<usize>],
+    same: fn(&str, &str) -> bool,
+) -> (String, Vec<Range<usize>>) {
+    if known.is_empty() {
+        return (text.to_owned(), Vec::new());
+    }
+    let mut known: Vec<(String, String)> = known
+        .iter()
+        .filter(|entry| !entry.key().is_empty())
+        .map(|entry| (entry.key().clone(), entry.value().clone()))
+        .collect();
+    known.sort_by_key(|(real, _)| std::cmp::Reverse(real.len()));
+
+    let word_edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    let mut out = String::with_capacity(text.len());
+    let mut replaced = Vec::new();
+    let mut rest = text;
+    let mut before = None;
+    while let Some(next) = rest.chars().next() {
+        let at = text.len() - rest.len();
+        let found = known.iter().find(|(real, _)| {
+            word_edge(before)
+                && rest.get(..real.len()).is_some_and(|head| same(head, real))
+                && word_edge(
+                    rest.get(real.len()..)
+                        .and_then(|after| after.chars().next()),
+                )
+                && !within(written, &(at..at + real.len()))
+        });
+        let taken = if let Some((real, value)) = found {
+            replaced.push(out.len()..out.len() + value.len());
+            out.push_str(value);
+            before = real.chars().last();
+            real.len()
+        } else {
+            out.push(next);
+            before = Some(next);
+            next.len_utf8()
+        };
+        rest = rest.get(taken..).unwrap_or_default();
+    }
+    (out, replaced)
+}
+
+/// A MAC as hostnames spell it, without separators.
+fn bare_mac(mac: &str) -> String {
+    mac.replace(':', "")
+}
+
+/// Whether the MAC-shaped text at `span` is only part of something longer: a
+/// chain of the same groups, such as `aabb.ccdd.eeff.0011`, or a UUID, whose
+/// last group is twelve digits. A word like the one in `cafe-aabbccddeeff`
+/// is no such group, whatever letters it is made of.
 fn chained(text: &str, span: Range<usize>) -> bool {
-    let joins = |separator: Option<char>, beyond: Option<char>| {
-        matches!(separator, Some('.' | ':' | '-')) && beyond.is_some_and(|c| c.is_ascii_hexdigit())
+    let before = text.get(..span.start).unwrap_or_default();
+    let after = text.get(span.end..).unwrap_or_default();
+    let mac = text.get(span).unwrap_or_default();
+    let Some((group, separator)) = mac.char_indices().find(|(_, c)| !c.is_ascii_hexdigit()) else {
+        return ends_as_a_uuid_begins(before);
     };
-    let mut before = text.get(..span.start).unwrap_or_default().chars().rev();
-    let mut after = text.get(span.end..).unwrap_or_default().chars();
-    joins(before.next(), before.next()) || joins(after.next(), after.next())
+    let is_group = |word: &str| word.len() == group && word.chars().all(|c| c.is_ascii_hexdigit());
+    let word_end = |c: char| !c.is_alphanumeric();
+    let previous = before
+        .strip_suffix(separator)
+        .and_then(|rest| rest.rsplit(word_end).next());
+    let next = after
+        .strip_prefix(separator)
+        .and_then(|rest| rest.split(word_end).next());
+    previous.is_some_and(is_group) || next.is_some_and(is_group)
+}
+
+/// Whether `text` ends in all of a UUID but its last group.
+fn ends_as_a_uuid_begins(text: &str) -> bool {
+    let start = text.len().checked_sub("8bd4a0f2-1c3e-4a5b-9d6f-".len());
+    start
+        .and_then(|start| text.get(start..))
+        .is_some_and(|groups| {
+            groups.chars().all(|c| c == '-' || c.is_ascii_hexdigit())
+                && groups.split('-').map(str::len).eq([8, 4, 4, 4, 0])
+        })
 }
 
 /// The SSID a JSON field holds: an `ssid` or `essid` field, or the name of
@@ -981,20 +1394,224 @@ fn simple_hash(input: &str) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
-    use crate::config::DemoConfig;
+    use crate::config::{DemoConfig, DemoShow};
+    use crate::fixtures::{client, device, from_json};
 
     fn test_config() -> DemoConfig {
         DemoConfig {
             enabled: true,
             redact_names: vec!["Alice".into(), "Bob".into()],
             keep_names: vec!["Bliss".into()],
-            redact_ssids: true,
-            redact_wan_ips: true,
-            redact_macs: false,
-            redact_isp: false,
+            show: vec![DemoShow::Macs, DemoShow::Isp],
             seed: None,
         }
+    }
+
+    #[test]
+    fn a_vpn_shows_no_name_public_end_or_raw_record() {
+        let vpn: unifly_api::VpnInventory = serde_json::from_value(serde_json::json!({
+            "servers": [{
+                "id": "s", "name": "Alice's VPN", "enabled": true,
+                "vpn_type": "wireguard-server", "local_port": 51820, "local_wan_ip": "any",
+                "interface": "wan", "gateway_subnet": "10.9.0.1/24",
+                "radius_profile_id": null, "exposed_to_site_vpn": null,
+                "fields": { "name": "Alice's VPN" },
+            }],
+            "site_to_site": [{
+                "id": "t", "name": "Branch", "enabled": true, "vpn_type": "ipsec-vpn",
+                "remote_site_id": null, "local_ip": "8.8.4.4", "interface": "wan",
+                "remote_host": "branch.ddns.net", "remote_vpn_subnets": ["10.8.0.0/24"],
+            }],
+            "clients": [{
+                "id": "c", "name": "Away", "enabled": true, "vpn_type": "openvpn-client",
+                "server_address": "8.8.8.8", "server_port": 1194, "local_address": null,
+                "username": "bob", "interface": null, "route_distance": null,
+            }],
+            "peers": [{
+                "id": "p", "server_id": "s", "name": "alice-laptop",
+                "interface_ip": "10.9.0.2", "interface_ipv6": null, "public_key": "a-key",
+                "allowed_ips": ["10.9.0.2/32"], "has_private_key": false,
+                "has_preshared_key": false,
+            }],
+            "connections": null,
+            "ipsec_sas": [{
+                "name": null, "remote_ip": "branch.ddns.net", "local_ip": "8.8.4.4",
+                "state": "ESTABLISHED", "tx_bytes": null, "rx_bytes": null,
+                "uptime": null, "ike_version": null,
+            }],
+            "magic_site_to_site": null,
+        }))
+        .expect("VPN fixture");
+        let shown = Sanitizer::new(&test_config()).sanitize_vpn_inventory(&vpn);
+        let text = serde_json::to_string(&shown).expect("JSON").to_lowercase();
+        for real in ["alice", "bob", "8.8.", "ddns", "a-key"] {
+            assert!(!text.contains(real), "{real} in {text}");
+        }
+        for kept in ["any", "10.9.0.1/24", "10.8.0.0/24"] {
+            assert!(text.contains(kept), "{kept} missing from {text}");
+        }
+        // The tunnel still finds its association.
+        let sas = shown.ipsec_sas.expect("associations");
+        assert_eq!(shown.site_to_site[0].remote_host, sas[0].remote_ip);
+    }
+
+    fn hiding_addresses() -> Sanitizer {
+        Sanitizer::new(&DemoConfig {
+            show: vec![DemoShow::Isp],
+            ..test_config()
+        })
+    }
+
+    /// Fail if any field of `shown` holds one of the addresses the
+    /// fixtures below use for real ones.
+    fn assert_no_address(what: &str, shown: &impl serde::Serialize) {
+        let text = serde_json::to_string(shown).expect("JSON").to_lowercase();
+        for real in ["8.8.", "2607:f8b0", "aa:bb:cc", "aabbcc"] {
+            assert!(!text.contains(real), "{what} shows {real}: {text}");
+        }
+    }
+
+    #[test]
+    fn no_field_of_a_network_shows_a_public_address() {
+        let s = hiding_addresses();
+        let network = s.sanitize_network(&from_json::<Network>(json!({
+            "id": "n1", "name": "Uplink 8.8.4.1", "enabled": true, "management": "Gateway",
+            "purpose": null, "is_default": false, "vlan_id": 40,
+            "subnet": "8.8.4.1/28", "gateway_ip": "8.8.4.1",
+            "dhcp": {
+                "enabled": true, "range_start": "8.8.4.3", "range_stop": "8.8.4.12",
+                "lease_time_secs": 86400, "dns_servers": ["8.8.8.8", "2607:f8b0::8", "10.0.0.2"],
+                "gateway": "8.8.4.1", "relay_servers": ["8.8.4.2"],
+            },
+            "ipv6_enabled": true, "ipv6_mode": "Static", "ipv6_prefix": "2607:f8b0:1::1/64",
+            "ipv6_additional_subnets": ["2607:f8b0:2::1/64"], "dhcpv6_enabled": true,
+            "dhcpv6_range_start": "::2", "dhcpv6_range_stop": "::ffff", "slaac_enabled": true,
+            "ipv6_dns_servers": ["2607:f8b0::9", "8.8.8.9"], "ipv6_ra_priority": null,
+            "ipv6_wan_id": null, "ntp_server": "8.8.8.10", "pxe_enabled": true,
+            "tftp_server": "8.8.8.11", "firewall_zone_id": null, "isolation_enabled": false,
+            "internet_access_enabled": true, "mdns_forwarding_enabled": false,
+            "cellular_backup_enabled": false, "origin": null,
+        })));
+        assert_no_address("a network", &network);
+        // The gateway reads the same in both fields, and the subnet keeps
+        // its size.
+        let gateway = network.gateway_ip.expect("a gateway");
+        assert_eq!(network.subnet, Some(format!("{gateway}/28")));
+        let dhcp = network.dhcp.expect("a DHCP server");
+        assert_eq!(dhcp.gateway, Some(gateway));
+        assert_eq!(dhcp.dns_servers.len(), 3);
+        assert_eq!(dhcp.dns_servers[2].to_string(), "10.0.0.2");
+        // Two stand-ins would draw a pool of the wrong size.
+        assert_eq!((dhcp.range_start, dhcp.range_stop), (None, None));
+        assert_eq!(network.dhcpv6_range_start.as_deref(), Some("::2"));
+    }
+
+    #[test]
+    fn no_field_of_a_device_or_client_shows_a_public_address_or_a_mac() {
+        let s = hiding_addresses();
+        let mut gateway = (*device(
+            "d1",
+            Some("GW 8.8.4.1"),
+            "aa:bb:cc:00:00:01",
+            Some("8.8.4.1"),
+        ))
+        .clone();
+        gateway.serial = Some("AABBCC000001".into());
+        gateway.wan_ipv6 = Some("2607:f8b0::1/64".into());
+        gateway.ipv6_addresses = vec!["2607:f8b0::2".parse().expect("IPv6")];
+        gateway.uplink_device_mac = Some(MacAddress::new("aa:bb:cc:00:00:02"));
+        gateway.ports = serde_json::from_value(json!([{
+            "index": 1, "name": "ISP 8.8.4.2", "state": "Up", "speed_mbps": null,
+            "max_speed_mbps": null, "connector": null, "poe": null,
+        }]))
+        .expect("port fixture");
+        assert_no_address("a device", &s.sanitize_device(&gateway));
+
+        let mut host = (*client(
+            "aa:bb:cc:00:00:03",
+            "host-8.8.4.5",
+            "aa:bb:cc:00:00:03",
+            Some("8.8.4.5"),
+        ))
+        .clone();
+        host.fixed_ip = Some("8.8.4.5".parse().expect("IPv4"));
+        host.network_name = Some("Uplink 8.8.4.1".into());
+        host.ipv6_addresses = vec!["2607:f8b0::5".parse().expect("IPv6")];
+        let shown = s.sanitize_client(&host);
+        assert_eq!(shown.fixed_ip.map(IpAddr::V4), shown.ip);
+        assert_eq!(shown.network_name, Some(s.sanitize_name("Uplink 8.8.4.1")));
+        assert_no_address("a client", &shown);
+
+        // Its record's ID stands in for the address a VPN client lacks.
+        host.mac = MacAddress::new("9b2f6c1e-7a3d-4c5b-8e9f-0a1b2c3d4e5f");
+        assert_eq!(s.sanitize_client(&host).hardware_mac(), None);
+    }
+
+    #[test]
+    fn no_field_of_a_rule_or_vpn_shows_a_public_address_or_a_mac() {
+        let s = hiding_addresses();
+        let endpoint = json!({ "zone_id": null, "filter": null });
+        let policy = s.sanitize_firewall_policy(&from_json::<FirewallPolicy>(json!({
+            "id": "p1", "name": "Block 8.8.4.6", "description": "from 8.8.4.6", "enabled": true,
+            "index": 1, "action": "Block", "ip_version": "Both", "source": endpoint,
+            "destination": endpoint, "source_summary": "8.8.4.6",
+            "destination_summary": "aa:bb:cc:00:00:04", "protocol_summary": null,
+            "schedule": null, "ipsec_mode": null, "connection_states": [],
+            "logging_enabled": false, "origin": null,
+        })));
+        assert_no_address("a firewall policy", &policy);
+        let zone = s.sanitize_firewall_zone(&from_json::<FirewallZone>(json!({
+            "id": "z1", "name": "Vendor 8.8.4.7", "network_ids": [], "origin": null,
+        })));
+        assert_no_address("a firewall zone", &zone);
+        let rule = s.sanitize_acl_rule(&from_json::<AclRule>(json!({
+            "id": "a1", "name": "Camera aa:bb:cc:00:00:05", "enabled": true, "index": 1,
+            "rule_type": "Mac", "action": "Block", "source_summary": "8.8.4.8",
+            "destination_summary": "aa:bb:cc:00:00:05",
+            "source_filter": { "mac": "aa:bb:cc:00:00:05" }, "destination_filter": null,
+            "enforcing_device_filter": null, "protocol_filter": null,
+            "network_id_filter": null, "origin": null,
+        })));
+        assert_no_address("an ACL rule", &rule);
+        let nat = s.sanitize_nat_policy(&from_json::<NatPolicy>(json!({
+            "id": "t1", "name": "8.8.4.9 to NAS", "description": "8.8.4.9", "enabled": true,
+            "nat_type": "Destination", "interface_id": null, "protocol": "tcp",
+            "src_address": "8.8.4.9", "src_port": null, "dst_address": "8.8.4.10/31",
+            "dst_port": "443", "translated_address": "10.0.0.9", "translated_port": null,
+            "rule_index": null, "origin": null,
+        })));
+        assert_no_address("a NAT rule", &nat);
+
+        let vpn = s.sanitize_vpn_inventory(&VpnInventory {
+            servers: vec![
+                serde_json::from_value(json!({
+                    "id": "s", "name": "Office 8.8.4.11", "enabled": true,
+                    "vpn_type": "wireguard-server", "local_port": 51820,
+                    "local_wan_ip": "8.8.4.11", "interface": "wan",
+                    "gateway_subnet": "8.8.5.1/28", "radius_profile_id": null,
+                    "exposed_to_site_vpn": null, "fields": {},
+                }))
+                .expect("VPN server fixture"),
+            ],
+            ..VpnInventory::default()
+        });
+        assert_no_address("a VPN server", &vpn);
+    }
+
+    /// A name to redact is redacted whatever carries it: SSIDs that stay
+    /// readable are still names.
+    #[test]
+    fn an_ssid_left_readable_still_hides_a_redacted_name() {
+        let s = Sanitizer::new(&DemoConfig {
+            show: vec![DemoShow::Ssids, DemoShow::Macs, DemoShow::Isp],
+            ..test_config()
+        });
+        assert_eq!(s.sanitize_ssid("Guest"), "Guest");
+        let shown = s.sanitize_ssid("Alice's WiFi");
+        assert!(!shown.contains("Alice"), "{shown}");
     }
 
     #[test]
@@ -1016,10 +1633,7 @@ mod tests {
             "connection_states": [], "logging_enabled": false, "origin": null
         }))
         .expect("policy fixture");
-        let sanitizer = Sanitizer::new(&DemoConfig {
-            redact_macs: true,
-            ..test_config()
-        });
+        let sanitizer = hiding_addresses();
 
         let shown = sanitizer.sanitize_firewall_policy(&policy);
 
@@ -1031,8 +1645,6 @@ mod tests {
 
     #[test]
     fn a_devices_port_labels_are_redacted_like_names() {
-        use crate::fixtures::device;
-
         let mut switch = (*device("d1", Some("sw-core"), "aa:bb:cc:00:00:01", None)).clone();
         switch.ports = serde_json::from_value(serde_json::json!([
             { "index": 1, "name": "Alice's desk", "state": "Up", "speed_mbps": 1000,
@@ -1090,7 +1702,7 @@ mod tests {
     fn public_ip_is_replaced() {
         let s = Sanitizer::new(&test_config());
         let public = "8.8.8.8".parse().expect("valid IP");
-        let result = s.sanitize_wan_ip(public);
+        let result = s.sanitize_ip(public);
         assert_ne!(result, public);
         match result {
             IpAddr::V4(v4) => {
@@ -1106,7 +1718,7 @@ mod tests {
     fn private_ip_is_kept() {
         let s = Sanitizer::new(&test_config());
         let private: IpAddr = "192.168.1.1".parse().expect("valid IP");
-        assert_eq!(s.sanitize_wan_ip(private), private);
+        assert_eq!(s.sanitize_ip(private), private);
     }
 
     #[test]
@@ -1227,7 +1839,7 @@ mod tests {
                         barrier.wait();
                         (
                             sanitizer.sanitize_ssid("Shared Network"),
-                            sanitizer.sanitize_wan_ip("8.8.4.4".parse().expect("public IP")),
+                            sanitizer.sanitize_ip("8.8.4.4".parse().expect("public IP")),
                         )
                     })
                 })
@@ -1239,9 +1851,65 @@ mod tests {
         });
         assert!(values.iter().all(|value| value == &values[0]));
         assert_eq!(sanitizer.ssid_counter.load(Ordering::Relaxed), 2);
-        assert_eq!(sanitizer.wan_ip_counter.load(Ordering::Relaxed), 2);
+        assert_eq!(sanitizer.wan_ip_counter.load(Ordering::Relaxed), 1);
         assert_eq!(sanitizer.sanitize_ssid(&values[0].0), values[0].0);
-        assert_eq!(sanitizer.sanitize_wan_ip(values[0].1), values[0].1);
+        assert_eq!(sanitizer.sanitize_ip(values[0].1), values[0].1);
+    }
+
+    #[test]
+    fn every_public_address_has_its_own_stand_in() {
+        let sanitizer = Sanitizer::new(&test_config());
+        let real: Vec<IpAddr> = (0..2_000_u32)
+            .map(|index| IpAddr::V4(Ipv4Addr::from_bits(0x0808_0000 + index)))
+            .collect();
+        let shown: Vec<IpAddr> = real.iter().map(|ip| sanitizer.sanitize_ip(*ip)).collect();
+
+        assert_eq!(shown[0].to_string(), "198.51.100.2");
+        let distinct: std::collections::HashSet<_> = shown.iter().collect();
+        assert_eq!(distinct.len(), real.len());
+        for (real, shown) in real.iter().zip(&shown) {
+            assert_ne!(real, shown);
+            assert_eq!(sanitizer.sanitize_ip(*shown), *shown, "redacted twice");
+        }
+    }
+
+    #[cfg(feature = "tui")]
+    #[test]
+    fn a_stand_in_leads_back_to_its_address_and_anything_else_is_as_typed() {
+        let sanitizer = Sanitizer::new(&test_config());
+        let ip = |text: &str| text.parse::<IpAddr>().expect("address");
+        for real in ["8.8.8.8", "2606:4700::1111", "fe80::1", "10.40.0.1"] {
+            let shown = sanitizer.sanitize_ip(ip(real));
+            assert_eq!(sanitizer.real_ip(shown), ip(real));
+        }
+        for typed in ["9.9.9.9", "198.51.100.200", "2001:db8::5"] {
+            assert_eq!(sanitizer.real_ip(ip(typed)), ip(typed));
+        }
+    }
+
+    #[cfg(feature = "tui")]
+    #[test]
+    fn a_text_edited_from_a_shown_one_holds_the_stand_in() {
+        let sanitizer = hiding_addresses();
+        let mac = MacAddress::new("aa:bb:cc:dd:ee:ff");
+        for shown in [
+            sanitizer.sanitize_name("Alice's desk"),
+            sanitizer.sanitize_ssid("HomeNet"),
+            sanitizer.sanitize_name("WAN 8.8.4.1"),
+            sanitizer.sanitize_name("tunnel 2606:4700::1111"),
+            sanitizer.sanitize_mac(&mac).to_string(),
+        ] {
+            for edited in [
+                shown.clone(),
+                format!("{shown}2"),
+                format!("old {shown} rack"),
+            ] {
+                assert!(sanitizer.holds_stand_in(&edited), "{edited}");
+            }
+        }
+        for typed in ["Alice's desk", "HomeNet", "cam-dock", "WAN 10.0.0.1", ""] {
+            assert!(!sanitizer.holds_stand_in(typed), "{typed}");
+        }
     }
 
     #[test]
@@ -1271,8 +1939,11 @@ mod tests {
     }
 
     #[test]
-    fn default_text_keeps_macs_times_and_paths() {
-        let s = Sanitizer::new(&DemoConfig::default());
+    fn text_keeps_macs_times_and_paths_when_macs_may_show() {
+        let s = Sanitizer::new(&DemoConfig {
+            show: vec![DemoShow::Macs],
+            ..DemoConfig::default()
+        });
         for text in [
             "Device not found: aa:bb:cc:dd:ee:ff at 12:34:56 via unifly::tui",
             "AA-BB-CC-DD-EE-FF roamed at 09:41",
@@ -1281,6 +1952,151 @@ mod tests {
         ] {
             assert_eq!(s.sanitize_text(text), text);
         }
+    }
+
+    #[test]
+    fn demo_alone_hides_all_but_the_names_it_has_no_words_for() {
+        let s = Sanitizer::new(&DemoConfig::default());
+        let mac = MacAddress::new("aa:bb:cc:dd:ee:ff");
+        assert_ne!(s.sanitize_mac(&mac), mac);
+        assert_ne!(s.sanitize_ssid("Alice's WiFi"), "Alice's WiFi");
+        assert_eq!(s.sanitize_name("Alice's Phone"), "Alice's Phone");
+    }
+
+    #[cfg(feature = "tui")]
+    #[test]
+    fn names_are_hidden_only_once_there_are_words_for_them() {
+        assert!(!Sanitizer::new(&DemoConfig::default()).hides_names());
+        assert!(Sanitizer::new(&test_config()).hides_names());
+    }
+
+    #[test]
+    fn a_hostname_made_of_a_known_mac_hides_it() {
+        let s = Sanitizer::new(&DemoConfig::default());
+        let mac = s.sanitize_mac(&MacAddress::new("1c:2d:3e:4f:5a:6b"));
+        let bare = mac.as_str().replace(':', "");
+        for (name, shown) in [
+            ("BRW1C2D3E4F5A6B", format!("BRW{bare}")),
+            ("RINCON_1C2D3E4F5A6B01400", format!("RINCON_{bare}01400")),
+            ("ESP321c2d3e4f5a6b", format!("ESP32{bare}")),
+        ] {
+            assert_eq!(s.sanitize_name(name), shown);
+            assert_eq!(
+                s.sanitize_name(&shown),
+                shown,
+                "a stand-in was mapped again"
+            );
+        }
+        // Nothing has said that these digits are a MAC.
+        assert_eq!(s.sanitize_name("job9f8e7d6c5b4a3"), "job9f8e7d6c5b4a3");
+    }
+
+    #[test]
+    fn a_client_named_after_its_own_mac_hides_it() {
+        let printer = client("Printer", "BRW1C2D3E4F5A6B", "1c:2d:3e:4f:5a:6b", None);
+        let shown = Sanitizer::new(&DemoConfig::default()).sanitize_client(&printer);
+        let hostname = shown.hostname.expect("hostname");
+        assert!(!hostname.contains("1C2D3E4F5A6B"), "{hostname}");
+    }
+
+    #[test]
+    fn text_shows_a_listed_name_as_the_lists_do() {
+        let s = Sanitizer::new(&DemoConfig {
+            redact_names: vec!["alice".into()],
+            keep_names: vec!["printer".into()],
+            ..DemoConfig::default()
+        });
+        let shown = s.sanitize_name("Alice Smith's iPhone");
+        for text in ["Alice Smith's iPhone roamed", "alice smith's iphone roamed"] {
+            assert_eq!(s.sanitize_text(text), format!("{shown} roamed"));
+        }
+
+        // A name to keep is one only a list can tell.
+        let unlisted = s.sanitize_text("Alice Printer is offline");
+        assert!(!unlisted.contains("Alice"), "{unlisted}");
+        assert_eq!(s.sanitize_name("Alice Printer"), "Alice Printer");
+        s.sanitize_name("alice");
+        assert_eq!(
+            s.sanitize_text("Alice Printer is offline"),
+            "Alice Printer is offline"
+        );
+    }
+
+    #[test]
+    fn a_word_to_keep_nearby_does_not_show_another_name() {
+        let s = Sanitizer::new(&DemoConfig {
+            redact_names: vec!["alice".into(), "bob".into()],
+            keep_names: vec!["printer".into(), "pixel".into()],
+            ..DemoConfig::default()
+        });
+        s.sanitize_name("alice-printer");
+        for text in [
+            "client=alice-phone,ap=printer-room",
+            r#"{"name":"alice-phone","group":"printer"}"#,
+            "https://portal/alice?from=printer",
+            "alice-phoneがprinterに接続しました",
+            "bob/alice",
+            "alice-printer2 joined",
+        ] {
+            let shown = s.sanitize_text(text);
+            assert!(!shown.contains("alice"), "{shown}");
+        }
+    }
+
+    #[cfg(feature = "tui")]
+    #[test]
+    fn a_network_named_like_a_site_ssid_shares_the_stand_in() {
+        let on = |ssid: &str| {
+            let mut held = (*client("Phone", "", "1c:2d:3e:4f:5a:6b", None)).clone();
+            held.wireless =
+                Some(serde_json::from_value(json!({ "ssid": ssid })).expect("wireless"));
+            Arc::new(held)
+        };
+        let s = Sanitizer::new(&DemoConfig::default());
+        s.sanitize_ssid("IoT");
+        assert_eq!(s.sanitize_name("IoT"), "IoT", "a neighbor's SSID");
+
+        assert!(s.learn(&[], &[on("Smith Family WiFi")]));
+        assert!(!s.learn(&[], &[on("Smith Family WiFi")]));
+        let ssid = s.sanitize_ssid("Smith Family WiFi");
+        assert_eq!(s.sanitize_name("Smith Family WiFi"), ssid);
+        assert_eq!(s.sanitize_name("Cameras"), "Cameras");
+
+        let shown = Sanitizer::new(&DemoConfig {
+            show: vec![DemoShow::Ssids, DemoShow::Macs],
+            ..DemoConfig::default()
+        });
+        assert!(!shown.learn(&[], &[on("Smith Family WiFi")]));
+        assert_eq!(
+            shown.sanitize_name("Smith Family WiFi"),
+            "Smith Family WiFi"
+        );
+    }
+
+    /// Port labels are often a client's hostname, and the devices are on
+    /// screen before a client joins.
+    #[cfg(feature = "tui")]
+    #[test]
+    fn a_client_that_joins_is_new_even_after_an_event_named_it() {
+        let printer = client("Printer", "", "1c:2d:3e:4f:5a:6b", None);
+        let s = Sanitizer::new(&DemoConfig::default());
+        s.sanitize_text("1c:2d:3e:4f:5a:6b joined");
+        assert!(s.learn(&[], std::slice::from_ref(&printer)));
+        assert!(!s.learn(&[], &[printer]));
+        let label = s.sanitize_name("BRW1C2D3E4F5A6B");
+        assert!(!label.contains("1C2D3E4F5A6B"), "{label}");
+    }
+
+    #[test]
+    fn an_ssid_stand_in_in_text_is_not_mapped_again() {
+        let s = Sanitizer::new(&DemoConfig::default());
+        let (shown, word) = (0..20)
+            .map(|n| s.sanitize_ssid(&format!("office-{n}")))
+            .find_map(|shown| Some((shown.clone(), shown.split_once(' ')?.0.to_owned())))
+            .expect("a stand-in of two words");
+        // Another network goes by a word of that stand-in.
+        assert_ne!(s.sanitize_ssid(&word), word);
+        assert_eq!(s.sanitize_text(&shown), shown);
     }
 
     #[test]
@@ -1373,8 +2189,7 @@ mod tests {
     #[test]
     fn redacting_macs_redacts_ipv6_addresses_too() {
         let s = Sanitizer::new(&DemoConfig {
-            redact_wan_ips: false,
-            redact_macs: true,
+            show: vec![DemoShow::WanIps],
             ..DemoConfig::default()
         });
         let eui64 = "2601:600:8284:c9d1:6e63:f8ff:fe36:5342";
@@ -1388,8 +2203,6 @@ mod tests {
     fn stand_ins_are_not_mapped_again() {
         let s = Sanitizer::new(&DemoConfig {
             redact_names: vec!["alice".into(), "pixel".into()],
-            redact_ssids: true,
-            redact_macs: true,
             ..DemoConfig::default()
         });
 
@@ -1415,8 +2228,6 @@ mod tests {
     #[test]
     fn ssids_and_bssids_get_the_list_stand_ins_everywhere() {
         let s = Sanitizer::new(&DemoConfig {
-            redact_ssids: true,
-            redact_macs: true,
             ..DemoConfig::default()
         });
         let ssid = s.sanitize_ssid("NeonHarbor");
@@ -1447,7 +2258,6 @@ mod tests {
     #[test]
     fn bare_and_dotted_macs_are_redacted_but_other_hex_is_not() {
         let s = Sanitizer::new(&DemoConfig {
-            redact_macs: true,
             ..DemoConfig::default()
         });
         let mac = s.sanitize_mac(&MacAddress::new("aa:bb:cc:dd:ee:ff"));
@@ -1462,8 +2272,45 @@ mod tests {
             "sha 0123456789abcdef0123456789abcdef",
             "id 0123456789abc and 0123456789a",
             "aabb.ccdd.eeff.0011 and aabb.ccdd",
+            "EUI-64 aa-bb-cc-dd-ee-ff-00-11",
+            "network 8bd4a0f2-1c3e-4a5b-9d6f-aabbccddeeff",
+            "id_8BD4A0F2-1C3E-4A5B-9D6F-AABBCCDDEEFF_old",
         ] {
             assert_eq!(s.sanitize_text(text), text);
+        }
+    }
+
+    #[test]
+    fn an_address_inside_a_name_is_redacted() {
+        let s = Sanitizer::new(&DemoConfig {
+            ..DemoConfig::default()
+        });
+        let mac = s.sanitize_mac(&MacAddress::new("aa:bb:cc:dd:ee:ff"));
+        for name in [
+            "mac-aabbccddeeff",
+            "aabbccddeeff-cafe",
+            "4a5b-9d6f-aabbccddeeff",
+            "esp_aabbccddeeff_2",
+            "mac-aabb.ccdd.eeff",
+            "cafe-aa-bb-cc-dd-ee-ff",
+            "mac12-aa-bb-cc-dd-ee-ff",
+            "ap_aa:bb:cc:dd:ee:ff_up",
+        ] {
+            let shown = s.sanitize_name(name);
+            assert!(shown.contains(mac.as_str()), "{name} shows as {shown}");
+        }
+
+        let ip = s.sanitize_ip("8.8.4.1".parse().expect("ip"));
+        assert_eq!(s.sanitize_name("WAN_8.8.4.1"), format!("WAN_{ip}"));
+        assert_eq!(s.sanitize_name("8.8.4.1_backup"), format!("{ip}_backup"));
+        assert_eq!(s.sanitize_name("eth1.8.8.4.1"), format!("eth1.{ip}"));
+        for name in [
+            "U7-8.0.28.1x",
+            "v8.0.28.1",
+            "WAN_192.168.1.1",
+            "\u{0663}.\u{0663}.\u{0663}.\u{0663}",
+        ] {
+            assert_eq!(s.sanitize_name(name), name);
         }
     }
 
@@ -1480,7 +2327,6 @@ mod tests {
     #[test]
     fn ssids_an_item_names_are_mapped_before_its_text() {
         let s = Sanitizer::new(&DemoConfig {
-            redact_ssids: true,
             ..DemoConfig::default()
         });
 
@@ -1537,8 +2383,6 @@ mod tests {
         let s = Sanitizer::new(&DemoConfig {
             enabled: true,
             redact_names: vec!["Alice".into()],
-            redact_macs: true,
-            redact_wan_ips: true,
             ..DemoConfig::default()
         });
         let ap = s.sanitize_mac(&MacAddress::new("aa:bb:cc:00:11:22"));
@@ -1564,6 +2408,56 @@ mod tests {
             !drawn.to_lowercase().contains("aa:bb:cc:00:11:22"),
             "{drawn}"
         );
+    }
+
+    #[test]
+    fn a_dns_record_shows_no_real_name_or_wan_address() {
+        let s = Sanitizer::new(&test_config());
+        let record = |kind: &str, domain: &str, value: &str| {
+            s.sanitize_dns_policy(
+                &serde_json::from_value(serde_json::json!({
+                    "id": "r1", "policy_type": kind, "enabled": true, "domain": domain,
+                    "value": value, "server_domain": value, "origin": null, "ttl_seconds": null,
+                }))
+                .expect("DNS record fixture"),
+            )
+        };
+        let spf = record("TxtRecord", "alice.example", "v=spf1 ip4:8.8.4.4 -all");
+        assert!(!spf.domain.contains("alice"), "{}", spf.domain);
+        assert!(!spf.value.contains("8.8.4.4"), "{}", spf.value);
+        let alias = record("CnameRecord", "www.example", "alice.example");
+        for shown in [Some(alias.value), alias.server_domain] {
+            assert!(!shown.expect("kept").contains("alice"));
+        }
+        let host = record("ARecord", "nas.example", "10.0.10.5");
+        assert_eq!(host.value, "10.0.10.5", "a LAN address gives nothing away");
+    }
+
+    /// Whatever else is redacted: a code on a shared screen is a way in.
+    #[test]
+    fn a_voucher_never_shows_its_code() {
+        let s = Sanitizer::new(&DemoConfig {
+            redact_names: Vec::new(),
+            ..test_config()
+        });
+        let voucher = |id: &str| {
+            s.sanitize_voucher(
+                &serde_json::from_value(serde_json::json!({
+                    "id": id, "code": "4861409510", "name": "Guests", "created_at": null,
+                    "activated_at": null, "expires_at": null, "expired": false,
+                    "time_limit_minutes": 60, "data_usage_limit_mb": null,
+                    "authorized_guest_limit": null, "authorized_guest_count": 0,
+                    "rx_rate_limit_kbps": null, "tx_rate_limit_kbps": null,
+                }))
+                .expect("voucher fixture"),
+            )
+            .code
+        };
+        let shown = voucher("v1");
+        assert_ne!(shown, "4861409510");
+        assert_eq!(shown.len(), 10, "{shown}");
+        assert_eq!(shown, voucher("v1"), "a refresh keeps the stand-in");
+        assert_ne!(shown, voucher("v2"), "it is not made from the code");
     }
 
     #[test]

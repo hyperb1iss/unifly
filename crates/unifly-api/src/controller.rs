@@ -29,14 +29,18 @@ pub(crate) mod ports;
 mod query;
 mod refresh;
 mod runtime;
-mod session_queries;
+pub(crate) mod session_queries;
 mod subscriptions;
 mod support;
 
 #[cfg(feature = "demo")]
 pub(crate) use commands::fixed_ip;
 pub use event_history::EventHistoryQuery;
+#[cfg(feature = "demo")]
+pub(crate) use payloads::dns as dns_fields;
 pub use ports::{ApplyPortsSummary, PortChange, PortProfileUpdate};
+#[cfg(feature = "demo")]
+pub(crate) use session_queries::vpn_inventory_from_raw;
 
 use self::support::{
     client_mac, device_mac, integration_client_context, integration_site_context,
@@ -193,8 +197,8 @@ impl Controller {
 
     /// One-shot: connect, run closure, disconnect.
     ///
-    /// Optimized for CLI: disables WebSocket and periodic refresh since
-    /// we only need a single request-response cycle.
+    /// Optimized for CLI: nothing runs in the background, since we only
+    /// need a single request-response cycle.
     pub async fn oneshot<F, Fut, T>(config: ControllerConfig, f: F) -> Result<T, CoreError>
     where
         F: FnOnce(Controller) -> Fut,
@@ -203,6 +207,7 @@ impl Controller {
         let mut cfg = config;
         cfg.websocket_enabled = false;
         cfg.refresh_interval_secs = 0;
+        cfg.polling_interval_secs = 0;
 
         let controller = Controller::new(cfg);
         controller.connect().await?;

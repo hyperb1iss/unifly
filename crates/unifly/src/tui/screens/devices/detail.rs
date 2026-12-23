@@ -1,18 +1,20 @@
 //! The open detail pane: which device and tab it shows, the cursor in the
 //! tab's list, and the port profiles fetched for the Ports tab.
 
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::TableState;
 
 use unifly_api::model::{PoeMode, Port, PortProfile};
-use unifly_api::{Client, Device, EntityId};
+use unifly_api::{Client, Device, EntityId, MacAddress};
 
 use super::DevicesScreen;
-use super::commands::is_gateway;
+use super::commands::{device_name, is_gateway};
 use crate::tui::action::{Action, DeviceDetailTab};
-use crate::tui::table::TableScroll;
+use crate::tui::table::{Rows, TableScroll};
 use crate::tui::widgets::click::HitMap;
 
 /// The per-port configuration the controller holds for a switch.
@@ -27,6 +29,14 @@ pub(super) enum Profiles {
     Unavailable(String),
 }
 
+/// A client the Clients tab lists.
+#[derive(Debug)]
+pub(super) struct ListedClient {
+    pub(super) client: Arc<Client>,
+    /// The device it attaches to, where that is not the open one.
+    pub(super) via: Option<String>,
+}
+
 #[derive(Debug)]
 pub(super) struct Detail {
     pub(super) device_id: EntityId,
@@ -38,6 +48,9 @@ pub(super) struct Detail {
     /// A request for fresh profiles is out; the ones shown stay until it
     /// answers.
     pub(super) refreshing: bool,
+    /// The clients of the device, once something has asked for them. New
+    /// clients, or devices that are linked another way, start it over.
+    clients: OnceCell<Rows<ListedClient>>,
 }
 
 impl Detail {
@@ -49,6 +62,7 @@ impl Detail {
             scroll: TableScroll::default(),
             profiles: Profiles::default(),
             refreshing: false,
+            clients: OnceCell::new(),
         }
     }
 
@@ -113,65 +127,131 @@ pub(super) fn ordered_ports(device: &Device) -> Vec<&Port> {
     ports
 }
 
+/// The devices of a site by what names them as an uplink. Where two share
+/// a name the first one listed has it.
+struct Fleet<'a> {
+    devices: &'a [Arc<Device>],
+    by_mac: HashMap<&'a MacAddress, &'a Device>,
+    by_id: HashMap<&'a EntityId, &'a Device>,
+}
+
+impl<'a> Fleet<'a> {
+    fn new(devices: &'a [Arc<Device>]) -> Self {
+        let (mut by_mac, mut by_id) = (HashMap::new(), HashMap::new());
+        for device in devices {
+            by_mac.entry(&device.mac).or_insert(&**device);
+            by_id.entry(&device.id).or_insert(&**device);
+        }
+        Self {
+            devices,
+            by_mac,
+            by_id,
+        }
+    }
+
+    /// The device `client` attaches to: by uplink MAC, else uplink ID,
+    /// else, for a wireless client reporting neither, by BSSID. The switch
+    /// port goes with the MAC, so an ID never stands in for a MAC that
+    /// names no device here.
+    fn attach(&self, client: &Client) -> Option<&'a Device> {
+        let found = if let Some(mac) = &client.uplink_device_mac {
+            self.by_mac.get(mac)
+        } else if let Some(id) = &client.uplink_device_id {
+            self.by_id.get(id)
+        } else {
+            self.by_mac.get(client.wireless.as_ref()?.bssid.as_ref()?)
+        };
+        found.copied()
+    }
+
+    /// The device one hop closer to the gateway: by MAC, else by ID.
+    fn above(&self, device: &Device) -> Option<&'a Device> {
+        let by_mac = device.uplink_device_mac.as_ref();
+        by_mac
+            .and_then(|mac| self.by_mac.get(mac))
+            .or_else(|| self.by_id.get(device.uplink_device_id.as_ref()?))
+            .copied()
+    }
+
+    /// The devices that reach `ancestor` by following uplinks.
+    fn downstream_of(&self, ancestor: &Device) -> HashSet<&'a EntityId> {
+        let reaches = |device: &'a Device| {
+            let mut current = device;
+            // A chain longer than the fleet is a loop in the reported
+            // uplinks.
+            for _ in 0..self.devices.len() {
+                match self.above(current) {
+                    Some(above) if above.id == ancestor.id => return true,
+                    Some(above) => current = above,
+                    None => return false,
+                }
+            }
+            false
+        };
+        let devices = self.devices.iter().map(|device| &**device);
+        devices
+            .filter(|device| reaches(device))
+            .map(|device| &device.id)
+            .collect()
+    }
+}
+
+/// Whether two device lists name the same devices, linked the same way, so
+/// that every client is behind the same ones.
+pub(super) fn same_links(old: &[Arc<Device>], new: &[Arc<Device>]) -> bool {
+    let same = |(old, new): (&Arc<Device>, &Arc<Device>)| {
+        old.id == new.id
+            && old.mac == new.mac
+            && old.name == new.name
+            && old.device_type == new.device_type
+            && old.uplink_device_mac == new.uplink_device_mac
+            && old.uplink_device_id == new.uplink_device_id
+    };
+    old.len() == new.len() && old.iter().zip(new).all(same)
+}
+
 impl DevicesScreen {
     pub(super) fn detail_device(&self) -> Option<&Arc<Device>> {
         let id = &self.detail.as_ref()?.device_id;
         self.devices.iter().find(|device| device.id == *id)
     }
 
-    /// The device `client` attaches to: by uplink MAC, else uplink ID,
-    /// else, for a wireless client reporting neither, by BSSID.
-    pub(super) fn attach_device(&self, client: &Client) -> Option<&Arc<Device>> {
-        self.devices.iter().find(|device| {
-            if let Some(mac) = &client.uplink_device_mac {
-                return *mac == device.mac;
-            }
-            if let Some(id) = &client.uplink_device_id {
-                return *id == device.id;
-            }
-            client
-                .wireless
-                .as_ref()
-                .and_then(|wireless| wireless.bssid.as_ref())
-                .is_some_and(|bssid| *bssid == device.mac)
-        })
+    /// The clients the Clients tab lists for the open device: the ones
+    /// attached to it. A gateway counts every client that reaches it, so
+    /// its list also takes the clients of the devices downstream of it.
+    pub(super) fn detail_clients(&self) -> &[ListedClient] {
+        self.detail_rows().map_or(&[], |rows| rows)
     }
 
-    /// Whether `device` reaches `ancestor` by following uplinks.
-    fn is_downstream_of(&self, device: &Device, ancestor: &Device) -> bool {
-        let mut current = device;
-        // A chain longer than the fleet is a loop in the reported uplinks.
-        for _ in 0..self.devices.len() {
-            let upstream = self.devices.iter().find(|other| {
-                current
-                    .uplink_device_mac
-                    .as_ref()
-                    .is_some_and(|mac| *mac == other.mac)
-                    || current
-                        .uplink_device_id
-                        .as_ref()
-                        .is_some_and(|id| *id == other.id)
-            });
-            match upstream {
-                Some(upstream) if upstream.id == ancestor.id => return true,
-                Some(upstream) => current = upstream,
-                None => return false,
-            }
+    /// The same as the table draws them.
+    pub(super) fn detail_rows(&self) -> Option<&Rows<ListedClient>> {
+        let device = self.detail_device()?;
+        let clients = &self.detail.as_ref()?.clients;
+        Some(clients.get_or_init(|| self.clients_of(device).into()))
+    }
+
+    /// Work the open device's clients out again when next asked for them.
+    pub(super) fn forget_detail_clients(&mut self) {
+        if let Some(detail) = &mut self.detail {
+            detail.clients.take();
         }
-        false
     }
 
-    /// The clients the Clients tab lists for `device`: the ones attached to
-    /// it. A gateway counts every client that reaches it, so its list also
-    /// takes the clients of the devices downstream of it.
-    pub(super) fn device_clients(&self, device: &Device) -> Vec<&Arc<Client>> {
-        let whole_branch = is_gateway(device);
+    fn clients_of(&self, open: &Device) -> Vec<ListedClient> {
+        let fleet = Fleet::new(&self.devices);
+        let branch = if is_gateway(open) {
+            fleet.downstream_of(open)
+        } else {
+            HashSet::new()
+        };
         self.clients
             .iter()
-            .filter(|client| {
-                self.attach_device(client).is_some_and(|attached| {
-                    attached.id == device.id
-                        || (whole_branch && self.is_downstream_of(attached, device))
+            .filter_map(|client| {
+                let attached = fleet.attach(client)?;
+                let own = attached.id == open.id;
+                (own || branch.contains(&attached.id)).then(|| ListedClient {
+                    client: Arc::clone(client),
+                    via: (!own).then(|| device_name(attached).to_owned()),
                 })
             })
             .collect()
@@ -184,7 +264,7 @@ impl DevicesScreen {
         };
         match detail.tab {
             DeviceDetailTab::Ports => device.ports.len(),
-            DeviceDetailTab::Clients => self.device_clients(device).len(),
+            DeviceDetailTab::Clients => self.detail_clients().len(),
             _ => 0,
         }
     }
@@ -228,20 +308,17 @@ impl DevicesScreen {
         if detail.tab != DeviceDetailTab::Clients {
             return None;
         }
-        let device = self.detail_device()?;
-        self.device_clients(device)
-            .get(detail.cursor_index())
-            .copied()
+        let listed = self.detail_clients().get(detail.cursor_index())?;
+        Some(&listed.client)
     }
 
     /// Put the Clients tab's cursor back on the client it was on, after
     /// the list changed around it. A client that left leaves the cursor
     /// on its row.
     pub(super) fn follow_cursor_client(&mut self, id: Option<&EntityId>) {
-        let row = self.detail_device().zip(id).and_then(|(device, id)| {
-            self.device_clients(device)
-                .iter()
-                .position(|client| client.id == *id)
+        let row = id.and_then(|id| {
+            let mut listed = self.detail_clients().iter();
+            listed.position(|listed| listed.client.id == *id)
         });
         if let (Some(row), Some(detail)) = (row, &mut self.detail) {
             detail.cursor.select(Some(row));

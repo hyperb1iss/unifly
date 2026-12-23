@@ -7,5 +7,5 @@ mod data_store;
 mod refresh;
 
 pub use data_store::DataStore;
-pub use refresh::RetainedAges;
+pub use refresh::{FailedReads, RetainedAges};
 pub(crate) use refresh::{RefreshSnapshot, event_storage_key};

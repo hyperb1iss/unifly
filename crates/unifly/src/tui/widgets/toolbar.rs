@@ -96,7 +96,7 @@ pub fn right_room(width: u16, left: usize) -> usize {
 }
 
 /// Columns between two chips on the right side.
-const CHIP_GAP: usize = 3;
+pub const CHIP_GAP: usize = 3;
 
 /// Draw `left` from the left edge of `area` and, against its right edge,
 /// as many of `chips` as fit beside it. The chips are given least

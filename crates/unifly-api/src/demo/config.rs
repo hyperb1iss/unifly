@@ -30,19 +30,19 @@ use crate::store::RefreshSnapshot;
 /// Lease a DHCP server gets when a request does not name one.
 const DEFAULT_LEASE_SECS: u64 = 86_400;
 
-fn invalid(message: impl Into<String>) -> CoreError {
+pub(super) fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::ValidationFailed {
         message: message.into(),
     }
 }
 
-fn rejected(message: impl Into<String>) -> CoreError {
+pub(super) fn rejected(message: impl Into<String>) -> CoreError {
     CoreError::Rejected {
         message: message.into(),
     }
 }
 
-fn not_found(entity_type: &str, id: &EntityId) -> CoreError {
+pub(super) fn not_found(entity_type: &str, id: &EntityId) -> CoreError {
     CoreError::NotFound {
         entity_type: entity_type.into(),
         identifier: id.to_string(),
@@ -166,7 +166,13 @@ impl Simulation {
         }
     }
 
-    fn admin_event(&mut self, now: Timestamp, key: &str, message: String, delta: &mut Delta) {
+    pub(super) fn admin_event(
+        &mut self,
+        now: Timestamp,
+        key: &str,
+        message: String,
+        delta: &mut Delta,
+    ) {
         let event = self.event(now, ADMIN_INFO, key, message);
         delta.events.push(event);
         delta.config_changed = true;

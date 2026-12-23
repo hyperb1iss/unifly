@@ -4,18 +4,19 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Cell, Row, Table};
+use ratatui::widgets::{Block, BorderType, Borders};
 
-use unifly_api::{Device, DeviceState};
+use unifly_api::Device;
+use unifly_api::model::PortState;
 
 use crossterm::event::KeyCode;
 
-use crate::tui::table::{Column, plan_columns};
+use crate::tui::table::{Sheet, known, marker, place_detail};
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Click, Hint};
 use crate::tui::widgets::{bytes_fmt, status_indicator, sub_tabs, toolbar};
 
-use super::detail::{detail_height, detail_hints, render_detail};
+use super::detail::{detail_height, detail_hints, load_color, render_detail, uplink_label};
 use super::grid;
 use crate::tui::screens::devices::DevicesScreen;
 use crate::tui::screens::devices::commands::{is_gateway, is_pending, is_reachable};
@@ -40,56 +41,29 @@ pub(super) fn render_screen(screen: &DevicesScreen, frame: &mut Frame, area: Rec
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    // An open detail takes the rows its tab needs, and sits right under
-    // the table where the table is shorter than its share, so the tab
-    // strip stays on one row as the tabs change. The table keeps at least
-    // a third of the screen; on a very short one the pane takes all of it.
-    let detail_device = screen.detail_device();
-    let (table_area, detail_area) = if let Some(device) = detail_device {
-        let table = table_rows(filtered.len());
-        let room = inner
-            .height
-            .saturating_sub(grid::list_rows_beside_detail(inner.height).min(table));
-        let pane = detail_height(screen, device, inner.width, room).min(room);
-        let list = (inner.height - pane).min(table);
-        // A filter bar and a header with no device under them say nothing.
-        let list = if list < MIN_TABLE_ROWS { 0 } else { list };
-        let table_area = Rect {
-            height: list,
-            ..inner
-        };
-        let detail_area = Rect {
-            y: inner.y + list,
-            height: pane,
-            ..inner
-        };
-        (table_area, Some(detail_area))
-    } else {
-        (inner, None)
+    let [toolbar, body] =
+        Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
+    render_filter_bar(screen, frame, toolbar);
+
+    let detail = screen.detail_device();
+    let (list, pane) = match detail {
+        Some(device) => {
+            let rows = u16::try_from(filtered.len() + 1).unwrap_or(u16::MAX);
+            let place = place_detail(body, rows, |width, room| {
+                detail_height(screen, device, width, room)
+            });
+            (place.list, place.detail)
+        }
+        None => (body, Rect::default()),
     };
-
-    let layout = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(table_area);
-
-    render_filter_bar(screen, frame, layout[0]);
     if filtered.is_empty() {
-        grid::note(frame, layout[1], &empty_note(screen));
+        grid::note(frame, list, &empty_note(screen));
     } else {
-        render_device_table(screen, frame, layout[1], &filtered, selected_index);
+        render_device_table(screen, frame, list, &filtered, selected_index);
     }
-
-    if let (Some(detail_area), Some(device)) = (detail_area, detail_device) {
-        render_detail(screen, frame, detail_area, device);
+    if let Some(device) = detail {
+        render_detail(screen, frame, pane, device);
     }
-}
-
-/// Fewest rows worth giving the table beside an open detail: the filter
-/// bar, the header, and one device.
-const MIN_TABLE_ROWS: u16 = 3;
-
-/// Rows the table takes to show `devices` of them: the filter bar, the
-/// header, and a row each.
-fn table_rows(devices: usize) -> u16 {
-    u16::try_from(devices).unwrap_or(u16::MAX).saturating_add(2)
 }
 
 /// What the status bar offers: the way into the selected device's detail
@@ -177,166 +151,170 @@ fn render_filter_bar(screen: &DevicesScreen, frame: &mut Frame, area: Rect) {
     toolbar::render(frame, area, filters, sort, &mut screen.hits.borrow_mut());
 }
 
-/// Table width from which the Devices table adds its Firmware and Clients columns:
-/// a 120-column terminal, less the screen border.
+/// Table width from which the Devices table has a Firmware column: a
+/// 120-column terminal, less the screen border.
 const WIDE_TABLE: u16 = 118;
 
 /// Marks a device with a firmware update waiting.
 pub(super) const UPDATE_MARKER: &str = "\u{2191}";
-
-/// Header of the uplink rate column: bits per second, sent then received.
-const RATE_HEADER: &str = "TX/RX bps";
-
-/// One device's table cells as text, measured once for column sizing and
-/// then styled into a row.
-struct DeviceCells {
-    name: String,
-    model: String,
-    ip: String,
-    firmware: String,
-    update_available: bool,
-    clients: String,
-    cpu: String,
-    mem: String,
-    traffic: String,
-    uptime: String,
-}
-
-impl DeviceCells {
-    fn new(device: &Device) -> Self {
-        Self {
-            name: device.name.as_deref().unwrap_or("Unknown").to_owned(),
-            model: device.model.as_deref().unwrap_or("─").to_owned(),
-            ip: device.ip.map_or_else(|| "─".into(), |ip| ip.to_string()),
-            firmware: device
-                .firmware_version
-                .clone()
-                .unwrap_or_else(|| "─".into()),
-            update_available: device.firmware_updatable,
-            clients: device
-                .client_count
-                .map_or_else(|| "─".into(), |count| count.to_string()),
-            cpu: device
-                .stats
-                .cpu_utilization_pct
-                .map_or_else(|| "─".into(), |value| format!("{value:.0}%")),
-            mem: device
-                .stats
-                .memory_utilization_pct
-                .map_or_else(|| "─".into(), |value| format!("{value:.0}%")),
-            traffic: device.stats.uplink_bandwidth.as_ref().map_or_else(
-                || "─".into(),
-                |bandwidth| {
-                    format!(
-                        "{}/{}",
-                        bytes_fmt::fmt_rate_axis(rate(bandwidth.tx_bytes_per_sec)),
-                        bytes_fmt::fmt_rate_axis(rate(bandwidth.rx_bytes_per_sec))
-                    )
-                },
-            ),
-            uptime: device
-                .stats
-                .uptime_secs
-                .map_or_else(|| "─".into(), bytes_fmt::fmt_uptime),
-        }
-    }
-
-    /// A value with the update marker after it when one is waiting.
-    fn marked(&self, value: &str) -> String {
-        if self.update_available {
-            format!("{value} {UPDATE_MARKER}")
-        } else {
-            value.to_owned()
-        }
-    }
-}
-
-/// A byte rate as the float the rate formatter takes.
-#[allow(clippy::cast_precision_loss, clippy::as_conversions)]
-fn rate(bytes_per_sec: u64) -> f64 {
-    bytes_per_sec as f64
-}
 
 fn render_device_table(
     screen: &DevicesScreen,
     frame: &mut Frame,
     area: Rect,
     filtered: &[&Arc<Device>],
-    selected_index: Option<usize>,
+    selected: Option<usize>,
 ) {
     let wide = area.width >= WIDE_TABLE;
-    let cells: Vec<DeviceCells> = filtered
-        .iter()
-        .map(|device| DeviceCells::new(device))
-        .collect();
-
+    let len = filtered.len();
+    let mut sheet = Sheet::new(len, selected);
+    sheet
+        .column("", |row| {
+            Line::from(vec![
+                marker(selected == Some(row)),
+                status_indicator::status_span(filtered[row].state),
+            ])
+        })
+        .tight();
     // The update marker rides on the firmware version, and on the name
     // where the table is too narrow for a Firmware column.
-    let names = cells.iter().map(|c| {
-        if wide {
-            c.name.clone()
-        } else {
-            c.marked(&c.name)
-        }
-    });
-    let mut headers = vec!["", "Name", "Model", "IP"];
-    let mut columns = vec![
-        Column::fixed(2).tight(),
-        Column::fit("Name", names, 32).shrink_to(10),
-        Column::fit("Model", cells.iter().map(|c| &c.model), 24).shrink_to(10),
-        Column::fit("IP", cells.iter().map(|c| &c.ip), 39).shrink_to(15),
-    ];
-    if wide {
-        headers.extend(["Firmware", "Clients"]);
-        columns.extend([
-            Column::fit("Firmware", cells.iter().map(|c| c.marked(&c.firmware)), 24),
-            Column::fit("Clients", cells.iter().map(|c| &c.clients), 7),
-        ]);
-    }
-    headers.extend(["CPU", "Mem", RATE_HEADER, "Uptime"]);
-    columns.extend([
-        Column::fit("CPU", cells.iter().map(|c| &c.cpu), 5),
-        Column::fit("Mem", cells.iter().map(|c| &c.mem), 5),
-        Column::fit(RATE_HEADER, cells.iter().map(|c| &c.traffic), 15).at_least(9),
-        Column::fit("Uptime", cells.iter().map(|c| &c.uptime), 8).at_least(7),
-    ]);
-
-    let header = Row::new(
-        headers
-            .into_iter()
-            .map(|label| Cell::from(label).style(theme::table_header())),
-    );
-    let widths = plan_columns(&columns, area.width);
-    let rows: Vec<Row> = filtered
-        .iter()
-        .zip(cells)
-        .enumerate()
-        .map(|(index, (device, mut cells))| {
-            // The marker takes two of the name's cells where it rides there.
-            let marker = usize::from(cells.update_available && !wide) * 2;
-            cells.name = grid::clipped(&widths, 1, cells.name, marker);
-            cells.model = grid::clipped(&widths, 2, cells.model, 0);
-            render_table_row(Some(index) == selected_index, device, cells, wide)
+    sheet
+        .column("Name", |row| {
+            let device = filtered[row];
+            let name = Span::styled(
+                device.name.clone().unwrap_or_else(|| "Unknown".to_owned()),
+                theme::row_name(selected == Some(row)),
+            );
+            with_marker(name, device.firmware_updatable && !wide)
         })
-        .collect();
+        .max(32)
+        .shrink_to(10);
+    sheet
+        .column("Model", |row| known(filtered[row].model.clone()))
+        .max(24)
+        .shrink_to(10);
+    sheet
+        .column("IP", |row| {
+            let address = Style::default().fg(theme::accent_tertiary());
+            known(
+                filtered[row]
+                    .ip
+                    .map(|ip| Line::styled(ip.to_string(), address)),
+            )
+        })
+        .max(39)
+        .shrink_to(15);
+    if wide {
+        sheet
+            .column("Firmware", |row| {
+                let device = filtered[row];
+                known(
+                    device
+                        .firmware_version
+                        .clone()
+                        .map(|version| with_marker(Span::raw(version), device.firmware_updatable)),
+                )
+            })
+            .max(24);
+    }
+    sheet
+        .column("Uplink", |row| known(uplink_label(screen, filtered[row])))
+        .max(32)
+        .rank(2);
+    sheet
+        .column("MAC", |row| filtered[row].mac.to_string())
+        .rank(3);
+    usage_columns(&mut sheet, filtered);
 
-    let len = rows.len();
-    let table = Table::new(rows, widths)
-        .header(header)
-        .row_highlight_style(theme::table_selected());
-
-    let state = screen.table_state.with_selected(selected_index);
+    let table = sheet.lay_out(area.width).into_table();
+    let state = screen.table_state.with_selected(selected);
     let state = screen.table_scroll.render(frame, table, area, &state, len);
     screen.hits.borrow_mut().push_table_rows(area, &state, len);
 }
 
-/// A cell's text with the update marker after it in the warning color.
-fn with_marker(text: String, marked: bool) -> Line<'static> {
+/// The columns that say how busy each device is.
+fn usage_columns<'a>(sheet: &mut Sheet<'a>, filtered: &'a [&Arc<Device>]) {
+    sheet
+        .column("Ports up", |row| known(ports_up(filtered[row])))
+        .rank(4)
+        .number();
+    sheet
+        .column("Clients", |row| {
+            known(filtered[row].client_count.map(|count| count.to_string()))
+        })
+        .rank(1)
+        .number();
+    sheet
+        .column("CPU", |row| {
+            load_cell(filtered[row].stats.cpu_utilization_pct)
+        })
+        .at_least(4)
+        .number();
+    sheet
+        .column("Mem", |row| {
+            load_cell(filtered[row].stats.memory_utilization_pct)
+        })
+        .at_least(4)
+        .number();
+    let rate = |bytes_per_sec: u64| Line::from(bytes_fmt::fmt_bits_short(bytes_per_sec));
+    sheet
+        .column("TX bps", move |row| {
+            let bandwidth = filtered[row].stats.uplink_bandwidth;
+            known(bandwidth.map(|now| rate(now.tx_bytes_per_sec)))
+        })
+        .number();
+    sheet
+        .column("RX bps", move |row| {
+            let bandwidth = filtered[row].stats.uplink_bandwidth;
+            known(bandwidth.map(|now| rate(now.rx_bytes_per_sec)))
+        })
+        .number();
+    sheet
+        .column("Uptime", |row| {
+            known(filtered[row].stats.uptime_secs.map(bytes_fmt::fmt_uptime))
+        })
+        .at_least(7)
+        .number();
+}
+
+/// A load percentage, in a warning color once it is high enough to act on.
+fn load_cell(percent: Option<f64>) -> Line<'static> {
+    known(percent.map(|value| {
+        let text = format!("{value:.0}%");
+        if value < BUSY {
+            Line::from(text)
+        } else {
+            Line::styled(text, Style::default().fg(load_color(value)))
+        }
+    }))
+}
+
+/// Load percentage from which the table colors it.
+const BUSY: f64 = 75.0;
+
+/// How many of a switching device's ports have a link: "9/24".
+fn ports_up(device: &Device) -> Option<String> {
+    if !device.has_switching || device.ports.is_empty() {
+        return None;
+    }
+    // A port whose state nobody reported is neither up nor down, so it is
+    // in neither number.
+    let known = || {
+        let ports = device.ports.iter();
+        ports.filter(|port| port.state != PortState::Unknown)
+    };
+    let up = known().filter(|port| port.state == PortState::Up).count();
+    let total = known().count();
+    (total > 0).then(|| format!("{up}/{total}"))
+}
+
+/// `text` with the update marker after it in the warning color.
+fn with_marker(text: Span<'static>, marked: bool) -> Line<'static> {
     if !marked {
         return Line::from(text);
     }
     Line::from(vec![
-        Span::raw(text),
+        text,
         Span::styled(
             format!(" {UPDATE_MARKER}"),
             Style::default()
@@ -344,58 +322,6 @@ fn with_marker(text: String, marked: bool) -> Line<'static> {
                 .add_modifier(Modifier::BOLD),
         ),
     ])
-}
-
-fn render_table_row(
-    is_selected: bool,
-    device: &Device,
-    cells: DeviceCells,
-    wide: bool,
-) -> Row<'static> {
-    let prefix = if is_selected { "▸" } else { " " };
-    let status = status_indicator::status_char(device.state);
-    let status_color = match device.state {
-        DeviceState::Online => theme::success(),
-        DeviceState::Offline | DeviceState::ConnectionInterrupted | DeviceState::Isolated => {
-            theme::error()
-        }
-        DeviceState::PendingAdoption => theme::accent_primary(),
-        _ => theme::warning(),
-    };
-
-    let name_style = Style::default()
-        .fg(theme::accent_secondary())
-        .add_modifier(if is_selected {
-            Modifier::BOLD
-        } else {
-            Modifier::empty()
-        });
-
-    let update = cells.update_available;
-    let mut row = vec![
-        Cell::from(format!("{prefix}{status}")).style(Style::default().fg(status_color)),
-        Cell::from(with_marker(cells.name, update && !wide)).style(name_style),
-        Cell::from(cells.model),
-        Cell::from(cells.ip).style(Style::default().fg(theme::accent_tertiary())),
-    ];
-    if wide {
-        row.extend([
-            Cell::from(with_marker(cells.firmware, update)),
-            Cell::from(cells.clients),
-        ]);
-    }
-    row.extend([
-        Cell::from(cells.cpu),
-        Cell::from(cells.mem),
-        Cell::from(cells.traffic),
-        Cell::from(cells.uptime),
-    ]);
-
-    Row::new(row).style(if is_selected {
-        theme::table_selected()
-    } else {
-        theme::table_row()
-    })
 }
 
 /// Hints for the device commands `device` can take in its state and under
@@ -659,12 +585,65 @@ mod tests {
                 "8.0.26 ↑",
                 "Firmware",
                 "Clients",
-                "TX/RX bps",
+                "TX bps",
             ] {
                 assert!(text.contains(expected), "missing {expected:?}:\n{text}");
             }
             assert!(!text.contains("ap-roof ↑"), "marker drawn twice:\n{text}");
         }
+    }
+
+    #[test]
+    fn numbers_stand_under_the_end_of_their_header_at_every_width() {
+        let busy = |index, name: &str, load: f64, tx: u64| {
+            device(
+                index,
+                name,
+                &json!({ "stats": {
+                    "uptime_secs": 3_542_400,
+                    "cpu_utilization_pct": load,
+                    "uplink_bandwidth": { "tx_bytes_per_sec": tx, "rx_bytes_per_sec": 125 }
+                }}),
+            )
+        };
+        let screen = screen_of(vec![
+            busy(1, "alpha", 7.0, 50_000_000),
+            busy(2, "bravo", 100.0, 125_000),
+        ]);
+        for width in [80, 120, 183] {
+            let rows = draw(&screen, width, 12);
+            let end = |row: &str, text: &str| {
+                let at = row
+                    .find(text)
+                    .unwrap_or_else(|| panic!("{text:?} in {row}"));
+                row[..at].chars().count() + text.chars().count()
+            };
+            for (header, alpha, bravo) in [("CPU", "7%", "100%"), ("TX bps", "400M", "1M")] {
+                let edge = end(&rows[2], header);
+                assert_eq!(end(&rows[3], alpha), edge, "{rows:#?}");
+                assert_eq!(end(&rows[4], bravo), edge, "{rows:#?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_port_of_unknown_state_is_not_counted_as_down() {
+        let counted = |states: [&str; 4]| {
+            let mut switch = Arc::unwrap_or_clone(switch(1, "sw-core", 4));
+            for (port, state) in switch.ports.iter_mut().zip(states) {
+                port.state = serde_json::from_value(json!(state)).expect("port state");
+            }
+            super::ports_up(&switch)
+        };
+        assert_eq!(
+            counted(["Up", "Down", "Up", "Down"]).as_deref(),
+            Some("2/4")
+        );
+        assert_eq!(
+            counted(["Up", "Down", "Unknown", "Unknown"]).as_deref(),
+            Some("1/2")
+        );
+        assert_eq!(counted(["Unknown"; 4]), None);
     }
 
     #[test]
@@ -1073,6 +1052,52 @@ mod tests {
     }
 
     #[test]
+    fn the_ports_tab_names_what_is_plugged_in_unless_the_port_names_do() {
+        let on_port = |index, name: &str, port: u32| {
+            let patch = json!({ "uplink_device_mac": "aa:bb:cc:dd:ee:02", "switch_port": port });
+            client(index, name, &patch)
+        };
+        let ap = device(
+            3,
+            "ap-dock",
+            &json!({ "uplink_device_mac": "aa:bb:cc:dd:ee:02", "uplink_port_idx": 5 }),
+        );
+        let mut screen = screen_of(vec![switch(2, "sw-core", 8), ap]);
+        screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![
+            on_port(1, "nas-vault", 3),
+            on_port(2, "cam-a", 4),
+            on_port(3, "cam-b", 4),
+            // Traffic from behind the access point is learned on its port.
+            on_port(4, "phone", 5),
+        ])));
+        screen.show_device(&unifly_api::EntityId::from("device-2"));
+        screen.set_detail_tab(DeviceDetailTab::Ports);
+        let rows = draw(&screen, 120, 40);
+        let port = |port: u32| {
+            let name = format!("Port {port} ");
+            let row = rows.iter().find(|row| row.contains(&name));
+            row.unwrap_or_else(|| panic!("no port {port}: {rows:#?}"))
+        };
+        assert!(port(3).contains("nas-vault"), "{rows:#?}");
+        assert!(port(4).contains("cam-a +1"), "{rows:#?}");
+        assert!(port(5).contains("ap-dock"), "{rows:#?}");
+        assert!(
+            port(6).contains(crate::tui::widgets::detail_grid::NONE),
+            "{rows:#?}"
+        );
+
+        // A port named after its one client says so once.
+        screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![on_port(
+            1, "Port 3", 3,
+        )])));
+        screen.apply_action(&Action::DevicesUpdated(Arc::new(vec![switch(
+            2, "sw-core", 8,
+        )])));
+        let text = draw(&screen, 120, 40).join("\n");
+        assert!(!text.contains("Connected"), "{text}");
+    }
+
+    #[test]
     fn a_48_port_faceplate_is_drawn_whole_or_not_at_all() {
         let mut screen = screen_of(vec![switch(1, "sw-big", 48)]);
         press(&mut screen, KeyCode::Enter);
@@ -1227,7 +1252,7 @@ mod tests {
         screen.set_detail_tab(DeviceDetailTab::Clients);
         let rows = draw(&screen, 120, 44);
         assert_eq!(tab_row(&rows), tabs);
-        assert!(rows[tabs + 1].contains("No clients connected through this device"));
+        assert!(rows[tabs + 1].contains("The client list has no one on this device"));
         assert!(
             rows[tabs + 2].starts_with("\u{2502}\u{2570}"),
             "{}",
@@ -1254,11 +1279,11 @@ mod tests {
         press(&mut screen, KeyCode::Enter);
         screen.set_detail_tab(DeviceDetailTab::Ports);
 
-        // 38 rows inside the border: the table keeps twelve of them, the
-        // filter bar and header among them, however long the port list.
+        // The table keeps a third of the rows under the filter bar, its
+        // header among them, however long the port list.
         let rows = draw(&screen, 120, 40);
-        assert_eq!(tab_row(&rows), 14, "{}", rows.join("\n"));
-        assert!(rows[12].contains("sw-big"), "the open device is in view");
+        assert_eq!(tab_row(&rows), 15, "{}", rows.join("\n"));
+        assert!(rows[13].contains("sw-big"), "the open device is in view");
 
         // On the Overview the table takes back what the pane does not use.
         screen.set_detail_tab(DeviceDetailTab::Overview);
@@ -1285,10 +1310,7 @@ mod tests {
         let phone = client(2, "phone", &wireless(-58, "aa:bb:cc:dd:ee:02"));
         screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![wired, phone])));
         let text = draw(&screen, 120, 30).join("\n");
-        assert!(
-            text.contains("Signal") && text.contains("-58 dBm"),
-            "{text}"
-        );
+        assert!(text.contains("Signal") && text.contains("-58"), "{text}");
     }
 
     #[test]
@@ -1309,15 +1331,17 @@ mod tests {
             on_switch(2, "render-01"),
         ])));
 
-        // Seven rows inside the border and a pane of six: the one row
-        // left would hold the filter bar and no device.
-        let rows = draw(&screen, 100, 9);
-        let text = rows.join("\n");
-        assert!(rows[1].contains("sw-core  \u{b7}  USW"), "{text}");
-        assert!(!text.contains("Gateways"), "a bare filter bar:\n{text}");
-        assert!(text.contains("render-01"), "{text}");
+        // A pane of six leaves nothing under the filter bar, and one more
+        // row would hold a header with no device under it.
+        for height in [9, 10] {
+            let rows = draw(&screen, 100, height);
+            let text = rows.join("\n");
+            assert!(rows[2].contains("sw-core  \u{b7}  USW"), "{text}");
+            assert!(!text.contains("Uptime"), "a bare header:\n{text}");
+            assert!(text.contains("render-01"), "{text}");
+        }
 
-        // Two more rows make room for the header and the open device.
+        // The next one makes room for the open device too.
         let rows = draw(&screen, 100, 11);
         assert!(rows[3].contains("sw-core"), "{}", rows.join("\n"));
         assert!(
@@ -1357,7 +1381,7 @@ mod tests {
         screen.apply_action(&Action::ClientsUpdated(Arc::new(Vec::new())));
         let text = draw(&screen, 120, 30).join("\n");
         assert!(
-            text.contains("No clients connected through this device"),
+            text.contains("The client list has no one on this device"),
             "{text}"
         );
     }

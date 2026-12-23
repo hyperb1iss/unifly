@@ -6,12 +6,15 @@ use unifly_api::Network;
 use unifly_api::model::{FirewallZone, NetworkManagement, NetworkPurpose};
 
 use crate::tui::screens::networks::state::format_lease_time;
+use crate::tui::screens::networks::usage::Usage;
 use crate::tui::theme;
 use crate::tui::widgets::detail_grid::{DetailGrid, NONE};
 
+use super::table::pool_color;
+
 /// The zone a network belongs to: the one it names, or the one that lists
 /// it as a member.
-fn zone_name<'a>(network: &Network, zones: &'a [Arc<FirewallZone>]) -> Option<&'a str> {
+pub(super) fn zone_name<'a>(network: &Network, zones: &'a [Arc<FirewallZone>]) -> Option<&'a str> {
     zones
         .iter()
         .find(|zone| {
@@ -42,7 +45,11 @@ pub(super) fn dhcp_label(network: &Network) -> &'static str {
 }
 
 /// Everything known about a network, as the detail panel's fields.
-pub(super) fn detail_grid(network: &Network, zones: &[Arc<FirewallZone>]) -> DetailGrid {
+pub(super) fn detail_grid(
+    network: &Network,
+    zones: &[Arc<FirewallZone>],
+    usage: Option<&Usage>,
+) -> DetailGrid {
     let value = Style::default().fg(theme::accent_secondary());
     let on = Style::default().fg(theme::success());
     let off = Style::default().fg(theme::text_muted());
@@ -80,6 +87,8 @@ pub(super) fn detail_grid(network: &Network, zones: &[Arc<FirewallZone>]) -> Det
     grid.field("Type", management_label(network.management), value);
     let (zone, style) = or_none(zone_name(network, zones).map(str::to_owned));
     grid.field("Zone", zone, style);
+    let (clients, style) = or_none(usage.map(|usage| usage.clients.to_string()));
+    grid.field("Clients", clients, style);
     grid.field(
         "Default",
         if network.is_default { "Yes" } else { "No" },
@@ -102,6 +111,11 @@ pub(super) fn detail_grid(network: &Network, zones: &[Arc<FirewallZone>]) -> Det
             format!("{} to {}", bound(dhcp.range_start), bound(dhcp.range_stop)),
             value,
         );
+        if let Some(pool) = usage.and_then(|usage| usage.pool) {
+            let held = format!("{} of {} held by clients online", pool.held, pool.size);
+            let style = pool_color(pool).map_or(value, |color| Style::default().fg(color));
+            grid.wide("Pool", held, style);
+        }
     }
     if let Some(dhcp) = dhcp.filter(|dhcp| !dhcp.enabled && !dhcp.relay_servers.is_empty()) {
         let servers: Vec<String> = dhcp.relay_servers.iter().map(ToString::to_string).collect();

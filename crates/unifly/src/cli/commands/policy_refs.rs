@@ -147,6 +147,6 @@ pub(super) async fn show(
             |r| r.id.to_string(),
         )
     };
-    output::print_output(&out, global.quiet);
+    output::print_output(&out, global.quiet)?;
     Ok(())
 }

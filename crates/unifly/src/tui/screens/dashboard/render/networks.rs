@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -6,13 +8,17 @@ use unifly_api::Network;
 
 use crate::tui::screens::events::render::clip;
 use crate::tui::theme;
+use crate::tui::widgets::bytes_fmt;
 
 use super::super::DashboardScreen;
 use super::super::focus::Panel;
-use super::muted_line;
+use super::{counting_rest, muted_line};
 
 /// Widest a network's name is drawn.
-const NAME_MAX: usize = 10;
+const NAME_MAX: usize = 16;
+/// Narrowest and widest a client share's bar is worth drawing.
+const BAR_MIN: usize = 6;
+const BAR_MAX: usize = 24;
 
 /// The columns a row has room for. Each is dropped whole when the panel
 /// is too narrow for it, least telling first, so no value is cut partway
@@ -27,6 +33,9 @@ struct Columns {
     /// Client counts, right-aligned under a header that may reach back
     /// over the unused end of the subnet column.
     clients: Option<usize>,
+    /// A bar for each network's share of the busiest one's clients, in
+    /// whatever width the other columns leave.
+    bar: usize,
     ipv6: bool,
 }
 
@@ -50,9 +59,9 @@ impl Columns {
         // A right-aligned header needs its own width past the header to
         // its left; the column is widened only by what the neighbor's
         // unused cells do not already give it.
-        let vlan = widest(&mut vlans.iter().map(String::len))
+        let vlan = widest(&mut vlans.iter().map(|vlan| cells(vlan)))
             .max(("Name VLAN".len() - 1).saturating_sub(name));
-        let count = widest(&mut clients.iter().map(String::len))
+        let count = widest(&mut clients.iter().map(|count| cells(count)))
             .max(("Subnet Clients".len() - 1).saturating_sub(subnet));
 
         let names_only = Self {
@@ -60,6 +69,7 @@ impl Columns {
             vlan: None,
             subnet: None,
             clients: None,
+            bar: 0,
             ipv6: false,
         };
         let subnets = Self {
@@ -78,10 +88,20 @@ impl Columns {
             ipv6: true,
             ..counts
         };
-        [full, counts, vlans, subnets]
+        let fitted = [full, counts, vlans, subnets]
             .into_iter()
             .find(|columns| columns.width() <= width)
-            .unwrap_or(names_only)
+            .unwrap_or(names_only);
+        // A gap before the bar, and a margin at the panel's edge.
+        let spare = width.saturating_sub(fitted.width() + 2);
+        Self {
+            bar: if fitted.clients.is_some() && spare >= BAR_MIN {
+                spare.min(BAR_MAX)
+            } else {
+                0
+            },
+            ..fitted
+        }
     }
 
     fn width(self) -> usize {
@@ -89,6 +109,7 @@ impl Columns {
             + self.vlan.map_or(0, |vlan| 1 + vlan)
             + self.subnet.map_or(0, |subnet| 1 + subnet)
             + self.clients.map_or(0, |clients| 1 + clients)
+            + if self.bar > 0 { 1 + self.bar } else { 0 }
             + if self.ipv6 { IPV6_COLUMN } else { 0 }
     }
 
@@ -106,8 +127,9 @@ impl Columns {
             (Some(_), None) => " Subnet".to_owned(),
             (None, _) => String::new(),
         };
+        let bar = if self.bar > 0 { 1 + self.bar } else { 0 };
         let ipv6 = if self.ipv6 { " v6" } else { "" };
-        let text = format!("{name}{subnet}{ipv6}");
+        let text = format!("{name}{subnet}{:bar$}{ipv6}", "");
         Line::from(Span::styled(
             text,
             Style::default()
@@ -116,18 +138,23 @@ impl Columns {
         ))
     }
 
-    fn row(self, net: &Network, name: &str, vlan: &str, clients: &str) -> Line<'static> {
+    /// One network's row. `clients` is its count and the busiest one's.
+    fn row(
+        self,
+        net: &Network,
+        name: &str,
+        vlan: &str,
+        clients: Option<(usize, usize)>,
+    ) -> Line<'static> {
         let padding = self.name.saturating_sub(Span::raw(name).width());
         let mut spans = vec![Span::styled(
             format!(" {name}{}", " ".repeat(padding)),
-            Style::default()
-                .fg(theme::accent_secondary())
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(theme::accent_secondary()),
         )];
         if let Some(width) = self.vlan {
             spans.push(Span::styled(
                 format!(" {vlan:>width$}"),
-                Style::default().fg(theme::accent_tertiary()),
+                Style::default().fg(theme::text_muted()),
             ));
         }
         if let Some(width) = self.subnet {
@@ -138,14 +165,24 @@ impl Columns {
             ));
         }
         if let Some(width) = self.clients {
-            let color = if clients == "0" {
-                theme::text_muted()
-            } else {
-                theme::warning()
+            let count = count_text(clients);
+            let color = match clients {
+                None | Some((0, _)) => theme::text_muted(),
+                Some(_) => theme::text_primary(),
             };
             spans.push(Span::styled(
-                format!(" {clients:>width$}"),
+                format!(" {count:>width$}"),
                 Style::default().fg(color),
+            ));
+        }
+        if self.bar > 0 {
+            let (count, most) = clients.unwrap_or_default();
+            let cells = |count| u64::try_from(count).unwrap_or(0);
+            let width = u16::try_from(self.bar).unwrap_or(0);
+            let bar = bytes_fmt::fmt_traffic_bar(cells(count), cells(most), width);
+            spans.push(Span::styled(
+                format!(" {bar}"),
+                Style::default().fg(theme::accent_secondary()),
             ));
         }
         if self.ipv6 && net.ipv6_enabled {
@@ -155,6 +192,10 @@ impl Columns {
     }
 }
 
+fn count_text(clients: Option<(usize, usize)>) -> String {
+    clients.map_or_else(|| "─".into(), |(count, _)| count.to_string())
+}
+
 impl DashboardScreen {
     /// Networks panel: one line per network under a header. What a
     /// network's IPv6 setup is belongs to the Networks screen; here a
@@ -162,7 +203,6 @@ impl DashboardScreen {
     pub(super) fn render_networks(&self, frame: &mut ratatui::Frame, area: ratatui::layout::Rect) {
         let block = self.panel_block(Panel::Networks, "Networks");
         let inner = block.inner(area);
-        frame.render_widget(block, area);
 
         if self.networks.is_empty() {
             let why = if self.access.is_some_and(|access| !access.integration) {
@@ -170,23 +210,15 @@ impl DashboardScreen {
             } else {
                 self.empty_text("No networks")
             };
-            frame.render_widget(Paragraph::new(muted_line(why)), inner);
+            frame.render_widget(Paragraph::new(muted_line(why)).block(block), area);
             return;
         }
 
         let mut sorted: Vec<_> = self.networks.iter().collect();
         sorted.sort_by_key(|n| n.vlan_id.unwrap_or(0));
 
-        // The header takes a row once there are rows to head. When the
-        // list runs past the panel, its last row counts the rest.
-        let rows = usize::from(inner.height);
-        let headed = rows >= 3;
-        let room = rows - usize::from(headed);
-        let listed = if sorted.len() > room {
-            room.saturating_sub(1)
-        } else {
-            sorted.len()
-        };
+        let rows = usize::from(inner.height).saturating_sub(1);
+        let listed = sorted.len().min(rows);
         let shown = &sorted[..listed];
 
         let names: Vec<String> = shown.iter().map(|net| clip(&net.name, NAME_MAX)).collect();
@@ -198,29 +230,27 @@ impl DashboardScreen {
             .iter()
             .map(|net| net.subnet.as_deref().unwrap_or("─"))
             .collect();
-        let clients: Vec<String> = shown
-            .iter()
-            .map(|net| {
-                self.clients
-                    .iter()
-                    .filter(|c| c.vlan.is_some_and(|v| Some(v) == net.vlan_id))
-                    .count()
-                    .to_string()
-            })
+        let counts: Option<Vec<usize>> = self.on_networks.as_ref().map(|counts| {
+            let on = |net: &&Arc<Network>| counts.get(&net.id).copied().unwrap_or(0);
+            shown.iter().map(on).collect()
+        });
+        let most = counts.iter().flatten().max().copied().unwrap_or(0);
+        let clients: Vec<Option<(usize, usize)>> = (0..listed)
+            .map(|index| Some((*counts.as_ref()?.get(index)?, most)))
             .collect();
-        let columns = Columns::fit(usize::from(inner.width), &names, &vlans, &subnets, &clients);
-
-        let mut lines = Vec::new();
-        if headed {
-            lines.push(columns.header());
+        let count_texts: Vec<String> = clients.iter().copied().map(count_text).collect();
+        let width = usize::from(inner.width);
+        let mut columns = Columns::fit(width, &names, &vlans, &subnets, &count_texts);
+        if most == 0 {
+            columns.bar = 0;
         }
+
+        let mut lines = vec![columns.header()];
         for (index, net) in shown.iter().enumerate() {
-            lines.push(columns.row(net, &names[index], &vlans[index], &clients[index]));
-        }
-        if listed < sorted.len() {
-            lines.push(muted_line(&format!("+{} more", sorted.len() - listed)));
+            lines.push(columns.row(net, &names[index], &vlans[index], clients[index]));
         }
 
-        frame.render_widget(Paragraph::new(lines), inner);
+        let block = counting_rest(block, sorted.len() - listed, "");
+        frame.render_widget(Paragraph::new(lines).block(block), area);
     }
 }

@@ -40,6 +40,9 @@ pub struct DataStore {
     // These senders are created without a receiver, and `send` discards
     // the value when nobody is subscribed. Publish with `send_replace`.
     pub(crate) site_health: watch::Sender<Arc<Vec<HealthSummary>>>,
+    /// Whether the last refresh could not read site health, so that
+    /// `site_health` holds what an earlier one read.
+    pub(crate) site_health_failed: watch::Sender<bool>,
     pub(crate) last_full_refresh: watch::Sender<Option<Timestamp>>,
     pub(crate) last_ws_event: watch::Sender<Option<Timestamp>>,
     /// Events handed to subscribers straight off the live stream, which no
@@ -100,6 +103,7 @@ impl DataStore {
             traffic_matching_lists: EntityCollection::new(),
             firewall_groups: EntityCollection::new(),
             site_health,
+            site_health_failed: watch::channel(false).0,
             last_full_refresh,
             last_ws_event,
             live_events: Mutex::default(),
@@ -266,6 +270,10 @@ impl DataStore {
 
     pub fn subscribe_site_health(&self) -> watch::Receiver<Arc<Vec<HealthSummary>>> {
         self.site_health.subscribe()
+    }
+
+    pub fn subscribe_site_health_failed(&self) -> watch::Receiver<bool> {
+        self.site_health_failed.subscribe()
     }
 
     // ── Metadata ─────────────────────────────────────────────────────

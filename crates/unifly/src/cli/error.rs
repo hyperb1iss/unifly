@@ -31,9 +31,9 @@ pub enum CliError {
     #[diagnostic(
         code(unifi::connection_failed),
         help(
-            "Check that the controller is running and accessible.\n\
-             URL: {url}\n\
-             Try: unifly system info --insecure"
+            "Check that the controller is running, that the address and port are right, \
+             and that this machine can reach it.\n\
+             Test the whole setup: unifly doctor"
         )
     )]
     ConnectionFailed {
@@ -153,6 +153,17 @@ pub enum CliError {
         request_id: Option<String>,
     },
 
+    #[error("{policy} was created, but not moved after the system-defined rules: {reason}")]
+    #[diagnostic(
+        code(unifi::policy_misplaced),
+        help(
+            "It exists, so do not create it again. Move it with:\n\
+             unifly firewall policies reorder --source-zone ZONE --dest-zone ZONE \
+             --after-system --set IDS"
+        )
+    )]
+    PolicyMisplaced { policy: String, reason: String },
+
     // ── Unsupported ──────────────────────────────────────────────────
     #[error("Operation '{operation}' is not supported with the current auth mode")]
     #[diagnostic(
@@ -168,7 +179,7 @@ pub enum CliError {
     #[diagnostic(
         code(unifi::demo_unavailable),
         help(
-            "The demo fleet is synthetic and offline and answers only these read-only \
+            "The demo fleet is synthetic and offline and answers only these \
              commands: {supported}. Drop --demo-fleet to run this against a real controller."
         )
     )]
@@ -322,6 +333,16 @@ impl CliError {
     /// An authentication failure whose hint fixes the credentials `source`
     /// supplied.
     pub fn auth_failed(message: String, source: CredentialSource<'_>) -> Self {
+        if message.contains("Two-factor") {
+            return Self::AuthFailed {
+                message,
+                help: "This account uses MFA. For one login, pass a fresh code: --totp <CODE> \
+                       or UNIFI_TOTP.\n\
+                       To get a code at every login, set totp_command in the profile.\n\
+                       A profile with an API key needs no code."
+                    .into(),
+            };
+        }
         let fix = match source {
             CredentialSource::ApiKeyFlag => "The key came from --api-key or UNIFI_API_KEY, \
                 which override any profile: check that value."
@@ -338,7 +359,7 @@ impl CliError {
             message,
             help: format!(
                 "Verify your API key or credentials.\n\
-                 For local controller API keys: check Settings > Integrations on your controller.\n\
+                 For local controller API keys: check Settings > Control Plane > Integrations in UniFi Network.\n\
                  For Site Manager cloud profiles: verify the API key can see the console and your UI account has UniFi Network admin access.\n\
                  {fix}\n\
                  To re-run cloud onboarding: unifly config cloud-setup"

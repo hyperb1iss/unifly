@@ -1,3 +1,8 @@
+mod inventory;
+
+#[cfg(feature = "demo")]
+pub(crate) use inventory::inventory_from_raw;
+
 use crate::controller::Controller;
 use crate::controller::support::require_session;
 use crate::core_error::CoreError;
@@ -66,10 +71,9 @@ impl Controller {
             Some(server_id) => session.list_wireguard_peers(server_id).await?,
             None => session.list_all_wireguard_peers().await?,
         };
-        let mut peers = raw
-            .iter()
-            .filter_map(|value| wireguard_peer_from_raw(value, server_id))
-            .collect::<Vec<_>>();
+        let mut peers = inventory::readable("WireGuard peers", &raw, |value| {
+            wireguard_peer_from_raw(value, server_id)
+        })?;
         peers.sort_by(|left, right| {
             left.name
                 .cmp(&right.name)
@@ -164,12 +168,12 @@ impl Controller {
     pub async fn list_vpn_client_connections(&self) -> Result<Vec<VpnClientConnection>, CoreError> {
         let session = self.inner.session_client.lock().await.clone();
         let session = require_session(session.as_ref())?;
-        let mut connections = session
-            .list_vpn_client_connections()
-            .await?
-            .iter()
-            .filter_map(vpn_client_connection_from_raw)
-            .collect::<Vec<_>>();
+        let raw = session.list_vpn_client_connections().await?;
+        let mut connections = inventory::readable(
+            "VPN client connections",
+            &raw,
+            vpn_client_connection_from_raw,
+        )?;
         connections.sort_by(|left, right| {
             left.name
                 .cmp(&right.name)
@@ -197,12 +201,12 @@ impl Controller {
     ) -> Result<Vec<MagicSiteToSiteVpnConfig>, CoreError> {
         let session = self.inner.session_client.lock().await.clone();
         let session = require_session(session.as_ref())?;
-        let mut configs = session
-            .list_magic_site_to_site_vpn_configs()
-            .await?
-            .iter()
-            .filter_map(magic_site_to_site_vpn_config_from_raw)
-            .collect::<Vec<_>>();
+        let raw = session.list_magic_site_to_site_vpn_configs().await?;
+        let mut configs = inventory::readable(
+            "Site Magic tunnels",
+            &raw,
+            magic_site_to_site_vpn_config_from_raw,
+        )?;
         configs.sort_by(|left, right| {
             left.name
                 .cmp(&right.name)
@@ -239,6 +243,18 @@ impl Controller {
             .find(|summary| summary.subsystem.eq_ignore_ascii_case("vpn"))
             .cloned()
     }
+}
+
+pub(crate) fn is_site_to_site_vpn(raw: &serde_json::Value) -> bool {
+    site_to_site_vpn_from_raw(raw).is_some()
+}
+
+pub(crate) fn is_remote_access_vpn_server(raw: &serde_json::Value) -> bool {
+    remote_access_vpn_server_from_raw(raw).is_some()
+}
+
+pub(crate) fn is_vpn_client_profile(raw: &serde_json::Value) -> bool {
+    vpn_client_profile_from_raw(raw).is_some()
 }
 
 fn site_to_site_vpn_from_raw(raw: &serde_json::Value) -> Option<SiteToSiteVpn> {
@@ -340,10 +356,7 @@ fn remote_access_vpn_server_from_raw(raw: &serde_json::Value) -> Option<RemoteAc
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(true),
         vpn_type,
-        local_port: fields
-            .get("local_port")
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|value| u16::try_from(value).ok()),
+        local_port: first_port(fields, &["local_port"]),
         local_wan_ip: first_non_empty_string(
             fields,
             &[
@@ -492,16 +505,21 @@ fn vpn_client_profile_from_raw(raw: &serde_json::Value) -> Option<VpnClientProfi
                 "server",
                 "host",
                 "peer_ip",
+                "wireguard_client_peer_ip",
+                "openvpn_remote_host",
+                "pptpc_server_ip",
             ],
         ),
-        server_port: ["remote_port", "server_port", "port"]
-            .iter()
-            .find_map(|key| {
-                fields
-                    .get(*key)
-                    .and_then(serde_json::Value::as_u64)
-                    .and_then(|value| u16::try_from(value).ok())
-            }),
+        server_port: first_port(
+            fields,
+            &[
+                "remote_port",
+                "server_port",
+                "port",
+                "wireguard_client_peer_port",
+                "openvpn_remote_port",
+            ],
+        ),
         local_address: first_non_empty_string(
             fields,
             &[
@@ -511,9 +529,13 @@ fn vpn_client_profile_from_raw(raw: &serde_json::Value) -> Option<VpnClientProfi
                 "vpn_ip",
                 "openvpn_local_address",
                 "wireguard_local_address",
+                "ip_subnet",
             ],
         ),
-        username: first_non_empty_string(fields, &["username", "user"]),
+        username: first_non_empty_string(
+            fields,
+            &["username", "user", "openvpn_username", "pptpc_username"],
+        ),
         interface: first_non_empty_string(
             fields,
             &[
@@ -562,7 +584,7 @@ fn magic_site_to_site_vpn_config_from_raw(
     })
 }
 
-fn first_non_empty_string(
+pub(crate) fn first_non_empty_string(
     fields: &serde_json::Map<String, serde_json::Value>,
     keys: &[&str],
 ) -> Option<String> {
@@ -572,6 +594,15 @@ fn first_non_empty_string(
             .and_then(serde_json::Value::as_str)
             .filter(|value| !value.is_empty())
             .map(str::to_owned)
+    })
+}
+
+/// The first of `keys` that holds a port, which older controllers write as
+/// a string.
+fn first_port(fields: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Option<u16> {
+    keys.iter().find_map(|key| match fields.get(*key)? {
+        serde_json::Value::String(port) => port.parse().ok(),
+        port => port.as_u64().and_then(|port| u16::try_from(port).ok()),
     })
 }
 

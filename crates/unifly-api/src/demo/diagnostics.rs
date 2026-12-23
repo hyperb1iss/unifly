@@ -90,7 +90,9 @@ impl Simulation {
                 message: event.message.clone(),
                 archived: resolved,
                 device_mac: event.device_mac.clone(),
+                client_mac: event.client_mac.clone(),
                 site_id: Some(fleet.site.id.clone()),
+                ssid: event.ssid.clone(),
             })
         })
         .collect();
@@ -111,7 +113,9 @@ impl Simulation {
                     ),
                     archived: port.state == PortState::Up,
                     device_mac: Some(gateway.mac.clone()),
+                    client_mac: None,
                     site_id: Some(fleet.site.id.clone()),
+                    ssid: None,
                 }),
         );
 

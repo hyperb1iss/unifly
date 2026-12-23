@@ -39,7 +39,10 @@ pub struct CloudHostsArgs {
 #[derive(Debug, Subcommand)]
 pub enum CloudHostsCommand {
     /// Show a single console
-    Get { id: String },
+    Get {
+        /// Console ID, from `cloud hosts`
+        id: String,
+    },
 }
 
 #[derive(Debug, Args, Default)]
@@ -87,8 +90,14 @@ pub struct CloudSdwanArgs {
 #[derive(Debug, Subcommand)]
 pub enum CloudSdwanCommand {
     /// Show a single SD-WAN configuration
-    Get { id: String },
+    Get {
+        /// Configuration ID, from `cloud sdwan`
+        id: String,
+    },
 
     /// Show deployment status for an SD-WAN configuration
-    Status { id: String },
+    Status {
+        /// Configuration ID, from `cloud sdwan`
+        id: String,
+    },
 }

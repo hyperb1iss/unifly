@@ -3,7 +3,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 use unifly_api::model::{EntityOrigin, WifiBroadcast, WifiBroadcastType, WifiSecurityMode};
@@ -23,8 +23,10 @@ use crate::tui::screens::wifi::state::{
     band_from_frequency, display_client_name, display_device_name,
 };
 use crate::tui::theme;
+use crate::tui::widgets::bytes_fmt;
 use crate::tui::widgets::hyperchart::{HeatmapCell, HyperHeatmap};
 use crate::tui::widgets::signal_bars;
+use crate::tui::widgets::wrap::truncate;
 
 /// Rows a panel of `lines` takes with its frame.
 fn framed(lines: usize) -> u16 {
@@ -37,15 +39,6 @@ fn muted() -> Style {
 
 fn secondary() -> Style {
     Style::default().fg(theme::text_secondary())
-}
-
-fn gauge_fill(value: u8, width: usize) -> String {
-    let filled = (usize::from(value.min(100)) * width) / 100;
-    format!(
-        "{}{}",
-        "█".repeat(filled),
-        "░".repeat(width.saturating_sub(filled))
-    )
 }
 
 fn percent(value: Option<f64>) -> String {
@@ -78,23 +71,32 @@ impl WifiScreen {
     /// The client list is cut to what is left under the rest.
     fn ap_detail_lines(&self, ap: &Device, rows: usize) -> Vec<Line<'static>> {
         let clients = self.ap_clients(ap);
+        let count = self.ap_client_count(ap);
         let mut lines = vec![ap_heading(ap)];
         lines.push(match self.ap_health(ap) {
-            Some(health) => Line::from(vec![
-                Span::styled(" Health  ", muted()),
-                Span::styled(
-                    gauge_fill(health, 18),
-                    Style::default().fg(health_color(Some(health))),
-                ),
-                Span::styled(format!(" {health}/100"), secondary()),
-            ]),
+            Some(health) => {
+                let (filled, track) = bytes_fmt::fmt_pct_bar(f64::from(health), 18);
+                Line::from(vec![
+                    Span::styled(" Health  ", muted()),
+                    Span::styled(filled, Style::default().fg(health_color(Some(health)))),
+                    Span::styled(track, Style::default().fg(theme::bg_highlight())),
+                    Span::styled(format!(" {health}/100"), secondary()),
+                ])
+            }
             None if self.session_missing() => Line::from(vec![
                 Span::styled(" Health  ", muted()),
                 Span::styled("needs a direct controller session", secondary()),
             ]),
             None if ap.state == DeviceState::Online => Line::from(vec![
                 Span::styled(" Health  ", muted()),
-                Span::styled("no clients connected, nothing to score", secondary()),
+                Span::styled(
+                    match count {
+                        Some(0) => "no clients connected, nothing to score",
+                        Some(_) => "its clients have no score yet",
+                        None => "its clients are not known yet",
+                    },
+                    secondary(),
+                ),
             ]),
             None => Line::from(vec![
                 Span::styled(" Health  ", muted()),
@@ -138,7 +140,7 @@ impl WifiScreen {
         let room = rows.saturating_sub(lines.len() + 2);
         if !self.session_missing() && room > 0 {
             lines.push(Line::from(""));
-            lines.extend(client_lines(clients, room));
+            lines.extend(client_lines(clients, count, room));
         }
         lines
     }
@@ -174,19 +176,14 @@ impl WifiScreen {
         }
 
         // The detail on hand may belong to the client selected before.
-        let ip = self.selected_client_ip();
-        let detail = self
-            .client_detail
-            .as_ref()
-            .filter(|detail| ip.as_deref() == Some(detail.ip.as_str()));
-        let Some(detail) = detail.map(|detail| &detail.data) else {
+        let Some(detail) = self.detail_of(client) else {
             let name = display_client_name(client);
-            return Err(match ip.as_deref() {
+            return Err(match client.primary_address() {
                 None if !client.ipv6_addresses.is_empty() => format!(
                     "{name} only has a link-local address. WiFi detail needs a routable address."
                 ),
                 None => format!("{name} has no IP address, so its WiFi detail cannot be read"),
-                Some(ip) => match self.client_detail_error(ip) {
+                Some(_) => match self.client_detail_error(&client.id) {
                     Some(error) => format!("WiFi detail unavailable: {error}. Retrying."),
                     None => format!("Loading WiFi detail for {name}\u{2026}"),
                 },
@@ -207,7 +204,13 @@ impl WifiScreen {
             Span::styled("  SSID ", muted()),
             Span::styled(ssid, secondary()),
         ])];
-        lines.extend(experience_lines(detail));
+        lines.extend(experience_lines(&detail.data));
+        if let Some(error) = self.client_detail_error(&client.id) {
+            lines.push(Line::from(Span::styled(
+                format!(" Last read failed: {error}. These numbers are older."),
+                Style::default().fg(theme::warning()),
+            )));
+        }
         Ok(lines)
     }
 
@@ -393,14 +396,15 @@ impl WifiScreen {
         rows
     }
 
-    /// Rows the SSID detail takes in a panel `width` wide, frame
-    /// included: its record in one column, or `folded` into two where
-    /// the panel has the width for them.
-    pub(super) fn ssid_detail_height(&self, width: u16, folded: bool) -> u16 {
+    /// Rows the SSID detail takes in a panel `width` wide that may have
+    /// up to `room` of them, frame included.
+    pub(super) fn ssid_detail_height(&self, width: u16, room: u16) -> u16 {
         self.selected_ssid().map_or(NOTE_PANEL_ROWS, |ssid| {
-            let inner = usize::from(width.saturating_sub(2));
-            let rows = if folded { 0 } else { usize::MAX };
-            framed(self.ssid_detail_lines(ssid, inner, rows).len())
+            let inside = |cells: u16| usize::from(cells.saturating_sub(2));
+            framed(
+                self.ssid_detail_lines(ssid, inside(width), inside(room))
+                    .len(),
+            )
         })
     }
 
@@ -446,10 +450,10 @@ impl WifiScreen {
             )));
         }
         // A short panel folds the record into two columns, so none of it
-        // falls off the bottom.
+        // falls off the bottom, and a wide one reads better folded.
         let room = height.saturating_sub(lines.len() + 1);
         let half = width / 2;
-        if rows.len() > room && half >= 28 {
+        if (rows.len() > room && half >= 28) || half >= 48 {
             let (left, right) = rows.split_at(rows.len().div_ceil(2));
             for (index, left) in left.iter().enumerate() {
                 let mut spans = pair(left).to_vec();
@@ -463,20 +467,30 @@ impl WifiScreen {
         } else {
             lines.extend(rows.iter().map(|row| Line::from(pair(row).to_vec())));
         }
-        lines.push(Line::from(pair(&("ID", ssid.id.to_string())).to_vec()));
         lines
     }
 }
 
 /// The clients of an AP, as many as fit in `room` rows under a heading,
-/// then how many did not.
-fn client_lines(clients: &[std::sync::Arc<unifly_api::Client>], room: usize) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::from(Span::styled(
-        format!(" Clients ({})", clients.len()),
-        theme::table_header(),
-    ))];
+/// then how many did not. `count` is how many it has, which can be known
+/// without knowing which ones.
+fn client_lines(
+    clients: &[std::sync::Arc<unifly_api::Client>],
+    count: Option<usize>,
+    room: usize,
+) -> Vec<Line<'static>> {
+    let heading = count.map_or_else(
+        || " Clients".to_owned(),
+        |count| format!(" Clients ({count})"),
+    );
+    let mut lines = vec![Line::from(Span::styled(heading, theme::table_header()))];
     if clients.is_empty() {
-        lines.push(Line::from(Span::styled("  None connected", muted())));
+        let note = match count {
+            Some(0) => "  None connected",
+            Some(_) => "  Which ones is not known yet",
+            None => "  Not known yet",
+        };
+        lines.push(Line::from(Span::styled(note, muted())));
         return lines;
     }
     let shown = if clients.len() > room {
@@ -487,20 +501,17 @@ fn client_lines(clients: &[std::sync::Arc<unifly_api::Client>], room: usize) -> 
     let names: Vec<String> = clients
         .iter()
         .take(shown)
-        .map(|client| display_client_name(client))
+        .map(|client| truncate(&display_client_name(client), 24))
         .collect();
-    let name_width = names
-        .iter()
-        .map(|name| Span::raw(name.as_str()).width())
-        .max()
-        .unwrap_or(0)
-        .min(24);
+    let cells = |name: &str| Span::raw(name).width();
+    let name_width = names.iter().map(|name| cells(name)).max().unwrap_or(0);
     for (client, name) in clients.iter().zip(names) {
         let wireless = client.wireless.as_ref();
         let signal = wireless.and_then(|wireless| wireless.signal_dbm);
         let health = wireless.and_then(|wireless| wireless.satisfaction);
         lines.push(Line::from(vec![
-            Span::styled(format!("  {name:<name_width$}  "), secondary()),
+            Span::styled(format!("  {name}"), secondary()),
+            Span::raw(" ".repeat(name_width - cells(&name) + 2)),
             signal_bars::signal_span(signal),
             Span::styled(
                 health.map_or_else(String::new, |health| format!("  {health}%")),
@@ -517,6 +528,15 @@ fn client_lines(clients: &[std::sync::Arc<unifly_api::Client>], room: usize) -> 
     lines
 }
 
+/// A radio protocol code as the radio list names standards.
+fn standard_name(code: &str) -> String {
+    let amendment = match code {
+        "ng" | "na" => "n",
+        other => other,
+    };
+    format!("802.11{amendment}")
+}
+
 /// A client's live link, from the controller's WiFi experience record.
 fn experience_lines(detail: &serde_json::Value) -> Vec<Line<'static>> {
     let signal = json_i32(detail, &["signal"]);
@@ -525,7 +545,8 @@ fn experience_lines(detail: &serde_json::Value) -> Vec<Line<'static>> {
     let width = json_u64(detail, &["channel_width"]);
     let band = json_string(detail, &["wlan_band", "band"])
         .map_or_else(|| "─".to_string(), |band| band_name(&band));
-    let protocol = json_string(detail, &["radio_protocol"]).unwrap_or_else(|| "─".to_string());
+    let standard = json_string(detail, &["radio_protocol"])
+        .map_or_else(String::new, |code| format!("  {}", standard_name(&code)));
     let experience = json_u64(detail, &["experience", "wifi_experience"]);
     let tx = json_u64(detail, &["link_upload_rate_kbps"]);
     let rx = json_u64(detail, &["link_download_rate_kbps"]);
@@ -559,8 +580,7 @@ fn experience_lines(detail: &serde_json::Value) -> Vec<Line<'static>> {
                 ),
                 secondary(),
             ),
-            Span::styled("  Proto ", muted()),
-            Span::styled(protocol, secondary()),
+            Span::styled(standard, secondary()),
         ]),
         Line::from(vec![
             Span::styled(" TX/RX  ", muted()),
@@ -572,33 +592,51 @@ fn experience_lines(detail: &serde_json::Value) -> Vec<Line<'static>> {
     ];
 
     lines.extend(uplink_line(detail));
+    lines.extend(neighbor_lines(detail));
+    lines
+}
 
+/// The access points the client hears best, its own aside.
+fn neighbor_lines(detail: &serde_json::Value) -> Vec<Line<'static>> {
     let neighbors: Vec<_> = detail
         .get("nearest_neighbors")
         .and_then(|value| value.as_array())
         .into_iter()
         .flatten()
         .take(5)
+        .map(|neighbor| {
+            let label = json_string(neighbor, &["display_name", "ssid", "essid", "bssid"])
+                .unwrap_or_else(|| "unnamed".to_string());
+            // Either the number alone or a list of readings, each saying
+            // which kind it is.
+            let signal = json_i32(neighbor, &["signal"])
+                .or_else(|| json_i32(neighbor.get("signal")?.get(0)?, &["signal"]));
+            (label, json_u64(neighbor, &["channel"]), signal)
+        })
         .collect();
-    if !neighbors.is_empty() {
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            " Nearest neighbors",
-            theme::table_header(),
-        )));
+    if neighbors.is_empty() {
+        return Vec::new();
     }
-    for neighbor in neighbors {
-        let label = json_string(neighbor, &["ssid", "display_name", "bssid"])
-            .unwrap_or_else(|| "neighbor".to_string());
-        let channel = json_u64(neighbor, &["channel"])
-            .map_or_else(|| "─".to_string(), |value| value.to_string());
-        lines.push(Line::from(vec![
-            Span::styled(format!("  {label}"), secondary()),
-            Span::styled(
-                format!("  ch {channel}  {}", dbm(json_i32(neighbor, &["signal"]))),
-                muted(),
-            ),
-        ]));
+
+    let name_width = neighbors
+        .iter()
+        .map(|(label, ..)| Span::raw(label.as_str()).width())
+        .max()
+        .unwrap_or_default();
+    let mut lines = vec![
+        Line::from(""),
+        Line::from(Span::styled(" Nearest neighbors", theme::table_header())),
+    ];
+    for (label, channel, signal) in neighbors {
+        let gap = " ".repeat(name_width - Span::raw(label.as_str()).width());
+        let channel = channel.map_or_else(String::new, |channel| format!("ch {channel}"));
+        let mut spans = vec![Span::styled(format!("  {label}{gap}  "), secondary())];
+        spans.extend(signal.map_or_else(
+            || vec![Span::styled("─       ", muted())],
+            |dbm| signal_bars::signal_reading(dbm).spans,
+        ));
+        spans.push(Span::styled(format!("  {channel}"), muted()));
+        lines.push(Line::from(spans).style(secondary()));
     }
     lines
 }
@@ -653,11 +691,9 @@ fn radio_line(radio: &unifly_api::model::Radio) -> Line<'static> {
         },
     );
     let busy = radio.channel_utilization_pct;
-    let busy_style = match busy {
-        Some(pct) if pct >= 70.0 => Style::default().fg(theme::error()),
-        Some(pct) if pct >= 40.0 => Style::default().fg(theme::warning()),
-        _ => secondary(),
-    };
+    let busy_style = busy
+        .and_then(busy_color)
+        .map_or_else(secondary, |color| Style::default().fg(color));
     let retries = radio.tx_retries_pct;
     let retry_style = match retries {
         Some(pct) if pct >= 20.0 => Style::default().fg(theme::error()),
@@ -679,6 +715,18 @@ fn radio_line(radio: &unifly_api::model::Radio) -> Line<'static> {
         spans.push(Span::styled(standard.clone(), muted()));
     }
     Line::from(spans)
+}
+
+/// The color of a radio's share of busy air, once it is high enough to
+/// slow its clients.
+pub(super) fn busy_color(pct: f64) -> Option<Color> {
+    if pct >= 70.0 {
+        Some(theme::error())
+    } else if pct >= 40.0 {
+        Some(theme::warning())
+    } else {
+        None
+    }
 }
 
 pub(super) fn enabled_label(ssid: &WifiBroadcast) -> &'static str {

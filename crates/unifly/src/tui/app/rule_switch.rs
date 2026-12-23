@@ -131,7 +131,7 @@ impl App {
         self.spawn_op(&wording.pending.clone(), async move {
             if let Err(error) = controller.execute(command).await {
                 warn!(%error, "rule switch failed");
-                return Notification::error(format!("{error}"));
+                return Notification::failure(error);
             }
             let result = match switch {
                 RuleSwitch::PolicyEnabled | RuleSwitch::PolicyLogging => {
@@ -143,9 +143,9 @@ impl App {
             if let Err(error) = result {
                 warn!(%error, "refresh after a rule switch failed");
                 return Notification::warning(format!(
-                    "The change to {name} was sent, but the result could not be read back: \
-                     {error}"
-                ));
+                    "The change to {name} was sent, but the result could not be read back"
+                ))
+                .because(error);
             }
             match read(&controller, &id, switch) {
                 Some((_, now)) if now == on => Notification::success(wording.done),

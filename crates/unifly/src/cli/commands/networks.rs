@@ -155,7 +155,7 @@ pub async fn handle(
                 |n| network_row(n, &p),
                 |n| n.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -163,7 +163,7 @@ pub async fn handle(
             let snap = controller.networks_snapshot();
             let n = util::lookup::resolve(snap.as_slice(), &id)?;
             let out = output::render_single(&global.output, n, detail, |n| n.id.to_string());
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -220,7 +220,7 @@ pub async fn handle(
                 let network = Arc::new(network);
                 let out =
                     output::render_single(&global.output, &network, detail, |n| n.id.to_string());
-                output::print_output(&out, global.quiet);
+                output::print_after_write(&out, global.quiet);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }
@@ -322,7 +322,7 @@ pub async fn handle(
                 |v| serde_json::to_string_pretty(v).unwrap_or_default(),
                 |_| eid.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
     }

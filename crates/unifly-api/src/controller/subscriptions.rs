@@ -141,6 +141,12 @@ impl Controller {
         self.inner.store.subscribe_site_health()
     }
 
+    /// Whether the last refresh failed to read site health, which leaves
+    /// [`Self::site_health`] at what an earlier one read.
+    pub fn site_health_failed(&self) -> watch::Receiver<bool> {
+        self.inner.store.subscribe_site_health_failed()
+    }
+
     /// Drain warnings accumulated during connect (e.g. Session auth failure).
     pub async fn take_warnings(&self) -> Vec<String> {
         std::mem::take(&mut *self.inner.warnings.lock().await)

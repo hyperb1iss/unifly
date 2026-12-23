@@ -6,87 +6,92 @@ weight = 2
 
 ## Connection Lifecycle
 
-{% mermaid() %}
+This is a hybrid profile (API key plus login) in the TUI:
+
+{% <mermaid> %}
 sequenceDiagram
-participant User
+participant App
 participant Controller
 participant IntegrationAPI
 participant SessionAPI
 participant WebSocket
 participant DataStore
 
-    User->>Controller: connect()
-    Controller->>IntegrationAPI: Authenticate (API key)
-    Controller->>SessionAPI: Authenticate (cookie + CSRF)
-    Controller->>IntegrationAPI: Fetch all entities
-    IntegrationAPI-->>DataStore: Store devices, clients, networks...
-    Controller->>SessionAPI: Fetch events, health
-    SessionAPI-->>DataStore: Store events, health summaries
-    Controller->>WebSocket: Connect event stream
-    Controller->>Controller: Spawn refresh task (10s)
-    Controller->>Controller: Spawn command processor
+    App->>Controller: connect()
+    Controller->>SessionAPI: Detect the platform
+    Controller->>IntegrationAPI: Resolve the site (API key)
+    Controller->>SessionAPI: Log in (cookie + CSRF)
+    Controller->>IntegrationAPI: Fetch devices, clients, networks, policies...
+    Controller->>SessionAPI: Fetch live fields, health, events, NAT, groups
+    Controller->>DataStore: Merge and apply one snapshot
+    Controller->>Controller: Start command processor and refresh task
+    Controller->>WebSocket: Open the event stream
 
-    loop Every 10 seconds (TUI default)
-        Controller->>IntegrationAPI: Refresh entities
-        IntegrationAPI-->>DataStore: Update collections
-        DataStore-->>User: Notify via watch channels
+    loop Every 10 seconds in the TUI
+        Controller->>IntegrationAPI: Refresh
+        Controller->>SessionAPI: Refresh
+        Controller->>DataStore: Apply
+        DataStore-->>App: watch channels fire
     end
 
-    loop Real-time
-        WebSocket-->>DataStore: Push events
-        DataStore-->>User: Notify subscribers
+    loop As frames arrive
+        WebSocket-->>App: Events, broadcast at once
+        WebSocket-->>DataStore: Device statistics, applied once a second
     end
 
-{% end %}
+{% </mermaid> %}
+
+The auth mode decides which parts run:
+
+| Auth mode   | Integration API       | Session API   | Between refreshes                   |
+| ----------- | --------------------- | ------------- | ----------------------------------- |
+| **API key** | Yes                   | With the key  | Nothing                             |
+| **Session** | No                    | With a cookie | WebSocket                           |
+| **Hybrid**  | Yes                   | With a cookie | WebSocket                           |
+| **Cloud**   | Through the connector | No            | Device statistics polled every 30 s |
+
+A cloud profile refreshes every 60 seconds instead of 10. If the login of a hybrid profile fails, the connection carries on with the Integration API and warns about what is missing.
+
+When a refresh fails, the store keeps the data it has. After two failed refreshes in a row the connection state reads `Reconnecting`, and the next one that works sets it back to `Connected`.
 
 ## Data Store Architecture
 
-The `DataStore` uses a combination of `DashMap` and `tokio::watch` for lock-free reactive storage:
+Each collection pairs a `DashMap` with a `tokio::watch` channel:
 
-{% mermaid() %}
+{% <mermaid> %}
 graph LR
-subgraph DataStore
-DM["DashMap&lt;String, Arc&lt;T&gt;&gt;<br/><i>Lock-free concurrent map</i>"]
-WS["watch::Sender&lt;Arc&lt;Vec&lt;T&gt;&gt;&gt;<br/><i>Change notification</i>"]
+subgraph EntityCollection
+DM["DashMap<br/><i>Lookup by key</i>"]
+WS["watch channel<br/><i>Latest snapshot</i>"]
 end
 
-    API["API Response"] --> DM
+    API["API response"] --> DM
     DM --> WS
     WS --> CLI["CLI (read once)"]
     WS --> TUI["TUI (subscribe)"]
 
-{% end %}
+{% </mermaid> %}
 
-- **Writes** go through `DashMap::insert()` then `watch::Sender::send()`
-- **CLI reads** call `current()`: snapshot of the latest data
-- **TUI subscribes** via `changed()`: async notification on updates
+- **Writes** update the map, then publish a new snapshot. A refresh batches its writes, so subscribers see one change per collection.
+- **CLI reads** call `devices_snapshot()` and its siblings for the latest data.
+- **The TUI subscribes** with `devices()` and waits on `changed()`.
 
-## Entity ID Resolution
+## Entity IDs
 
-Entities can have different IDs depending on the API source:
+Records carry a different ID depending on the API they came from:
 
-| API         | ID Format       | Example                                |
-| ----------- | --------------- | -------------------------------------- |
-| Integration | UUID v4         | `a1b2c3d4-e5f6-7890-abcd-ef1234567890` |
-| Session     | ObjectId string | `66a1b2c3d4e5f60718293a4b`             |
-| Synthetic   | Prefixed string | `net:a1b2c3d4`, `wifi:e5f6a7b8`        |
+| API         | ID format       | Example                                | Variant            |
+| ----------- | --------------- | -------------------------------------- | ------------------ |
+| Integration | UUID            | `a1b2c3d4-e5f6-7890-abcd-ef1234567890` | `EntityId::Uuid`   |
+| Session     | ObjectId string | `66a1b2c3d4e5f60718293a4b`             | `EntityId::Legacy` |
 
-The `EntityId` enum handles this transparently:
+The store's own keys are separate from both. Clients and devices are keyed by MAC address, which both APIs report, so their records can be merged. Everything else is keyed by a type prefix and its ID, such as `net:<id>` or `wifi:<id>`.
 
-```rust
-enum EntityId {
-    Uuid(Uuid),      // Integration API entities
-    Legacy(String),  // Session API entities (`_id` ObjectId strings)
-}
-```
+## CLI vs TUI
 
-The `Legacy` variant holds the Session API's MongoDB-style `_id` string. Some domain types (clients, devices) key on MAC address as their natural identifier instead, and non-MAC entities (networks, WiFi, firewall policies) use synthetic keys with a type prefix to avoid collisions in the shared `DashMap`.
-
-## CLI vs TUI Data Patterns
-
-| Pattern         | CLI                              | TUI                            |
-| --------------- | -------------------------------- | ------------------------------ |
-| **Connection**  | `oneshot()`: no background tasks | `connect()`: full lifecycle    |
-| **Data access** | Single `current()` snapshot      | `changed()` subscription loop  |
-| **Refresh**     | None (fire-and-forget)           | Automatic every 10 seconds     |
-| **Events**      | Optional stream command          | Always connected via WebSocket |
+| Pattern         | CLI                                                                    | TUI                                    |
+| --------------- | ---------------------------------------------------------------------- | -------------------------------------- |
+| **Connection**  | `connect_inventory()`, or `connect_lightweight()` for direct API calls | `connect()`                            |
+| **Data access** | One snapshot, or one direct request                                    | Subscriptions                          |
+| **Refresh**     | None                                                                   | Every 10 seconds, and after each write |
+| **Live events** | `events watch` only                                                    | Always, when the profile has a login   |

@@ -1,14 +1,15 @@
 //! Toasts and the notification history behind them.
 //!
-//! Toasts stack in the top-right corner, wrap instead of clipping, and
+//! Toasts stack in the bottom-right corner, wrap instead of clipping, and
 //! never replace one another, so an error cannot be wiped by the success
 //! that lands a moment later. A command in flight shows a progress toast
-//! that its result takes over. Everything shown is kept in a short history
+//! that goes when its result shows. Everything shown is kept in a short history
 //! the `n` key opens.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -18,7 +19,8 @@ use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use super::App;
 use crate::tui::action::{Action, Notification, NotificationLevel};
 use crate::tui::theme;
-use crate::tui::widgets::click::Click;
+use crate::tui::widgets::click::{Click, Hint};
+use crate::tui::widgets::modal::Modal;
 use crate::tui::widgets::wrap::{wrap, wrap_clamped};
 
 /// Toasts drawn at once; older ones wait in the history.
@@ -27,9 +29,10 @@ const MAX_VISIBLE: usize = 4;
 const HISTORY: usize = 50;
 /// Text rows one toast may wrap to.
 const MAX_ROWS: u16 = 5;
-/// Rows the stack starts below the top of its area: the screen's border
-/// and its toolbar row.
-const TOAST_TOP: u16 = 2;
+/// Rows at the top of its area the stack never grows into: the screen's
+/// border, its toolbar, its column headings, and the first row, which is
+/// where the selection starts.
+const TOAST_TOP: u16 = 5;
 /// A progress toast nobody finished is dropped after this long.
 const PROGRESS_LIMIT: Duration = Duration::from_secs(90);
 
@@ -105,25 +108,40 @@ impl Notices {
         self.history.truncate(HISTORY);
     }
 
-    /// Show a toast. One that repeats a toast still on screen restarts its
-    /// timer instead of stacking a copy.
+    /// Show a toast as the newest. One that repeats a toast still on
+    /// screen takes its place instead of stacking a copy.
     pub(super) fn show(&mut self, notification: Notification) {
-        if let Some(same) = self.toasts.iter_mut().find(|toast| {
+        let same = self.toasts.iter().position(|toast| {
             !toast.progress
                 && toast.notification.message == notification.message
                 && toast.notification.level == notification.level
-        }) {
-            same.shown = Instant::now();
-            return;
-        }
-        self.remember(&notification);
-        let id = self.next_id();
+        });
+        let id = if let Some(same) = same.and_then(|at| self.toasts.remove(at)) {
+            same.id
+        } else {
+            self.remember(&notification);
+            self.next_id()
+        };
         self.push(Toast {
             id,
             notification,
             shown: Instant::now(),
             progress: false,
         });
+    }
+
+    /// Show a toast that takes over from toast `id`, when that is still on
+    /// screen, and return the id it is under. For a key whose last answer
+    /// is the only one that counts.
+    pub(super) fn show_over(&mut self, id: Option<u64>, notification: Notification) -> Option<u64> {
+        let message = notification.message.clone();
+        self.toasts
+            .retain(|toast| Some(toast.id) != id || toast.notification.message == message);
+        self.show(notification);
+        self.toasts
+            .iter()
+            .find(|toast| toast.notification.message == message)
+            .map(|toast| toast.id)
     }
 
     fn push(&mut self, toast: Toast) {
@@ -149,29 +167,28 @@ impl Notices {
         let id = self.next_id();
         self.push(Toast {
             id,
-            notification: Notification {
-                message,
-                level: NotificationLevel::Info,
-            },
+            notification: Notification::info(message),
             shown: Instant::now(),
             progress: true,
         });
         id
     }
 
-    /// Replace progress toast `id` with its result, in place. A result
-    /// whose progress toast is already gone shows as a new toast.
+    /// Show the result of the work behind progress toast `id` in place of
+    /// it. The result is news however long the work took, so it is the
+    /// newest toast: where the progress toast stood, a short terminal
+    /// could have no room for it, and it would expire undrawn.
     pub(super) fn finish(&mut self, id: Option<u64>, notification: Notification) {
-        let slot = id.and_then(|id| self.toasts.iter_mut().find(|toast| toast.id == id));
-        match slot {
-            Some(toast) => {
-                toast.notification = notification.clone();
-                toast.shown = Instant::now();
-                toast.progress = false;
-                self.remember(&notification);
-            }
-            None => self.show(notification),
+        if let Some(id) = id {
+            self.dismiss(id);
         }
+        self.show(notification);
+    }
+
+    /// Forget the work in flight, for when its controller is no longer the
+    /// one on screen.
+    pub(super) fn abandon_work(&mut self) {
+        self.toasts.retain(|toast| !toast.progress);
     }
 
     pub(super) fn dismiss(&mut self, id: u64) {
@@ -221,7 +238,7 @@ fn level_style(level: NotificationLevel, progress: bool) -> (ratatui::style::Col
         NotificationLevel::Success => (theme::success(), "\u{2713}"),
         NotificationLevel::Error => (theme::error(), "\u{2717}"),
         NotificationLevel::Warning => (theme::warning(), "!"),
-        NotificationLevel::Info => (theme::accent_secondary(), "\u{00B7}"),
+        NotificationLevel::Info => (theme::accent_secondary(), "i"),
     }
 }
 
@@ -230,29 +247,51 @@ fn text_lines(lines: Vec<String>) -> Vec<Line<'static>> {
 }
 
 impl App {
+    /// Open with these on screen: what the launch could not do as asked.
+    #[must_use]
+    pub(in crate::tui) fn with_warnings(
+        mut self,
+        warnings: impl IntoIterator<Item = String>,
+    ) -> Self {
+        for warning in warnings {
+            self.show_notification(Notification::warning(warning));
+        }
+        self
+    }
+
     /// Show a toast. Every toast passes through here, so its text is
     /// sanitized once for all of them.
     pub(super) fn show_notification(&mut self, notification: Notification) {
-        let Notification { message, level } = notification;
-        let message = self.shown_text(&message);
-        self.notices.show(Notification { message, level });
+        let shown = self.shown_notification(notification);
+        self.notices.show(shown);
     }
 
     /// Start a progress toast and return the id to finish it with.
     pub(super) fn begin_progress(&mut self, message: &str) -> u64 {
-        let message = self.shown_text(message);
+        let message = self.shown_message(message);
         self.notices.begin(message)
     }
 
     pub(super) fn finish_progress(&mut self, id: Option<u64>, notification: &Notification) {
-        let message = self.shown_text(&notification.message);
-        self.notices.finish(
-            id,
-            Notification {
-                message,
-                level: notification.level,
-            },
-        );
+        let shown = self.shown_notification(notification.clone());
+        self.notices.finish(id, shown);
+    }
+
+    /// `notification` as it is drawn, with its cause in the message.
+    fn shown_notification(&self, notification: Notification) -> Notification {
+        let mut message = self.shown_message(&notification.message);
+        let cause = notification.cause.map(|cause| self.shown_text(&cause));
+        if let Some(cause) = cause {
+            if !message.is_empty() {
+                message.push_str(": ");
+            }
+            message.push_str(&cause);
+        }
+        Notification {
+            message,
+            cause: None,
+            level: notification.level,
+        }
     }
 
     pub(super) fn has_sticky_notification(&self) -> bool {
@@ -265,13 +304,7 @@ impl App {
         let Some(message) = &self.notices.pending_release else {
             return;
         };
-        if self.diagnosis.is_some()
-            || self.pending_confirm.is_some()
-            || self.prompt.is_some()
-            || self.notices_visible
-            || self.about_visible
-            || self.help_visible
-        {
+        if self.keys_held() {
             return;
         }
         let rows = room.saturating_sub(2).min(MAX_ROWS);
@@ -282,10 +315,10 @@ impl App {
         }
     }
 
-    /// Draw the toast stack down the top-right corner, newest at the
-    /// bottom, under the screen's toolbar row, whose right end says what
-    /// the view is showing, and clear of the bars below. A tap on a toast
-    /// dismisses it.
+    /// Draw the toast stack up from the bottom-right corner, newest at the
+    /// bottom, clear of the bars below. A screen's toolbar, headings, and
+    /// selection start at the top, so this is the corner that hides the
+    /// least of what a toast is about. A tap on a toast dismisses it.
     pub(super) fn render_toasts(&mut self, frame: &mut Frame, area: Rect) {
         if area.width < 12 || area.height < 4 {
             return;
@@ -293,10 +326,10 @@ impl App {
         let width = area.width.saturating_sub(4).min(64);
         let text_width = width.saturating_sub(6);
         let x = area.right().saturating_sub(width.saturating_add(2));
-        let mut y = area.y.saturating_add(TOAST_TOP);
         let floor = area.bottom().saturating_sub(1);
-
-        let mut room = floor.saturating_sub(y);
+        // A short terminal spares fewer rows, so a toast still fits.
+        let spared = TOAST_TOP.min(area.height / 3);
+        let mut room = floor.saturating_sub(area.y.saturating_add(spared));
         self.offer_release(text_width, room);
         if self.notices.is_empty() {
             return;
@@ -317,6 +350,7 @@ impl App {
             })
             .collect();
         let mut first = wrapped.len();
+        let mut y = floor;
         for lines in wrapped.iter().rev() {
             let height = u16::try_from(lines.len())
                 .unwrap_or(MAX_ROWS)
@@ -325,6 +359,7 @@ impl App {
                 break;
             }
             room -= height;
+            y -= height;
             first -= 1;
         }
 
@@ -383,85 +418,73 @@ impl App {
     }
 
     /// Draw the notification history: everything shown this session,
-    /// newest first, in full.
+    /// newest first, in full. One longer than its box scrolls.
     pub(super) fn render_notices_overlay(&mut self, frame: &mut Frame, area: Rect) {
-        let width = 76u16.min(area.width.saturating_sub(4));
-        let text_width = usize::from(width.saturating_sub(16));
-        let wanted: usize = self
-            .notices
-            .history
-            .iter()
-            .map(|past| wrap(&past.notification.message, text_width).len())
-            .sum();
-        let height = u16::try_from(wanted.max(1) + 2)
-            .unwrap_or(u16::MAX)
-            .min(area.height.saturating_sub(4));
-        let overlay = Rect::new(
-            area.x + area.width.saturating_sub(width) / 2,
-            area.y + area.height.saturating_sub(height) / 2,
-            width,
-            height,
-        );
-        Self::register_modal(&mut self.hits, area, overlay);
-
-        frame.render_widget(Clear, overlay);
-        let block = Block::default()
-            .title(" Notifications ")
-            .title_style(theme::title_style())
-            .title_bottom(Line::from(Span::styled(
-                " Esc or n to close ",
+        let width = 76u16.min(area.width.saturating_sub(2));
+        let text_width = usize::from(width).saturating_sub(4 + STAMP_WIDTH);
+        let mut lines = history_lines(&self.notices.history, text_width);
+        if lines.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "Nothing yet. Results and errors from this session land here.",
                 theme::key_hint(),
-            )))
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(theme::border_focused())
-            .style(Style::default().bg(theme::bg_base()));
-        let inner = block.inner(overlay);
-        frame.render_widget(block, overlay);
-
-        if self.notices.history.is_empty() {
-            frame.render_widget(
-                Paragraph::new(Span::styled(
-                    "  Nothing yet. Results and errors from this session land here.",
-                    theme::key_hint(),
-                )),
-                inner,
-            );
-            return;
+            )));
         }
 
-        let text_width = inner.width.saturating_sub(14);
-        let mut y = inner.y;
-        for past in &self.notices.history {
-            let lines = wrap(&past.notification.message, usize::from(text_width));
-            let rows = u16::try_from(lines.len()).unwrap_or(u16::MAX);
-            if y.saturating_add(rows) > inner.bottom() {
-                break;
-            }
-            let (color, icon) = level_style(past.notification.level, false);
-            let stamp = Line::from(vec![
-                Span::styled(
-                    format!(" {} ", past.at.strftime("%H:%M:%S")),
-                    theme::key_hint(),
-                ),
-                Span::styled(format!("{icon} "), Style::default().fg(color)),
-            ]);
-            frame.render_widget(Paragraph::new(stamp), Rect::new(inner.x, y, 12, 1));
-            frame.render_widget(
-                Paragraph::new(text_lines(lines))
-                    .style(Style::default().fg(theme::text_secondary())),
-                Rect::new(inner.x.saturating_add(12), y, text_width, rows),
-            );
-            y = y.saturating_add(rows);
+        // Both borders and a blank row above and below.
+        let height = u16::try_from(lines.len() + 4).unwrap_or(u16::MAX);
+        let mut keys = vec![Hint::button("Esc", "close", KeyCode::Esc)];
+        if height > area.height.saturating_sub(2) {
+            keys.insert(0, Hint::info("\u{2191}/\u{2193}", "scroll"));
+        }
+        let inner = Modal::new("Notifications").footer(&keys).draw(
+            frame,
+            area,
+            (width, height),
+            &mut self.hits,
+        );
+        let inner = Rect {
+            y: inner.y.saturating_add(1),
+            height: inner.height.saturating_sub(2),
+            ..inner
+        };
+        let first = self.overlay_first_row(lines.len(), inner.height);
+        frame.render_widget(Paragraph::new(lines).scroll((first, 0)), inner);
+    }
+}
+
+/// Columns a history row spends on its time and icon.
+const STAMP_WIDTH: usize = 12;
+
+/// The history as rows of text, each message under its own time.
+fn history_lines(history: &VecDeque<Past>, text_width: usize) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    for past in history {
+        let (color, icon) = level_style(past.notification.level, false);
+        let mut lead = vec![
+            Span::styled(
+                format!("{}  ", past.at.strftime("%H:%M:%S")),
+                theme::key_hint(),
+            ),
+            Span::styled(format!("{icon} "), Style::default().fg(color)),
+        ];
+        for text in wrap(&past.notification.message, text_width) {
+            let mut line = std::mem::replace(&mut lead, vec![Span::raw(" ".repeat(STAMP_WIDTH))]);
+            line.push(Span::styled(
+                text,
+                Style::default().fg(theme::text_secondary()),
+            ));
+            lines.push(Line::from(line));
         }
     }
+    lines
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tui::screen::ScreenId;
-    use crate::tui::table::render_lines;
+
+    use crate::tui::app::focus::Overlay;
 
     fn app() -> App {
         let mut app = App::new(None, None, false, true);
@@ -477,13 +500,13 @@ mod tests {
             "unifly 100.0.0 available (installed 0.16.0)  {link}"
         ));
         for (width, height, help) in [(80, 8, false), (12, 24, false), (80, 24, true)] {
-            app.help_visible = help;
-            let _ = render_lines(width, height, |frame, _| app.render(frame));
+            app.overlay = help.then_some(Overlay::Help);
+            let _ = app.frame(width, height);
             assert!(app.notices.pending_release.is_some());
             assert!(app.notices.is_empty());
         }
-        app.help_visible = false;
-        let text = render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
+        app.overlay = None;
+        let text = app.frame(80, 24).join("\n");
         assert!(text.contains("100.0.0 available") && text.contains(link));
         assert!(app.notices.pending_release.is_none());
     }
@@ -494,7 +517,7 @@ mod tests {
         let reason = "Validation failed: IPv4 and DHCP server settings require a \
                       gateway- or switch-managed network";
         app.show_notification(Notification::error(reason));
-        let text = render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
+        let text = app.frame(80, 24).join("\n");
         for word in ["Validation", "gateway-", "switch-managed", "network"] {
             assert!(text.contains(word), "{word} missing:\n{text}");
         }
@@ -534,7 +557,7 @@ mod tests {
             "the arriving toast was evicted"
         );
 
-        let text = render_lines(80, 16, |frame, _| app.render(frame)).join("\n");
+        let text = app.frame(80, 16).join("\n");
         assert!(text.contains("Restart sent to sw-core"), "{text}");
     }
 
@@ -562,6 +585,35 @@ mod tests {
         assert_eq!(app.notices.toasts.len(), 2);
     }
 
+    /// Errors that came in while a command ran fill a short terminal, and
+    /// what the command came to still has to be read before it expires.
+    #[test]
+    fn a_result_shows_over_what_arrived_while_the_command_ran() {
+        let mut app = app();
+        let id = app.begin_progress("Restarting sw-core\u{2026}");
+        for index in 0..3 {
+            app.show_notification(Notification::error(format!(
+                "error {index}: a long reason that wraps over several rows of the toast so \
+                 that three of them cannot all fit on a short terminal at the same time"
+            )));
+        }
+        let result = Notification::success("Restart sent to sw-core");
+        app.finish_progress(Some(id), &result);
+        let text = app.frame(80, 16).join("\n");
+        assert!(text.contains(&result.message), "{text}");
+        assert!(!text.contains("Restarting"), "{text}");
+
+        // So does one that says the same as a toast buried since.
+        for index in 3..5 {
+            app.show_notification(Notification::error(format!("error {index}")));
+        }
+        app.show_notification(result.clone());
+        let messages = app.notices.messages();
+        assert_eq!(messages.last(), Some(&result.message.as_str()));
+        let copies = messages.iter().filter(|held| **held == result.message);
+        assert_eq!(copies.count(), 1, "{messages:?}");
+    }
+
     #[test]
     fn the_history_keeps_what_the_toasts_dropped() {
         let mut app = app();
@@ -569,8 +621,8 @@ mod tests {
         app.notices.dismiss_sticky();
         assert!(app.notices.is_empty());
 
-        app.notices_visible = true;
-        let text = render_lines(100, 30, |frame, _| app.render(frame)).join("\n");
+        app.open(Overlay::Notices);
+        let text = app.frame(100, 30).join("\n");
         assert!(text.contains("Notifications"), "{text}");
         assert!(
             text.contains("first failure, with its whole reason"),
@@ -578,22 +630,54 @@ mod tests {
         );
     }
 
+    /// A toast says what a key just did to the selected row, so it must
+    /// not hide that row, the toolbar over it, or the bars below.
     #[test]
-    fn toasts_stay_clear_of_the_status_bar() {
+    fn toasts_stay_clear_of_the_bars_and_the_top_of_a_list() {
         let mut app = app();
         app.active_screen = ScreenId::Devices;
-        app.show_notification(Notification::error("something went wrong"));
-        let rows = render_lines(80, 24, |frame, _| app.render(frame));
-        let toast_row = rows
-            .iter()
-            .position(|row| row.contains("something went wrong"))
-            .expect("toast drawn");
+        let bare = app.frame(80, 24);
+        for index in 0..MAX_VISIBLE {
+            app.show_notification(Notification::error(format!(
+                "failure {index}, whose reason is long enough to need a second row here"
+            )));
+        }
+        let rows = app.frame(80, 24);
+        let shown = rows.join("\n");
+        assert!(shown.contains("failure 3"), "{shown}");
+        let top = usize::from(TOAST_TOP);
+        assert_eq!(rows[..top], bare[..top], "{shown}");
+        assert_eq!(rows[21..], bare[21..], "{shown}");
+    }
+
+    /// The history opens at its newest entry and scrolls to the oldest
+    /// when the terminal cannot show it all.
+    #[test]
+    fn a_history_longer_than_its_box_scrolls_to_the_end() {
+        let mut app = app();
+        for index in 0..30 {
+            app.show_notification(Notification::info(format!("result {index:02}")));
+        }
+        app.open(Overlay::Notices);
+        let press = |app: &mut App, key| {
+            app.handle_key_event(KeyCode::Char(key).into())
+                .expect("key");
+        };
+        let shown = |app: &mut App| app.frame(80, 24).join("\n");
+        let first = shown(&mut app);
         assert!(
-            toast_row < 6,
-            "toast at row {toast_row}:\n{}",
-            rows.join("\n")
+            first.contains("result 29") && !first.contains("result 00"),
+            "{first}"
         );
-        let status = rows.last().expect("status bar drawn");
-        assert!(status.contains("? help"), "{status}");
+        assert!(first.contains("scroll"), "{first}");
+
+        press(&mut app, 'G');
+        let last = shown(&mut app);
+        assert!(
+            last.contains("result 00") && !last.contains("result 29"),
+            "{last}"
+        );
+        press(&mut app, 'k');
+        assert!(shown(&mut app).contains("result 01"));
     }
 }

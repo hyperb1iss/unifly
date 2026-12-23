@@ -41,6 +41,7 @@ tui = [
     "dep:tracing-appender",
     "dep:futures",
     "dep:tokio-util",
+    "dep:base64",
 ]
 tui-graphics = [
     "tui",
@@ -94,6 +95,7 @@ rpassword          = { workspace = true, optional = true }
 serde_yaml_ng      = { workspace = true, optional = true }
 
 # ── TUI/theme deps (optional) ────────────────────────────────────
+base64             = { workspace = true, optional = true }
 opaline            = { workspace = true, optional = true }
 ratatui            = { workspace = true, optional = true }
 crossterm          = { workspace = true, optional = true }

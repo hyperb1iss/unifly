@@ -4,7 +4,7 @@
 //! All colors resolve at runtime from the active theme — swap themes and every
 //! widget follows.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use opaline::names::tokens;
 use ratatui::style::{Color, Modifier, Style};
@@ -20,40 +20,51 @@ pub fn derive_tokens(theme: &mut opaline::Theme) {
     let accent_secondary = theme.color(tokens::ACCENT_SECONDARY);
     let accent_tertiary = theme.color(tokens::ACCENT_TERTIARY);
 
-    // Area fill colors for traffic charts — heavily darkened accents
-    theme.register_default_token("unifly.tx_fill", accent_secondary.darken(0.85));
-    theme.register_default_token("unifly.rx_fill", accent_tertiary.darken(0.85));
-    theme.register_default_token("unifly.tx_gradient.start", accent_secondary.darken(0.93));
-    theme.register_default_token("unifly.tx_gradient.end", accent_secondary.darken(0.45));
-    theme.register_default_token("unifly.rx_gradient.start", accent_tertiary.darken(0.93));
-    theme.register_default_token("unifly.rx_gradient.end", accent_tertiary.darken(0.45));
-    theme.register_default_token("unifly.client_gradient.start", accent_primary.darken(0.93));
-    theme.register_default_token("unifly.client_gradient.end", accent_primary.darken(0.45));
+    // Area fills for traffic charts: accents most of the way to the
+    // background, whichever way that is.
+    let base = theme.color(tokens::BG_BASE);
+    theme.register_default_token("unifly.tx_fill", accent_secondary.lerp(base, 0.85));
+    theme.register_default_token("unifly.rx_fill", accent_tertiary.lerp(base, 0.85));
+    theme.register_default_token(
+        "unifly.tx_gradient.start",
+        accent_secondary.lerp(base, 0.93),
+    );
+    theme.register_default_token("unifly.tx_gradient.end", accent_secondary.lerp(base, 0.45));
+    theme.register_default_token("unifly.rx_gradient.start", accent_tertiary.lerp(base, 0.93));
+    theme.register_default_token("unifly.rx_gradient.end", accent_tertiary.lerp(base, 0.45));
+    theme.register_default_token(
+        "unifly.client_gradient.start",
+        accent_primary.lerp(base, 0.93),
+    );
+    theme.register_default_token(
+        "unifly.client_gradient.end",
+        accent_primary.lerp(base, 0.45),
+    );
 
-    // Chart series — ordered standard tokens for multi-line graphs
-    theme.register_default_token("unifly.chart.0", theme.color(tokens::ACCENT_SECONDARY));
-    theme.register_default_token("unifly.chart.1", theme.color(tokens::ACCENT_TERTIARY));
-    theme.register_default_token("unifly.chart.2", theme.color(tokens::ACCENT_PRIMARY));
-    theme.register_default_token("unifly.chart.3", theme.color(tokens::SUCCESS));
-    theme.register_default_token("unifly.chart.4", theme.color(tokens::WARNING));
-    theme.register_default_token("unifly.chart.5", theme.color(tokens::INFO));
     theme.register_default_token("unifly.wifi.your_ap", theme.color(tokens::ACCENT_PRIMARY));
     theme.register_default_token("unifly.wifi.neighbor", theme.color(tokens::TEXT_MUTED));
     theme.register_default_token("unifly.wifi.conflict", theme.color(tokens::WARNING));
+    // One hue: the cells are drawn in ever denser shades, and a busy hour
+    // is not a warning.
     theme.register_default_token("unifly.events.density.low", accent_secondary);
-    theme.register_default_token("unifly.events.density.mid", accent_tertiary);
-    theme.register_default_token("unifly.events.density.high", theme.color(tokens::WARNING));
+    theme.register_default_token("unifly.events.density.mid", accent_secondary);
+    theme.register_default_token("unifly.events.density.high", accent_secondary);
 }
+
+const DEFAULT_THEME: &str = "silkcircuit-neon";
 
 /// Initialize the theme subsystem. Call early in `main()`, before any rendering.
 ///
 /// Resolution priority: explicit name > default (`silkcircuit-neon`).
-pub fn initialize(theme_name: Option<&str>) {
-    let name = theme_name.unwrap_or("silkcircuit-neon");
-    if let Err(e) = opaline::load_theme_by_name_with(name, derive_tokens) {
-        tracing::warn!("failed to load theme '{name}': {e}, falling back to default");
-        let _ = opaline::load_theme_by_name_with("silkcircuit-neon", derive_tokens);
-    }
+/// A name that does not load leaves the default in place, and the error says
+/// so for the reader.
+pub fn initialize(theme_name: Option<&str>) -> Result<(), String> {
+    let name = theme_name.unwrap_or(DEFAULT_THEME);
+    opaline::load_theme_by_name_with(name, derive_tokens).map_err(|error| {
+        tracing::warn!("failed to load theme '{name}': {error}, falling back to default");
+        let _ = opaline::load_theme_by_name_with(DEFAULT_THEME, derive_tokens);
+        format!("No theme is called '{name}', so this is {DEFAULT_THEME}. Press Ctrl+k and pick Change the theme to see them all")
+    })
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────
@@ -109,6 +120,39 @@ pub fn border_unfocused() -> Color {
     t().color(tokens::BORDER_UNFOCUSED).into()
 }
 
+/// The color the terminal says its own background is.
+static TERMINAL_BACKGROUND: OnceLock<Color> = OnceLock::new();
+
+#[cfg(feature = "tui-graphics")]
+pub fn set_terminal_background((red, green, blue): (u8, u8, u8)) {
+    let _ = TERMINAL_BACKGROUND.set(Color::Rgb(red, green, blue));
+}
+
+/// What a frame is drawn over: the terminal's own background where the
+/// theme can be read on it, so a transparent terminal stays transparent,
+/// and the theme's anywhere else.
+pub fn base_style() -> Style {
+    if readable_on(bg_base(), TERMINAL_BACKGROUND.get().copied()) {
+        Style::default()
+    } else {
+        Style::default().fg(text_primary()).bg(bg_base())
+    }
+}
+
+/// Whether a theme made for `base` can be read on `terminal`: both dark or
+/// both light. A terminal that has not said is taken not to match.
+fn readable_on(base: Color, terminal: Option<Color>) -> bool {
+    is_light(base).is_some_and(|light| terminal.and_then(is_light) == Some(light))
+}
+
+fn is_light(color: Color) -> Option<bool> {
+    let Color::Rgb(red, green, blue) = color else {
+        return None;
+    };
+    let luma = u32::from(red) * 299 + u32::from(green) * 587 + u32::from(blue) * 114;
+    Some(luma > 127_500)
+}
+
 // ── unifly-derived color accessors ───────────────────────────────────
 
 pub fn tx_fill() -> Color {
@@ -140,18 +184,6 @@ pub fn client_gradient_endpoints() -> (Color, Color) {
         th.color("unifly.client_gradient.start").into(),
         th.color("unifly.client_gradient.end").into(),
     )
-}
-
-pub fn chart_series() -> [Color; 6] {
-    let th = t();
-    [
-        th.color("unifly.chart.0").into(),
-        th.color("unifly.chart.1").into(),
-        th.color("unifly.chart.2").into(),
-        th.color("unifly.chart.3").into(),
-        th.color("unifly.chart.4").into(),
-        th.color("unifly.chart.5").into(),
-    ]
 }
 
 pub fn wifi_your_ap() -> Color {
@@ -194,10 +226,11 @@ pub fn border_default() -> Style {
     Style::default().fg(border_unfocused())
 }
 
-/// Table header row.
+/// Table header row: bright labels over a quiet rule.
 pub fn table_header() -> Style {
     Style::default()
         .fg(accent_secondary())
+        .underline_color(border_unfocused())
         .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
 }
 
@@ -206,12 +239,35 @@ pub fn table_row() -> Style {
     Style::default().fg(text_secondary())
 }
 
-/// Selected / highlighted table row.
+/// The base style of a selected row. Cells that carry meaning in their
+/// color (a state, a signal, an action) keep it on top of this, so
+/// selecting a row never hides what it says.
 pub fn table_selected() -> Style {
     Style::default()
-        .fg(accent_primary())
+        .fg(text_primary())
         .bg(bg_highlight())
         .add_modifier(Modifier::BOLD)
+}
+
+/// The name an entity's row leads with, in the cursor's color when the
+/// row is selected.
+pub fn row_name(is_selected: bool) -> Style {
+    if is_selected {
+        Style::default()
+            .fg(accent_primary())
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(accent_secondary())
+    }
+}
+
+/// A list row's base style.
+pub fn row_style(is_selected: bool) -> Style {
+    if is_selected {
+        table_selected()
+    } else {
+        table_row()
+    }
 }
 
 /// Active tab in the tab bar.
@@ -242,4 +298,32 @@ pub fn key_hint_key() -> Style {
     Style::default()
         .fg(accent_secondary())
         .add_modifier(Modifier::BOLD)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DARK: Color = Color::Rgb(18, 16, 26);
+    const LIGHT: Color = Color::Rgb(239, 241, 245);
+
+    #[test]
+    fn a_theme_is_read_on_a_terminal_of_its_own_kind() {
+        assert!(readable_on(DARK, Some(Color::Rgb(0, 0, 0))));
+        assert!(readable_on(LIGHT, Some(Color::Rgb(255, 255, 255))));
+
+        assert!(!readable_on(LIGHT, Some(DARK)));
+        assert!(!readable_on(DARK, Some(LIGHT)));
+        assert!(!readable_on(DARK, None), "the terminal has not said");
+    }
+
+    #[test]
+    fn chart_fills_fade_to_the_background_of_a_light_theme() {
+        let mut theme = opaline::load_by_name("catppuccin-latte").expect("built-in theme");
+        derive_tokens(&mut theme);
+
+        for fill in ["unifly.tx_gradient.start", "unifly.rx_gradient.start"] {
+            assert_eq!(is_light(theme.color(fill).into()), Some(true), "{fill}");
+        }
+    }
 }

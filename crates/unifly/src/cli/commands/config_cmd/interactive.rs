@@ -545,7 +545,10 @@ pub(super) fn run_init(global: &GlobalOpts) -> Result<(), CliError> {
         .map_err(prompt_err)?;
 
     if auth_selection != 1 {
-        ui.meta("Create key", "UniFi Network > Settings > Integrations");
+        ui.meta(
+            "Create key",
+            "UniFi Network > Settings > Control Plane > Integrations",
+        );
     }
     let (auth_mode, api_key, username, password) = match auth_selection {
         0 => {

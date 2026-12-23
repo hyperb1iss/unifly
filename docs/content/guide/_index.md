@@ -1,12 +1,13 @@
 +++
 title = "Introduction"
 description = "Stop context-switching to the UniFi web dashboard. Unifly puts your entire network at your fingertips from the terminal you're already in."
+weight = 1
 sort_by = "weight"
 template = "section.html"
 +++
 
 - **`unifly <command>`**: CLI for scripting, automation, and quick lookups
-- **`unifly tui`**: real-time terminal dashboard for monitoring
+- **`unifly tui`**: real-time terminal dashboard for monitoring and managing your network
 
 Both are powered by a shared async engine that speaks every UniFi API dialect, so you never have to think about which endpoint to hit.
 
@@ -14,7 +15,7 @@ Both are powered by a shared async engine that speaks every UniFi API dialect, s
 
 UniFi infrastructure speaks three completely different APIs:
 
-{% mermaid() %}
+{% <mermaid> %}
 graph LR
 subgraph "Integration API"
 I["REST + API Key"]
@@ -23,7 +24,7 @@ I2["DNS, ACL, Traffic Lists"]
 end
 
     subgraph "Session API"
-        S["Cookie + CSRF"]
+        S["API Key or Login"]
         S1["Events, Stats, DPI, NAT"]
         S2["Device Commands, Admin"]
     end
@@ -44,10 +45,10 @@ end
     U --> CLI["CLI Output"]
     U --> TUI["TUI Dashboard"]
 
-{% end %}
+{% </mermaid> %}
 
 - **Integration API**: RESTful, API-key authenticated, covers CRUD for most resources
-- **Session API**: Session-based with cookie/CSRF, required for events, statistics, and device commands
+- **Session API**: the API behind the web UI, needed for events, statistics, firmware upgrades, and switch ports. UniFi OS accepts your API key here too. Live events still need a login
 - **Site Manager API**: Ubiquiti's cloud fleet API, for multi-console queries and connector-routed access without a VPN to the controller
 
 Most tools speak one dialect, maybe two. The web dashboard is slow and can't be scripted. Unifly handles the routing, authentication, and data merging across all three automatically.
@@ -69,11 +70,11 @@ Most tools speak one dialect, maybe two. The web dashboard is slow and can't be 
 | **Events & Alarms**       | Stream live events, acknowledge and archive alarms                                                |
 | **Statistics**            | Query bandwidth, client counts, and DPI data over time                                            |
 | **Raw API Access**        | Hit any controller endpoint directly with `unifly api`                                            |
-| **Real-Time Dashboard**   | Monitor everything with live octant charts and status bars                                        |
+| **Real-Time Dashboard**   | Monitor everything with live charts and status bars                                               |
 
 ## Architecture at a Glance
 
-{% mermaid() %}
+{% <mermaid> %}
 graph TD
 UNIFLY["unifly<br/><i>CLI + TUI (single binary)</i>"]
 API["unifly-api<br/><i>Library crate on crates.io</i>"]
@@ -81,11 +82,11 @@ API["unifly-api<br/><i>Library crate on crates.io</i>"]
     UNIFLY --> API
 
     API --> INT["Integration Client<br/>REST + API Key"]
-    API --> SES["Session Client<br/>Cookie + CSRF"]
+    API --> SES["Session Client<br/>API Key or Login"]
     API --> WS["WebSocket<br/>Live Events"]
     API --> DS["DataStore<br/>DashMap + watch channels"]
 
-{% end %}
+{% </mermaid> %}
 
 Two crates with a clean dependency chain. The library is published independently for Rust developers building custom integrations. See the [Architecture](@/architecture/_index.md) section for the full picture.
 
@@ -93,5 +94,7 @@ Two crates with a clean dependency chain. The library is published independently
 
 - [Installation](@/guide/installation.md): get unifly on your system
 - [Quick Start](@/guide/quick-start.md): configure and run your first commands
-- [Authentication](@/guide/authentication.md): understand API key vs password vs hybrid
+- [Configuration](@/guide/configuration.md): profiles, environment variables, and TLS
+- [Authentication](@/guide/authentication.md): choose between API key, login, hybrid, and cloud
+- [Cloud & Site Manager](@/guide/cloud.md): reach consoles from outside their network
 - [AI Agent Skill](@/guide/agents.md): let your coding agent manage your network

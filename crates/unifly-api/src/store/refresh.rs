@@ -134,7 +134,23 @@ pub struct RetainedAges {
     pub firewall_groups: Option<Duration>,
 }
 
+/// Whether the latest read of each hotspot and DNS list failed. Unlike a
+/// [`RetainedAges`] entry, this also tells of a list that was never read,
+/// which would pass for an empty one.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct FailedReads {
+    pub dns_policies: bool,
+    pub vouchers: bool,
+}
+
 impl DataStore {
+    pub fn failed_reads(&self) -> FailedReads {
+        FailedReads {
+            dns_policies: self.dns_policies.read_failed(),
+            vouchers: self.vouchers.read_failed(),
+        }
+    }
+
     /// Ages of data retained after an unsuccessful refresh.
     pub fn retained_ages(&self) -> RetainedAges {
         RetainedAges {
@@ -167,6 +183,18 @@ impl DataStore {
         });
     }
 
+    pub(crate) fn sync_dns(&self, dns: Option<Vec<DnsPolicy>>) {
+        sync_collection(&self.dns_policies, dns, |d| {
+            (format!("dns:{}", d.id), d.id.clone())
+        });
+    }
+
+    pub(crate) fn sync_vouchers(&self, vouchers: Option<Vec<Voucher>>) {
+        sync_collection(&self.vouchers, vouchers, |v| {
+            (format!("vch:{}", v.id), v.id.clone())
+        });
+    }
+
     /// Apply a full refresh snapshot.
     ///
     /// Uses upsert-then-prune: incoming entities are upserted first, then
@@ -192,12 +220,8 @@ impl DataStore {
         });
         self.sync_acls(snap.acls);
         self.sync_nat(snap.nat);
-        sync_collection(&self.dns_policies, snap.dns, |d| {
-            (format!("dns:{}", d.id), d.id.clone())
-        });
-        sync_collection(&self.vouchers, snap.vouchers, |v| {
-            (format!("vch:{}", v.id), v.id.clone())
-        });
+        self.sync_dns(snap.dns);
+        self.sync_vouchers(snap.vouchers);
         sync_collection(&self.sites, Some(snap.sites), |s| {
             (format!("site:{}", s.id), s.id.clone())
         });
@@ -332,7 +356,12 @@ mod tests {
         assert_eq!(store.firewall_groups_snapshot().len(), 1);
 
         assert!(store.retained_ages().nat_policies.is_none());
+        assert!(!DataStore::new().failed_reads().dns_policies);
         store.apply_integration_snapshot(failed_optional_snapshot());
+        assert!(store.failed_reads().dns_policies, "never read, and failed");
+        store.sync_dns(Some(Vec::new()));
+        assert!(!store.failed_reads().dns_policies);
+        assert!(store.failed_reads().vouchers);
         let retained = store.retained_ages();
         assert!(retained.nat_policies.is_some());
         assert!(retained.events.is_some());

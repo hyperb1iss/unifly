@@ -199,7 +199,7 @@ impl LineInput {
 
         let cursor_style = Style::default()
             .bg(style.fg.unwrap_or_default())
-            .fg(style.bg.unwrap_or(ratatui::style::Color::Black));
+            .fg(style.bg.unwrap_or(crate::tui::theme::bg_base()));
         vec![
             Span::styled(before, style),
             match under {

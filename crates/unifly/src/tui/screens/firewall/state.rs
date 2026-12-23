@@ -92,6 +92,24 @@ impl FirewallScreen {
         self.sub_tab = tab;
     }
 
+    /// Open the detail of row `id` on `tab`, wherever its table has it.
+    fn show_rule(&mut self, tab: FirewallSubTab, id: &EntityId) {
+        fn place<T: FirewallRow>(rows: &[Arc<T>], id: &EntityId) -> Option<usize> {
+            rows.iter().position(|row| row.row_id() == id)
+        }
+        self.show_sub_tab(tab);
+        let row = match tab {
+            FirewallSubTab::Policies => place(&self.policy_view(), id),
+            FirewallSubTab::Zones => place(&self.zones, id),
+            FirewallSubTab::AclRules => place(&self.acl_rules, id),
+            FirewallSubTab::NatPolicies => place(&self.nat_policies, id),
+        };
+        if let Some(row) = row {
+            self.select(row);
+            self.detail_open = true;
+        }
+    }
+
     pub(super) fn apply_action(&mut self, action: &Action) {
         match action {
             Action::FirewallPoliciesUpdated(policies) => {
@@ -99,19 +117,21 @@ impl FirewallScreen {
             }
             Action::FirewallZonesUpdated(zones) => {
                 let first_zones = self.zones.is_empty();
+                let row = self.policy_table.selected();
                 replace_rows(
                     &mut self.zones,
                     &mut self.zone_table,
                     order::firewall_zones(zones),
                 );
                 // Policies group by zone name, so renamed zones can move them.
-                // Before the first zones arrive that grouping is provisional,
-                // so the cursor keeps its row instead of chasing a policy.
                 let regrouped = order::firewall_policies(&self.policies, &self.zones);
-                if first_zones {
-                    self.policies = Arc::new(regrouped);
-                } else {
-                    self.set_policies(regrouped, false);
+                self.set_policies(regrouped, false);
+                // Before the first zones arrive that grouping is provisional,
+                // so a cursor nobody has used stays at the top instead of
+                // chasing whichever policy happened to be there.
+                let untouched = row.unwrap_or(0) == 0 && !self.detail_open;
+                if first_zones && untouched && self.reorder.is_none() {
+                    self.policy_table.select(row);
                 }
             }
             Action::AclRulesUpdated(rules) => {
@@ -126,6 +146,7 @@ impl FirewallScreen {
                 self.networks = Arc::clone(networks);
             }
             Action::FirewallSubTab(tab) => self.show_sub_tab(*tab),
+            Action::ShowFirewallRule(tab, id) => self.show_rule(*tab, id),
             Action::AccessUpdated(access) => self.access = Some(*access),
             // Nothing of the old controller may stay on screen, least of
             // all a move that would be written to the new one.
@@ -246,6 +267,12 @@ impl FirewallScreen {
 /// Rows the firewall tables list, identified by their entity ID.
 trait FirewallRow {
     fn row_id(&self) -> &EntityId;
+}
+
+impl FirewallRow for FirewallPolicy {
+    fn row_id(&self) -> &EntityId {
+        &self.id
+    }
 }
 
 impl FirewallRow for FirewallZone {

@@ -1,13 +1,13 @@
 use crate::command::requests::UpdateNatPolicyRequest;
 use serde_json::json;
-use tracing::debug;
 
 use crate::command::{Command, CommandResult};
 use crate::core_error::CoreError;
 use crate::model::EntityId;
 use crate::session::SessionClient;
 
-use super::super::{CommandContext, require_session};
+use super::super::fixed_ip::named_network;
+use super::super::{CommandContext, accepted, require_session};
 
 fn nat_kind(value: &str) -> Result<&'static str, CoreError> {
     match value.to_ascii_lowercase().as_str() {
@@ -39,6 +39,18 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         Command::CreateNatPolicy(req) => {
             let session = require_session(session)?;
 
+            // The controller keeps one label, so a second would be lost.
+            if req
+                .description
+                .as_ref()
+                .is_some_and(|text| *text != req.name)
+            {
+                return Err(CoreError::ValidationFailed {
+                    message: "a NAT rule has one label: leave `description` out, or make it the \
+                              same as `name`"
+                        .into(),
+                });
+            }
             let nat_type = nat_kind(&req.nat_type)?;
             let protocol = req.protocol.as_deref().map(nat_protocol).transpose()?;
 
@@ -94,8 +106,10 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             body["destination_filter"] =
                 build_filter(req.dst_address.as_deref(), req.dst_port.as_deref());
 
-            let created = session.create_nat_rule(&body).await?;
-            Ok(crate::convert::nat_policy_from_v2(&created)
+            let created = accepted(session.create_nat_rule(&body).await)?;
+            Ok(created
+                .as_ref()
+                .and_then(crate::convert::nat_policy_from_v2)
                 .map_or(CommandResult::Ok, CommandResult::NatPolicy))
         }
         Command::UpdateNatPolicy { id, update } => {
@@ -264,41 +278,13 @@ async fn next_rule_index(session: &SessionClient) -> Result<u64, CoreError> {
     Ok(max_idx + 1)
 }
 
-/// Resolve an interface ID for the v2 NAT API.
-///
-/// The NAT v2 API expects Session API `_id` strings (hex) for
-/// `in_interface` / `out_interface`, but users provide Integration API
-/// UUIDs (from `networks list`).  This function queries Session
-/// `rest/networkconf` and matches on the `external_id` field to find
-/// the corresponding Session `_id`.  If the provided ID is already a
-/// legacy (non-UUID) string, it is passed through as-is.
+/// The `rest/networkconf` `_id` a NAT rule's `in_interface` or
+/// `out_interface` takes, for a network named by its Integration UUID,
+/// its Session `_id`, or its name.
 async fn resolve_interface_id(
     session: &SessionClient,
     iface: &EntityId,
 ) -> Result<String, CoreError> {
-    match iface {
-        // Already a Session-style hex ID — pass through.
-        EntityId::Legacy(id) => Ok(id.clone()),
-        // Integration UUID — look up the matching Session _id.
-        EntityId::Uuid(uuid) => {
-            let uuid_str = uuid.to_string();
-            debug!(uuid = %uuid_str, "resolving Integration network UUID to Session _id");
-            let records = session.list_network_conf().await.map_err(CoreError::from)?;
-            for record in &records {
-                if record
-                    .get("external_id")
-                    .and_then(serde_json::Value::as_str)
-                    == Some(&uuid_str)
-                    && let Some(id) = record.get("_id").and_then(serde_json::Value::as_str)
-                {
-                    debug!(session_id = id, "resolved interface ID");
-                    return Ok(id.to_owned());
-                }
-            }
-            Err(CoreError::NotFound {
-                entity_type: "network".into(),
-                identifier: uuid_str,
-            })
-        }
-    }
+    let records = session.list_network_conf().await.map_err(CoreError::from)?;
+    named_network(&records, iface)
 }

@@ -34,7 +34,7 @@ body:
       description: Which API does this relate to?
       options:
         - Integration API (REST, API key)
-        - Session API (cookie/CSRF)
+        - Session API (events, stats, ports, settings)
         - Cloud / Site Manager
         - Not sure
         - N/A
@@ -43,4 +43,4 @@ body:
     id: context
     attributes:
       label: Additional Context
-      description: Anything else — screenshots, related issues, controller model, etc.
+      description: Anything else, such as screenshots, related issues, or your controller model.

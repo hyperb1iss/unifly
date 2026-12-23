@@ -3,7 +3,8 @@
 //! Wraps the crossterm + ratatui terminal lifecycle so the rest of the app
 //! never has to think about raw mode or alternate screen.
 
-use std::io::{Stdout, Write, stdout};
+use std::io::{Stdout, Write, stderr, stdout};
+use std::mem::ManuallyDrop;
 
 use color_eyre::eyre::Result;
 use crossterm::{
@@ -16,18 +17,23 @@ use crossterm::{
 };
 use ratatui::{Terminal, backend::CrosstermBackend};
 
+use crate::tui::copy::clipboard_sequence;
+
 pub type Backend = CrosstermBackend<Stdout>;
 
 /// Terminal wrapper that handles setup, teardown, and panic recovery.
 pub struct Tui {
-    pub terminal: Terminal<Backend>,
+    /// Never dropped. ratatui shows the cursor on drop, which [`restore`] has
+    /// done by then, and prints to stderr if it cannot. Once the terminal
+    /// window is closed that print panics, and quitting would dump core.
+    pub terminal: ManuallyDrop<Terminal<Backend>>,
 }
 
 impl Tui {
     /// Create a new terminal instance (does NOT enter raw mode yet).
     pub fn new() -> Result<Self> {
         let backend = CrosstermBackend::new(stdout());
-        let terminal = Terminal::new(backend)?;
+        let terminal = ManuallyDrop::new(Terminal::new(backend)?);
         Ok(Self { terminal })
     }
 
@@ -107,6 +113,17 @@ impl Tui {
         Ok(())
     }
 
+    /// Put `text` on the terminal's clipboard. This writes through the
+    /// backend and flushes, as a frame does, so call it between two of
+    /// them. The terminal never answers, so a refusal cannot be seen.
+    pub fn copy(&mut self, text: &str) -> Result<()> {
+        let sequence = clipboard_sequence(text, std::env::var_os("TMUX").is_some());
+        let backend = self.terminal.backend_mut();
+        backend.write_all(sequence.as_bytes())?;
+        Write::flush(backend)?;
+        Ok(())
+    }
+
     /// Get terminal size as (width, height).
     pub fn size(&self) -> Result<(u16, u16)> {
         let size = self.terminal.size()?;
@@ -154,12 +171,12 @@ pub fn install_hooks() -> Result<()> {
     eyre_hook.install()?;
 
     // Panic hook: restore terminal, then print the panic
-    let panic_hook = panic_hook.into_panic_hook();
     std::panic::set_hook(Box::new(move |info| {
         restore();
 
-        // Now print the panic with full context
-        panic_hook(info);
+        // Not eprintln!, which panics in turn once the terminal window that
+        // would show the report is gone.
+        let _ = writeln!(stderr(), "{}", panic_hook.panic_report(info));
     }));
 
     Ok(())

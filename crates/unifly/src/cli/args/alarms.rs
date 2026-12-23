@@ -18,6 +18,10 @@ pub enum AlarmsCommand {
         /// Max results
         #[arg(long, short = 'l', default_value = "100")]
         limit: u32,
+
+        /// Show all results, ignoring --limit
+        #[arg(long, short = 'a')]
+        all: bool,
     },
 
     /// Acknowledge an alert group (one legacy alarm on older controllers)

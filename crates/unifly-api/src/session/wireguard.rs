@@ -1,7 +1,7 @@
 use serde_json::Value;
 use tracing::debug;
 
-use super::SessionClient;
+use super::{SessionClient, expect_list};
 use crate::error::Error;
 
 impl SessionClient {
@@ -12,8 +12,7 @@ impl SessionClient {
         let mut url = self.site_url_v2(&format!("wireguard/{server_id}/users"));
         url.query_pairs_mut().append_pair("networkId", server_id);
         debug!(server_id, "listing WireGuard peers (v2)");
-        let val = self.get_raw(url).await?;
-        Ok(val.as_array().cloned().unwrap_or_default())
+        expect_list(self.get_raw(url).await?, "WireGuard peers")
     }
 
     /// List WireGuard peers across all servers via the v2 API.
@@ -22,8 +21,7 @@ impl SessionClient {
     pub async fn list_all_wireguard_peers(&self) -> Result<Vec<Value>, Error> {
         let url = self.site_url_v2("wireguard/users");
         debug!("listing all WireGuard peers (v2)");
-        let val = self.get_raw(url).await?;
-        Ok(val.as_array().cloned().unwrap_or_default())
+        expect_list(self.get_raw(url).await?, "WireGuard peers")
     }
 
     /// List existing subnets already used by WireGuard peers.

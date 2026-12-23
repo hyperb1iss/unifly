@@ -56,7 +56,7 @@ pub async fn handle(
                 |s| site_row(s, &p),
                 |s| s.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 

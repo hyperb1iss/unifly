@@ -37,12 +37,12 @@ detect_platform() {
     case "$ARCH" in
         x86_64|amd64)   ARCH_SUFFIX="amd64" ;;
         aarch64|arm64)  ARCH_SUFFIX="arm64" ;;
-        *)              error "Unsupported architecture: $ARCH" ;;
+        *)              error "Unsupported architecture: $ARCH (use cargo install unifly instead)" ;;
     esac
 
     # macOS only ships arm64 builds
     if [ "$PLATFORM" = "macos" ] && [ "$ARCH_SUFFIX" = "amd64" ]; then
-        error "macOS x86_64 builds are not available. Use Homebrew (brew install hyperb1iss/tap/unifly) or build from source."
+        error "There is no prebuilt binary for Intel Macs (use cargo install unifly instead)"
     fi
 
     ASSET="${BINARY}-${PLATFORM}-${ARCH_SUFFIX}"
@@ -99,13 +99,20 @@ install() {
 
 # Verify installation
 verify() {
-    if command -v "$BINARY" >/dev/null 2>&1; then
-        INSTALLED_VERSION=$("$BINARY" --version 2>/dev/null | head -1)
-        ok "Installed ${INSTALLED_VERSION}"
-    else
-        warn "Installed to ${INSTALL_DIR}/${BINARY} but it's not in your PATH"
+    TARGET="${INSTALL_DIR}/${BINARY}"
+    if ! INSTALLED_VERSION=$("$TARGET" --version 2>&1); then
+        warn "$INSTALLED_VERSION"
+        error "${TARGET} was installed but does not run on this system. Build it here instead: cargo install unifly"
+    fi
+    ok "Installed ${INSTALLED_VERSION}"
+
+    FOUND=$(command -v "$BINARY" || true)
+    if [ -z "$FOUND" ]; then
+        warn "${INSTALL_DIR} is not in your PATH"
         warn "Add this to your shell profile:"
         printf "  export PATH=\"%s:\$PATH\"\n" "$INSTALL_DIR"
+    elif [ "$(cd "$(dirname "$FOUND")" && pwd -P)" != "$(cd "$INSTALL_DIR" && pwd -P)" ]; then
+        warn "Your shell runs another copy first: ${FOUND}"
     fi
 }
 

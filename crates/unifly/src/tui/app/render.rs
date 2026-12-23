@@ -6,21 +6,23 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, Paragraph},
+    widgets::Paragraph,
 };
 
+use super::focus::Overlay;
 use super::{App, ConnectionStatus};
 use crate::tui::action::Action;
 use crate::tui::screen::ScreenId;
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Click, ClickLine, Hint, HitMap};
-use crate::tui::widgets::wrap::wrap;
 
 /// Columns the sponsor button takes: ` ♥ Sponsor `.
 const DONATE_WIDTH: u16 = 11;
 
 /// Terminal width from which the sponsor button shows.
 const DONATE_FROM: u16 = 100;
+/// Narrowest terminal whose status bar names the palette's key.
+const JUMP_FROM: u16 = 80;
 
 /// Columns kept clear between the status bar's left and right groups.
 const STATUS_GAP: u16 = 2;
@@ -42,12 +44,17 @@ impl App {
     /// and ensuring effects animate primary content without obscuring
     /// transient UI.
     pub(super) fn render(&mut self, frame: &mut Frame) {
+        self.render_layers(frame);
+        self.shown.drawing(frame.buffer_mut());
+    }
+
+    fn render_layers(&mut self, frame: &mut Frame) {
         let now = Instant::now();
-        let delta = now.duration_since(self.last_frame);
         self.last_frame = now;
 
         let area = frame.area();
         self.hits.clear();
+        frame.buffer_mut().set_style(area, theme::base_style());
 
         // Setup and Settings draw the whole frame, with no tab or status
         // bar. Toasts and dialogs still go over them: what they report (a
@@ -58,10 +65,10 @@ impl App {
                 screen.render(frame, area);
             }
             if self.effects_enabled && self.effects.is_active() {
-                self.effects.process(delta, frame.buffer_mut(), area);
+                self.effects.process(now, frame.buffer_mut(), area);
             }
             self.render_toasts(frame, area);
-            self.render_overlays(frame, area);
+            self.render_overlays(frame, area, area);
             return;
         }
 
@@ -76,7 +83,9 @@ impl App {
         let tab_area = layout[1];
         let status_area = layout[2];
 
-        if let Some(screen) = self.screens.get(&self.active_screen) {
+        if let Some(panel) = &mut self.diagnosis {
+            panel.render(frame, content_area);
+        } else if let Some(screen) = self.screens.get(&self.active_screen) {
             screen.render(frame, content_area);
         }
 
@@ -94,12 +103,12 @@ impl App {
         }
 
         if self.effects_enabled && self.effects.is_active() {
-            self.effects.process(delta, frame.buffer_mut(), area);
+            self.effects.process(now, frame.buffer_mut(), area);
         }
 
         self.render_toasts(frame, content_area);
 
-        self.render_overlays(frame, area);
+        self.render_overlays(frame, area, content_area);
     }
 
     /// Whether the active screen takes the whole frame, chrome and all.
@@ -107,71 +116,27 @@ impl App {
         self.active_screen == ScreenId::Setup || self.active_screen == ScreenId::Settings
     }
 
-    /// Draw the dialogs and overlays that sit on top of any screen.
-    fn render_overlays(&mut self, frame: &mut Frame, area: Rect) {
-        if let Some(panel) = &mut self.diagnosis {
-            panel.render(frame, area);
-            return;
+    /// Draw what is open over the screen, centered in `content`: the frame
+    /// without its tab and status bars, which stay whole under it. What
+    /// needs more rows than that has the whole `area`.
+    fn render_overlays(&mut self, frame: &mut Frame, area: Rect, content: Rect) {
+        match &mut self.overlay {
+            Some(Overlay::Confirm(confirm)) => {
+                confirm.render(
+                    frame,
+                    (area, content),
+                    &mut self.overlay_scroll,
+                    &mut self.hits,
+                );
+            }
+            Some(Overlay::Prompt(prompt)) => prompt.render(frame, (area, content), &mut self.hits),
+            Some(Overlay::Palette(palette)) => palette.render(frame, content, &mut self.hits),
+            Some(Overlay::Theme(picker)) => picker.render(frame, content, &mut self.hits),
+            Some(Overlay::Help) => self.render_help_overlay(frame, area, content),
+            Some(Overlay::Notices) => self.render_notices_overlay(frame, content),
+            Some(Overlay::About) => Self::render_about_overlay(frame, content, &mut self.hits),
+            None => {}
         }
-        if let Some(confirm) = &self.pending_confirm {
-            let prompt = self.shown_text(&confirm.prompt);
-            let detail = confirm.detail.as_deref().map(|text| self.shown_text(text));
-            Self::render_confirm_dialog(frame, area, &prompt, detail.as_deref(), &mut self.hits);
-        }
-
-        if let Some((request, input)) = &self.prompt {
-            let title = self.shown_text(&request.title);
-            Self::render_prompt(
-                frame,
-                area,
-                &title,
-                (request, input, self.prompt_revealed),
-                &mut self.hits,
-            );
-        }
-
-        if self.notices_visible {
-            self.render_notices_overlay(frame, area);
-        }
-
-        if self.about_visible {
-            Self::render_about_overlay(frame, area, &mut self.hits);
-        }
-
-        if self.help_visible {
-            let screen_keys = self
-                .screens
-                .get(&self.active_screen)
-                .map(|screen| screen.help())
-                .unwrap_or_default();
-            let searches = self.active_screen_searches();
-            let global: Vec<(&'static str, &'static str)> =
-                if self.fills_frame() || self.active_screen_captures_input() {
-                    FORM_KEYS.to_vec()
-                } else {
-                    GLOBAL_KEYS
-                        .iter()
-                        .filter(|(key, _)| searches || *key != "/")
-                        .copied()
-                        .collect()
-                };
-            Self::render_help_overlay(
-                frame,
-                area,
-                self.active_screen,
-                &screen_keys,
-                &global,
-                &mut self.hits,
-            );
-        }
-    }
-
-    /// Register a modal's click targets: a tap outside it presses `Esc`
-    /// (which closes it or answers no), and a tap inside that misses its
-    /// buttons does nothing.
-    pub(super) fn register_modal(hits: &mut HitMap<Click>, screen: Rect, modal: Rect) {
-        hits.push(screen, Click::Key(KeyCode::Esc.into()));
-        hits.push(modal, Click::Absorb);
     }
 
     /// Render the bottom tab bar showing all primary screens, and keep
@@ -201,7 +166,10 @@ impl App {
                 strip.push_gap(Span::styled(" ", theme::key_hint()));
             }
             let style = if id == self.active_screen {
-                theme::tab_active().add_modifier(Modifier::REVERSED)
+                Style::default()
+                    .fg(theme::accent_primary())
+                    .bg(theme::bg_highlight())
+                    .add_modifier(Modifier::BOLD)
             } else {
                 theme::tab_inactive()
             };
@@ -225,27 +193,12 @@ impl App {
         strip
     }
 
-    /// The status bar while search has the keyboard: the query and the
-    /// two keys that end it.
+    /// The status bar while search has the keyboard: the query, and the
+    /// two keys that end it against the right edge, where typing does not
+    /// move them.
     fn render_search_bar(&mut self, frame: &mut Frame, area: Rect) {
-        let mut line = ClickLine::default();
-        line.push_gap(Span::styled(
-            " / ",
-            Style::default().fg(theme::accent_primary()),
-        ));
-        // The query takes what the hints leave, scrolling under the
-        // cursor when it is longer.
-        let room = usize::from(area.width).saturating_sub(3 + 2 + 24).max(8);
-        for span in self.search_input.spans(
-            room,
-            true,
-            None,
-            Style::default().fg(theme::accent_secondary()),
-        ) {
-            line.push_gap(span);
-        }
-        line.push_gap(Span::raw("  "));
-        line.push_hints(
+        let mut keys = ClickLine::default();
+        keys.push_hints(
             &[
                 Hint::button("Esc", "clear", KeyCode::Esc),
                 Hint::button("Enter", "done", KeyCode::Enter),
@@ -253,8 +206,29 @@ impl App {
             theme::key_hint_key(),
             theme::key_hint(),
         );
-        let line = line.draw(area, &mut self.hits);
-        frame.render_widget(Paragraph::new(line), area);
+        let keys_width = u16::try_from(keys.width()).unwrap_or(u16::MAX);
+        let keys_area = Rect {
+            x: area.right().saturating_sub(keys_width.saturating_add(1)),
+            width: keys_width,
+            ..area
+        }
+        .intersection(area);
+
+        let mut line = vec![Span::styled(" / ", theme::key_hint_key())];
+        // The query takes what the hints leave, scrolling under the
+        // cursor when it is longer.
+        let room = usize::from(keys_area.x.saturating_sub(area.x)).saturating_sub(3 + 2);
+        line.extend(self.search_input.spans(
+            room.max(8),
+            true,
+            None,
+            Style::default().fg(theme::accent_secondary()),
+        ));
+        frame.render_widget(Paragraph::new(Line::from(line)), area);
+        frame.render_widget(
+            Paragraph::new(keys.draw(keys_area, &mut self.hits)),
+            keys_area,
+        );
     }
 
     /// An optional endpoint can fail while every other panel keeps updating.
@@ -336,7 +310,7 @@ impl App {
         // button, so they stay put while the screen's actions change.
         let mut global = ClickLine::default();
         global.push_hints(
-            &self.status_hints(),
+            &self.status_hints(area.width),
             theme::key_hint_key(),
             theme::key_hint(),
         );
@@ -363,11 +337,20 @@ impl App {
         // on a terminal wide enough to hold a screen's main actions beside
         // it. The width decides, not what the actions are, so the keys at
         // the right never shift as the selection or the screen changes.
-        let offered = self
-            .screens
-            .get(&self.active_screen)
-            .map(|screen| screen.hints())
-            .unwrap_or_default();
+        let mut offered = if self.diagnosis.is_some() {
+            super::diagnosis::Panel::hints()
+        } else {
+            self.screens
+                .get(&self.active_screen)
+                .map(|screen| screen.hints())
+                .unwrap_or_default()
+        };
+        // The button copies what was selected when it was drawn.
+        if !self.active_screen_captures_input()
+            && let Some(first) = self.copyable().into_iter().next()
+        {
+            offered.push((u8::MAX, Hint::action("y", "copy", Action::Copy(first))));
+        }
         let donate = self.show_donate && area.width >= DONATE_FROM;
         let (global_x, left_room, hint_room) = place(donate);
         let context = click::fit_hints(offered, hint_room);
@@ -418,12 +401,14 @@ impl App {
     /// a newcomer needs to find the rest, since the help overlay lists
     /// every key. They dispatch their action directly: as keys they would
     /// reach the screen first, which may use the same letter.
-    fn status_hints(&self) -> Vec<Hint> {
+    fn status_hints(&self, width: u16) -> Vec<Hint> {
         let retry = (self.connection_status == ConnectionStatus::Disconnected)
             .then(|| Hint::action("^r", "retry", Action::RetryConnect));
         let search = self
             .active_screen_searches()
             .then(|| Hint::action("/", "search", Action::OpenSearch));
+        // On a narrower bar its room goes to the screen's own actions.
+        let jump = (width >= JUMP_FROM).then(|| Hint::action("^k", "jump", Action::TogglePalette));
         // A form has the keyboard: `?`, `,`, and `q` type into its field,
         // so the bar offers only what still works.
         if self.active_screen_captures_input() {
@@ -432,6 +417,7 @@ impl App {
             [
                 search,
                 retry,
+                jump,
                 Some(Hint::action("?", "help", Action::ToggleHelp)),
             ]
             .into_iter()
@@ -457,417 +443,4 @@ impl App {
         ]);
         frame.render_widget(Paragraph::new(line), button_rect);
     }
-
-    /// Render the About overlay centered on screen.
-    fn render_about_overlay(frame: &mut Frame, area: Rect, hits: &mut HitMap<Click>) {
-        let width = 46u16.min(area.width.saturating_sub(4));
-        let height = 16u16.min(area.height.saturating_sub(4));
-        let x = (area.width.saturating_sub(width)) / 2;
-        let y = (area.height.saturating_sub(height)) / 2;
-        let overlay = Rect::new(area.x + x, area.y + y, width, height);
-        Self::register_modal(hits, area, overlay);
-
-        frame.render_widget(Clear, overlay);
-        frame.render_widget(
-            Block::default().style(Style::default().bg(theme::bg_base())),
-            overlay,
-        );
-
-        let block = Block::default()
-            .title(" About ")
-            .title_style(theme::title_style())
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(theme::border_focused());
-
-        let inner = block.inner(overlay);
-        frame.render_widget(block, overlay);
-
-        let mut content = about_header();
-        let links = about_links();
-        links.register_centered(click::paragraph_row(inner, content.len()), hits);
-        content.push(links.into_line());
-        content.extend([
-            Line::from(""),
-            Line::from(Span::styled(
-                "Apache-2.0",
-                Style::default().fg(theme::text_muted()),
-            )),
-            Line::from(""),
-        ]);
-        let close = close_button("Esc or a to close");
-        close.register_centered(click::paragraph_row(inner, content.len()), hits);
-        content.push(close.into_line());
-
-        frame.render_widget(
-            Paragraph::new(content).alignment(ratatui::layout::Alignment::Center),
-            inner,
-        );
-    }
-
-    /// Render the help overlay centered on screen: the active screen's own
-    /// keys first, then the keys that work everywhere, side by side so
-    /// the whole thing fits a 24-row terminal.
-    fn render_help_overlay(
-        frame: &mut Frame,
-        area: Rect,
-        screen: ScreenId,
-        screen_keys: &[(&'static str, &'static str)],
-        global: &[(&'static str, &'static str)],
-        hits: &mut HitMap<Click>,
-    ) {
-        let help_width = 78u16.min(area.width.saturating_sub(2));
-        let column = usize::from(help_width.saturating_sub(2) / 2);
-        let left = help_column(&format!("{screen} screen"), screen_keys, column);
-        let right = help_column("Everywhere", global, column);
-        let rows = left.len().max(right.len());
-
-        let help_height = u16::try_from(rows + 4)
-            .unwrap_or(u16::MAX)
-            .min(area.height.saturating_sub(2));
-        let x = (area.width.saturating_sub(help_width)) / 2;
-        let y = (area.height.saturating_sub(help_height)) / 2;
-        let help_area = Rect::new(area.x + x, area.y + y, help_width, help_height);
-        Self::register_modal(hits, area, help_area);
-
-        frame.render_widget(Clear, help_area);
-        let close = close_button(" Esc to close ");
-        let close_row = Rect {
-            x: help_area.x.saturating_add(2),
-            y: help_area.bottom().saturating_sub(1),
-            width: help_area.width.saturating_sub(4),
-            height: 1,
-        }
-        .intersection(help_area);
-        close.register(close_row, hits);
-        let block = Block::default()
-            .title(" Keyboard Shortcuts ")
-            .title_style(theme::title_style())
-            .title_bottom(close.into_line())
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(theme::border_focused())
-            .style(Style::default().bg(theme::bg_base()));
-
-        let inner = block.inner(help_area);
-        frame.render_widget(block, help_area);
-
-        let columns = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
-            .split(Rect {
-                y: inner.y.saturating_add(1),
-                height: inner.height.saturating_sub(1),
-                ..inner
-            });
-        frame.render_widget(Paragraph::new(left), columns[0]);
-        frame.render_widget(Paragraph::new(right), columns[1]);
-    }
-
-    /// Render the one-line prompt: what is asked, the field, guidance, and
-    /// the two ways out.
-    fn render_prompt(
-        frame: &mut Frame,
-        area: Rect,
-        title: &str,
-        (request, input, revealed): (
-            &crate::tui::action::PromptRequest,
-            &crate::tui::widgets::line_input::LineInput,
-            bool,
-        ),
-        hits: &mut HitMap<Click>,
-    ) {
-        let width = 60u16.min(area.width.saturating_sub(4));
-        let text_width = usize::from(width.saturating_sub(6));
-        let hint_lines = request
-            .hint
-            .as_deref()
-            .map(|hint| wrap(hint, text_width))
-            .unwrap_or_default();
-        let height = u16::try_from(hint_lines.len() + 6)
-            .unwrap_or(u16::MAX)
-            .min(area.height);
-        let x = (area.width.saturating_sub(width)) / 2;
-        let y = (area.height.saturating_sub(height)) / 2;
-        let dialog = Rect::new(area.x + x, area.y + y, width, height).intersection(area);
-        Self::register_modal(hits, area, dialog);
-
-        frame.render_widget(Clear, dialog);
-        let block = Block::default()
-            .title(format!(" {title} "))
-            .title_style(theme::title_style())
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(theme::border_focused())
-            .style(Style::default().bg(theme::bg_base()));
-        let inner = block.inner(dialog);
-        frame.render_widget(block, dialog);
-
-        let mut field = vec![Span::styled("  \u{203A} ", theme::key_hint_key())];
-        field.extend(input.spans(
-            text_width.saturating_sub(2),
-            true,
-            (request.secret && !revealed).then_some('\u{25CF}'),
-            Style::default().fg(theme::accent_secondary()),
-        ));
-        let mut text = vec![
-            Line::from(Span::styled(
-                format!("  {}", request.label),
-                Style::default().fg(theme::text_secondary()),
-            )),
-            Line::from(field),
-        ];
-        text.extend(
-            hint_lines
-                .into_iter()
-                .map(|line| Line::from(Span::styled(format!("  {line}"), theme::key_hint()))),
-        );
-        text.push(Line::from(""));
-        let mut keys = vec![
-            Hint::button("Enter", "save", KeyCode::Enter),
-            Hint::button("Esc", "cancel", KeyCode::Esc),
-        ];
-        if request.secret {
-            let reveal = crossterm::event::KeyEvent::new(
-                KeyCode::Char('t'),
-                crossterm::event::KeyModifiers::CONTROL,
-            );
-            let label = if revealed { "hide" } else { "show" };
-            keys.push(Hint::button("^t", label, reveal));
-        }
-        let mut buttons = click::key_hints(&keys);
-        let button_row = click::paragraph_row(inner, text.len());
-        text.push(std::mem::take(&mut buttons).draw(button_row, hits));
-        frame.render_widget(Paragraph::new(text), inner);
-    }
-
-    /// Render a centered confirmation dialog, sized to its text: the
-    /// question, what saying yes costs, and the two answers. The screen
-    /// stays visible around it.
-    fn render_confirm_dialog(
-        frame: &mut Frame,
-        area: Rect,
-        prompt: &str,
-        detail: Option<&str>,
-        hits: &mut HitMap<Click>,
-    ) {
-        let width = 56u16.min(area.width.saturating_sub(4));
-        let text_width = usize::from(width.saturating_sub(6));
-        let prompt_lines = wrap(prompt, text_width);
-        let detail_lines = detail
-            .map(|text| wrap(text, text_width))
-            .unwrap_or_default();
-        let text_rows = prompt_lines.len() + detail_lines.len();
-        let height = u16::try_from(text_rows + 4)
-            .unwrap_or(u16::MAX)
-            .min(area.height);
-        let x = (area.width.saturating_sub(width)) / 2;
-        let y = (area.height.saturating_sub(height)) / 2;
-        let dialog_area = Rect::new(area.x + x, area.y + y, width, height).intersection(area);
-        Self::register_modal(hits, area, dialog_area);
-
-        frame.render_widget(Clear, dialog_area);
-        let block = Block::default()
-            .title(" Confirm ")
-            .title_style(theme::title_style())
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(theme::warning()))
-            .style(Style::default().bg(theme::bg_base()));
-
-        let inner = block.inner(dialog_area);
-        frame.render_widget(block, dialog_area);
-
-        let mut text: Vec<Line> = prompt_lines
-            .into_iter()
-            .map(|line| {
-                Line::from(Span::styled(
-                    format!("  {line}"),
-                    Style::default()
-                        .fg(theme::text_secondary())
-                        .add_modifier(Modifier::BOLD),
-                ))
-            })
-            .collect();
-        text.extend(
-            detail_lines
-                .into_iter()
-                .map(|line| Line::from(Span::styled(format!("  {line}"), theme::key_hint()))),
-        );
-        text.push(Line::from(""));
-        let mut answers = click::key_hints(&[
-            Hint::button("y", "confirm", click::char_key('y')),
-            Hint::button("n", "cancel", click::char_key('n')),
-        ]);
-        let answer_row = click::paragraph_row(inner, text.len());
-        text.push(std::mem::take(&mut answers).draw(answer_row, hits));
-
-        frame.render_widget(Paragraph::new(text), inner);
-    }
-}
-
-/// The About overlay's text above its links.
-fn about_header() -> Vec<Line<'static>> {
-    vec![
-        Line::from(""),
-        Line::from(Span::styled(
-            "unifly",
-            Style::default()
-                .fg(theme::accent_primary())
-                .add_modifier(Modifier::BOLD),
-        )),
-        Line::from(Span::styled(
-            format!("v{}", env!("CARGO_PKG_VERSION")),
-            Style::default().fg(theme::text_muted()),
-        )),
-        Line::from(""),
-        Line::from(Span::styled(
-            "CLI and TUI for managing",
-            Style::default().fg(theme::text_secondary()),
-        )),
-        Line::from(Span::styled(
-            "UniFi network controllers",
-            Style::default().fg(theme::text_secondary()),
-        )),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("by ", Style::default().fg(theme::text_muted())),
-            Span::styled(
-                "Stefanie Jane",
-                Style::default()
-                    .fg(theme::accent_secondary())
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]),
-        Line::from(""),
-    ]
-}
-
-/// The About overlay's donate and GitHub links, which press `d` and `g`.
-fn about_links() -> ClickLine<'static, Click> {
-    let donate = Click::Key(click::char_key('d'));
-    let github = Click::Key(click::char_key('g'));
-    let mut links = ClickLine::default();
-    links.push(
-        donate.clone(),
-        Span::styled(
-            "\u{2665} ",
-            Style::default()
-                .fg(theme::accent_primary())
-                .add_modifier(Modifier::BOLD),
-        ),
-    );
-    links.push(donate.clone(), Span::styled("d", theme::key_hint_key()));
-    links.push(
-        donate,
-        Span::styled("onate", Style::default().fg(theme::text_secondary())),
-    );
-    links.push_gap(Span::raw("     "));
-    links.push(github.clone(), Span::styled("g", theme::key_hint_key()));
-    links.push(
-        github,
-        Span::styled("ithub", Style::default().fg(theme::text_secondary())),
-    );
-    links
-}
-
-/// An overlay's close hint, which presses `Esc`.
-fn close_button(text: &'static str) -> ClickLine<'static, Click> {
-    let mut close = ClickLine::default();
-    close.push(
-        Click::Key(KeyCode::Esc.into()),
-        Span::styled(text, theme::key_hint()),
-    );
-    close
-}
-
-/// Keys that work on every screen.
-const GLOBAL_KEYS: &[(&str, &str)] = &[
-    ("1-9", "Jump to screen"),
-    ("Tab", "Next screen"),
-    ("Shift+Tab", "Previous screen"),
-    ("Esc", "Close, unfilter, or back"),
-    ("/", "Search the list"),
-    ("^r", "Refresh now, or retry"),
-    ("n", "Notifications"),
-    (",", "Settings"),
-    ("a", "About"),
-    ("?  F1", "This help"),
-    ("q  ^c", "Quit"),
-    ("^l", "Redraw"),
-    ("Mouse", "Tap tabs, rows, hints"),
-    ("Shift+drag", "Select text"),
-];
-
-/// Keys that still work while a full-frame form has the keyboard.
-const FORM_KEYS: &[(&str, &str)] = &[
-    ("F1", "This help"),
-    ("^c", "Quit"),
-    ("^l", "Redraw"),
-    ("Mouse", "Tap fields and hints"),
-    ("Shift+drag", "Select text"),
-];
-
-/// The rows [`help_column`] draws for `keys`, without its heading, as
-/// plain text.
-#[cfg(test)]
-pub(super) fn help_column_text(keys: &[(&'static str, &'static str)], width: usize) -> Vec<String> {
-    help_column("", keys, width)
-        .into_iter()
-        .skip(1)
-        .map(|line| {
-            let text: String = line
-                .spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect();
-            text.trim_end().to_owned()
-        })
-        .collect()
-}
-
-/// Columns a key takes in the help overlay, with its gap.
-const HELP_KEY_WIDTH: usize = 14;
-
-/// One column of the help overlay, `width` columns wide: a heading over
-/// its keys. A description longer than the column continues on the next
-/// row under itself, so none is cut.
-fn help_column(
-    heading: &str,
-    keys: &[(&'static str, &'static str)],
-    width: usize,
-) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::from(Span::styled(
-        format!("  {heading}"),
-        Style::default()
-            .fg(theme::accent_secondary())
-            .add_modifier(Modifier::BOLD),
-    ))];
-    let room = width.saturating_sub(HELP_KEY_WIDTH).max(8);
-    for (key, label) in keys {
-        let key_width = Span::raw(*key).width();
-        // A key wider than its column gets a row to itself.
-        let mut key_cell = Some(format!("  {key:<12}"));
-        if key_width > 12 {
-            lines.push(Line::from(Span::styled(
-                format!("  {key}"),
-                theme::key_hint_key(),
-            )));
-            key_cell = Some(" ".repeat(HELP_KEY_WIDTH));
-        }
-        for part in wrap(label, room) {
-            let lead = key_cell
-                .take()
-                .unwrap_or_else(|| " ".repeat(HELP_KEY_WIDTH));
-            lines.push(Line::from(vec![
-                Span::styled(lead, theme::key_hint_key()),
-                Span::styled(part, theme::key_hint()),
-            ]));
-        }
-    }
-    if keys.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "  Tap a panel to open its screen",
-            theme::key_hint(),
-        )));
-    }
-    lines
 }

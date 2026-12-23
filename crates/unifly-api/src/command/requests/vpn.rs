@@ -3,10 +3,6 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-fn default_enabled() -> bool {
-    true
-}
-
 fn default_purpose() -> String {
     "site-vpn".into()
 }
@@ -25,8 +21,9 @@ pub struct CreateSiteToSiteVpnRequest {
     pub vpn_type: String,
     #[serde(default = "default_purpose")]
     pub purpose: String,
-    #[serde(default = "default_enabled")]
-    pub enabled: bool,
+    /// Left out, a create turns the VPN on and an update leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_site_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -117,8 +114,9 @@ pub struct CreateRemoteAccessVpnServerRequest {
     pub vpn_type: String,
     #[serde(default = "default_remote_access_purpose")]
     pub purpose: String,
-    #[serde(default = "default_enabled")]
-    pub enabled: bool,
+    /// Left out, a create turns the VPN on and an update leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setting_preference: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -199,8 +197,9 @@ pub struct CreateVpnClientProfileRequest {
     pub vpn_type: String,
     #[serde(default = "default_vpn_client_purpose")]
     pub purpose: String,
-    #[serde(default = "default_enabled")]
-    pub enabled: bool,
+    /// Left out, a create turns the VPN on and an update leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
     #[serde(default, flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -224,7 +223,24 @@ pub struct CreateWireGuardPeerRequest {
     pub extra: BTreeMap<String, Value>,
 }
 
-pub type UpdateWireGuardPeerRequest = CreateWireGuardPeerRequest;
+/// A peer as it should be after the update. A key left out keeps the one
+/// the controller holds; an empty `preshared_key` removes it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateWireGuardPeerRequest {
+    pub name: String,
+    pub interface_ip: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interface_ipv6: Option<String>,
+    pub public_key: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_ips: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preshared_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_key: Option<String>,
+    #[serde(default, flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
 
 #[cfg(test)]
 mod tests {
@@ -234,7 +250,7 @@ mod tests {
     };
 
     #[test]
-    fn site_to_site_request_defaults_purpose_and_enabled() {
+    fn site_to_site_request_defaults_its_purpose() {
         let request: CreateSiteToSiteVpnRequest = serde_json::from_value(serde_json::json!({
             "name": "Branch Tunnel",
             "vpn_type": "ipsec-vpn"
@@ -242,11 +258,11 @@ mod tests {
         .expect("request should deserialize");
 
         assert_eq!(request.purpose, "site-vpn");
-        assert!(request.enabled);
+        assert_eq!(request.enabled, None);
     }
 
     #[test]
-    fn remote_access_request_defaults_purpose_and_enabled() {
+    fn remote_access_request_defaults_its_purpose() {
         let request: CreateRemoteAccessVpnServerRequest =
             serde_json::from_value(serde_json::json!({
                 "name": "WireGuard Remote Access",
@@ -255,11 +271,11 @@ mod tests {
             .expect("request should deserialize");
 
         assert_eq!(request.purpose, "remote-user-vpn");
-        assert!(request.enabled);
+        assert_eq!(request.enabled, None);
     }
 
     #[test]
-    fn vpn_client_profile_request_defaults_purpose_and_enabled() {
+    fn vpn_client_profile_request_defaults_its_purpose() {
         let request: CreateVpnClientProfileRequest = serde_json::from_value(serde_json::json!({
             "name": "Branch Client",
             "vpn_type": "openvpn-client"
@@ -267,7 +283,7 @@ mod tests {
         .expect("request should deserialize");
 
         assert_eq!(request.purpose, "vpn-client");
-        assert!(request.enabled);
+        assert_eq!(request.enabled, None);
     }
 
     #[test]

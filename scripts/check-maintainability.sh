@@ -68,6 +68,7 @@ check_max_lines crates/unifly-api/src/controller/session_queries/raw.rs 100
 check_max_lines crates/unifly-api/src/controller/session_queries/settings.rs 180
 check_max_lines crates/unifly-api/src/controller/session_queries/stats.rs 120
 check_max_lines crates/unifly-api/src/controller/session_queries/system.rs 200
+check_max_lines crates/unifly-api/src/controller/session_queries/unredacted.rs 100
 check_max_lines crates/unifly-api/src/controller/session_queries/vpn.rs 900
 check_max_lines crates/unifly-api/src/controller/session_queries/wifi.rs 90
 

@@ -1,23 +1,31 @@
 //! Application core — event loop, screen management, action dispatch.
 
+mod clipboard;
 mod commands;
 mod devices_clients;
 mod diagnosis;
 mod dispatch;
 mod firewall;
+mod focus;
 mod lifecycle;
 mod monitor;
 mod navigation;
 mod networks_firewall;
 mod notify;
+mod overlays;
+mod palette;
 mod render;
 mod rule_switch;
 mod screens;
+mod services;
 mod setup;
 mod stats;
 mod wifi;
 
-use std::collections::{HashMap, HashSet};
+pub use self::palette::Target;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -29,15 +37,19 @@ use tracing::info;
 use unifly_api::Controller;
 
 use crate::sanitizer::Sanitizer;
-use crate::tui::action::{Access, Action, ConfirmRequest, PromptRequest, StatsPeriod};
+use crate::tui::action::{Access, Action, StatsPeriod};
 use crate::tui::component::Component;
 use crate::tui::effects::EffectStack;
 use crate::tui::event::{Event, EventReader};
+use crate::tui::render_scheduler::FrameClock;
 use crate::tui::screen::ScreenId;
 use crate::tui::screens::create_screens;
 use crate::tui::terminal::Tui;
 use crate::tui::widgets::click::{Click, HitMap};
 use crate::tui::widgets::line_input::LineInput;
+
+/// Longest the launch waits for data before it draws the first frame.
+const OPENING_WAIT: Duration = Duration::from_millis(250);
 
 /// Connection status as seen by the TUI.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -66,17 +78,32 @@ pub struct App {
     connection_status: ConnectionStatus,
     /// Why the last connect attempt failed, shown next to the indicator.
     connection_error: Option<String>,
-    /// Help overlay visibility.
-    help_visible: bool,
-    /// About overlay visibility.
-    about_visible: bool,
-    /// Search overlay visibility.
+    /// What is open over the screen.
+    overlay: Option<focus::Overlay>,
+    /// How many overlays have been opened.
+    opened: u64,
+    /// Rows a scrolling overlay is moved by.
+    overlay_scroll: usize,
+    /// What the terminal shows, for telling what input is aimed at.
+    shown: focus::Shown,
+    /// The last key pressed.
+    key_run: focus::KeyRun,
+    /// Whether the search bar has the keyboard.
     search_active: bool,
     /// The search bar's text and cursor.
     search_input: LineInput,
-    /// Notification history overlay visibility.
-    notices_visible: bool,
     diagnosis: Option<diagnosis::Panel>,
+    /// What the palette searches: the lists the screens were last sent.
+    inventory: palette::Inventory,
+    /// The palette's latest jumps, newest first.
+    recent_jumps: VecDeque<palette::Target>,
+    /// Text on its way to the terminal's clipboard.
+    clipboard: Option<String>,
+    /// The toast that said what was last copied.
+    copy_toast: Option<u64>,
+    /// Where a picked theme is saved. `None` in a session that keeps
+    /// nothing, such as the demo fleet.
+    config_path: Option<PathBuf>,
     /// Terminal size for responsive layout.
     terminal_size: (u16, u16),
     /// What the last frame's app chrome (tab bar, status bar, overlays)
@@ -86,8 +113,12 @@ pub struct App {
     action_tx: mpsc::UnboundedSender<Action>,
     /// Action receiver — main loop drains this.
     action_rx: mpsc::UnboundedReceiver<Action>,
+    /// What came without the user since the last frame, oldest first.
+    arrivals: Vec<Action>,
     /// Optional controller for live data.
     controller: Option<Controller>,
+    /// Counts the controllers this session has moved on from.
+    generation: u64,
     /// PII sanitizer for demo mode (None when demo mode is off).
     sanitizer: Option<Arc<Sanitizer>>,
     /// Cancellation token for the data bridge task.
@@ -95,12 +126,6 @@ pub struct App {
     /// Handle of the newest data bridge task — successors chain on it so
     /// bridge lifetimes never overlap on the same controller.
     bridge_handle: Option<tokio::task::JoinHandle<()>>,
-    /// Pending confirmation dialog (blocks other input while active).
-    pending_confirm: Option<ConfirmRequest>,
-    /// Open one-line prompt and the text typed into it.
-    prompt: Option<(PromptRequest, LineInput)>,
-    /// Whether the open prompt's masked value is being shown for now.
-    prompt_revealed: bool,
     /// Toasts on screen and the history of everything shown.
     notices: notify::Notices,
     /// Consumed by the first successful connection, including after setup.
@@ -131,17 +156,23 @@ pub struct App {
     effects: EffectStack,
     /// Whether effects are enabled this session (flag + env + config).
     effects_enabled: bool,
-    /// Timestamp of the previous rendered frame — used to compute per-frame
-    /// delta time for the effect stack.
+    /// When the previous frame was drawn.
     last_frame: Instant,
+    /// Set from launch until the first frame: when to stop waiting for data
+    /// to open on.
+    opening: Option<Instant>,
     /// Whether the next render tick should draw a frame.
     needs_redraw: bool,
     /// Set while a firewall policy move is in flight.
     policy_move: Arc<std::sync::atomic::AtomicBool>,
     /// In-flight work and caches for the monitoring screens.
     monitor: monitor::MonitorState,
-    /// What the WiFi screen's controller work is fenced by.
-    wifi: wifi::WifiState,
+    /// SSIDs with a write in flight. Every write reads the record, changes
+    /// it, and sends it whole, so two at once on one SSID would have the
+    /// second undo the first.
+    ssid_writes: HashSet<unifly_api::EntityId>,
+    /// In-flight work for the Networks screen's service tabs.
+    services: services::ServicesState,
 }
 
 impl App {
@@ -154,6 +185,7 @@ impl App {
         show_donate: bool,
     ) -> Self {
         let (action_tx, action_rx) = mpsc::unbounded_channel();
+        Self::hide_host(sanitizer.as_deref(), controller.as_ref());
 
         let mut screens: HashMap<ScreenId, Box<dyn Component>> =
             create_screens().into_iter().collect();
@@ -176,23 +208,29 @@ impl App {
             running: true,
             connection_status: ConnectionStatus::default(),
             connection_error: None,
-            help_visible: false,
-            about_visible: false,
+            overlay: None,
+            opened: 0,
+            overlay_scroll: 0,
+            shown: focus::Shown::default(),
+            key_run: focus::KeyRun::default(),
             search_active: false,
             search_input: LineInput::default(),
-            notices_visible: false,
             diagnosis: None,
+            inventory: palette::Inventory::default(),
+            recent_jumps: VecDeque::new(),
+            clipboard: None,
+            copy_toast: None,
+            config_path: None,
             terminal_size: (0, 0),
             hits: HitMap::default(),
             action_tx,
             action_rx,
+            arrivals: Vec::new(),
             controller,
+            generation: 0,
             sanitizer,
             data_cancel: CancellationToken::new(),
             bridge_handle: None,
-            pending_confirm: None,
-            prompt: None,
-            prompt_revealed: false,
             notices: notify::Notices::default(),
             update_check_pending: false,
             update_notice: None,
@@ -208,10 +246,12 @@ impl App {
             effects: EffectStack::new(),
             effects_enabled,
             last_frame: Instant::now(),
+            opening: None,
             needs_redraw: true,
             policy_move: Arc::default(),
             monitor: monitor::MonitorState::default(),
-            wifi: wifi::WifiState::default(),
+            ssid_writes: HashSet::new(),
+            services: services::ServicesState::default(),
         }
     }
 
@@ -271,84 +311,60 @@ impl App {
             info!(?protocol, "graphics chart protocol probe complete");
         }
         self.terminal_size = tui.size().unwrap_or((80, 24));
+        self.config_path = (!self.demo_fleet_active()).then(crate::config::config_path);
         self.init_screens()?;
 
         if let Some(controller) = self.controller.clone() {
             self.spawn_data_bridge(controller);
         }
 
-        // Reset the frame clock so the first draw gets a sane delta, then
-        // queue the launch intro effect if effects are enabled this session.
-        self.last_frame = Instant::now();
         if self.effects_enabled {
-            self.effects.start_intro();
+            self.opening = Some(Instant::now() + OPENING_WAIT);
         }
 
-        let mut events = EventReader::new(Duration::from_millis(250), Duration::from_millis(33));
+        let mut events = EventReader::new(Duration::from_millis(250));
+        let mut clock = FrameClock::new(Instant::now());
 
         info!("TUI event loop started");
 
         let mut acknowledgement = None;
         while self.running {
-            let Some(event) = events.next().await else {
-                break;
+            // Input goes first, so a frame shows all of what is waiting.
+            let event = if clock.overdue(Instant::now()) {
+                None
+            } else {
+                tokio::select! {
+                    biased;
+                    event = events.next() => match event {
+                        Some(event) => Some(event),
+                        None => break,
+                    },
+                    () = tokio::time::sleep_until(clock.due().into()) => None,
+                }
             };
 
-            match event {
-                Event::Key(key) => {
-                    if let Some(action) = self.handle_key_event(key)? {
-                        self.action_tx.send(action)?;
-                    }
-                }
-                Event::Mouse(mouse) => {
-                    if let Some(action) = self.handle_mouse_event(mouse)? {
-                        self.action_tx.send(action)?;
-                    }
-                }
-                Event::Paste(text) => {
-                    if let Some(action) = self.handle_paste(&text) {
-                        self.action_tx.send(action)?;
-                    }
-                }
-                Event::Quit => {
-                    self.action_tx.send(Action::Quit)?;
-                }
-                Event::Resize(w, h) => {
-                    self.action_tx.send(Action::Resize(w, h))?;
-                }
-                Event::Tick => {
-                    self.action_tx.send(Action::Tick)?;
-                }
-                Event::Render => {
-                    #[cfg(feature = "tui-graphics")]
-                    if crate::tui::graphics::poll_ready_charts() {
-                        self.needs_redraw = true;
-                    }
-                    self.action_tx.send(Action::Render)?;
-                }
+            if event.as_ref().is_some_and(Event::is_input) {
+                clock.hurry(Instant::now());
             }
-
-            while let Ok(action) = self.action_rx.try_recv() {
-                self.process_action(&action)?;
-
-                if let Action::Render = action {
-                    if let Some(notice) = self.take_update_notice() {
-                        self.notices.pending_release = Some(notice.message());
-                        acknowledgement = Some(notice);
-                    } else if !self.should_draw() {
-                        continue;
-                    }
-                    if std::mem::take(&mut self.repaint) {
-                        tui.terminal.clear()?;
-                    }
-                    tui.draw(|frame| self.render(frame))?;
-                    if self.notices.pending_release.is_none()
-                        && let Some(pending) = acknowledgement.take()
-                    {
-                        pending.shown();
-                    }
-                    self.needs_redraw = false;
+            let action = match event {
+                Some(Event::Key(key, at)) => self.key_received(key, at)?,
+                Some(Event::Mouse(mouse, at)) => self.mouse_received(mouse, at)?,
+                Some(Event::Paste(text, at)) => self.paste_received(&text, at),
+                Some(Event::Quit) => Some(Action::Quit),
+                Some(Event::Resize(w, h)) => Some(Action::Resize(w, h)),
+                Some(Event::Tick) => Some(Action::Tick),
+                None => {
+                    self.next_frame(&mut tui, &mut acknowledgement)?;
+                    clock.advance(Instant::now(), self.animating());
+                    None
                 }
+            };
+            if let Some(action) = action {
+                self.action_tx.send(action)?;
+            }
+            self.run_queued()?;
+            if let Some(text) = self.clipboard.take() {
+                tui.copy(&text)?;
             }
         }
 
@@ -364,6 +380,63 @@ impl App {
         Ok(())
     }
 
+    /// Take in what arrived since the last frame, and draw one if anything
+    /// on it changed.
+    fn next_frame(
+        &mut self,
+        tui: &mut Tui,
+        acknowledgement: &mut Option<crate::cli::updates::Notice>,
+    ) -> Result<()> {
+        #[cfg(feature = "tui-graphics")]
+        if crate::tui::graphics::poll_ready_charts() {
+            self.needs_redraw = true;
+        }
+        let arriving = self.take_arrivals()?;
+        if let Some(notice) = self.take_update_notice() {
+            self.notices.pending_release = Some(notice.message());
+            *acknowledgement = Some(notice);
+            self.needs_redraw = true;
+        }
+        if !self.opened(Instant::now(), arriving) || !self.should_draw() {
+            return Ok(());
+        }
+        self.draw(tui)?;
+        if self.notices.pending_release.is_none()
+            && let Some(pending) = acknowledgement.take()
+        {
+            pending.shown();
+        }
+        Ok(())
+    }
+
+    /// Whether the first frame can be drawn. The launch waits a moment for a
+    /// nearby controller, so that what it reveals is the network and not
+    /// empty panels that fill in halfway through. The first data comes in
+    /// pieces, so it is all there once nothing more is `arriving`.
+    fn opened(&mut self, now: Instant, arriving: bool) -> bool {
+        let Some(until) = self.opening else {
+            return true;
+        };
+        let loading = self.controller.is_some()
+            && (arriving || self.connection_status != ConnectionStatus::Connected);
+        if loading && now < until {
+            return false;
+        }
+        self.opening = None;
+        self.effects.start_intro();
+        true
+    }
+
+    fn draw(&mut self, tui: &mut Tui) -> Result<()> {
+        if std::mem::take(&mut self.repaint) {
+            tui.terminal.clear()?;
+        }
+        tui.draw(|frame| self.render(frame))?;
+        self.frame_complete(Instant::now());
+        self.needs_redraw = false;
+        Ok(())
+    }
+
     fn take_update_notice(&mut self) -> Option<crate::cli::updates::Notice> {
         use tokio::sync::oneshot::error::TryRecvError;
         let result = self.update_notice.as_mut()?.try_recv();
@@ -374,10 +447,11 @@ impl App {
     }
 
     pub(super) fn should_draw(&self) -> bool {
-        crate::tui::render_scheduler::should_draw(
-            self.needs_redraw,
-            self.effects_enabled && self.effects.is_active(),
-        )
+        crate::tui::render_scheduler::should_draw(self.needs_redraw, self.animating())
+    }
+
+    fn animating(&self) -> bool {
+        self.effects_enabled && self.effects.is_active()
     }
 }
 
@@ -392,8 +466,7 @@ mod tests {
         assert!(app.should_draw());
 
         app.needs_redraw = false;
-        app.process_action(&Action::Render)
-            .expect("render action should be handled");
+        app.take_arrivals().expect("nothing arrived");
 
         assert!(!app.should_draw());
     }
@@ -412,12 +485,11 @@ mod tests {
     #[test]
     fn the_status_bar_tells_a_first_connect_from_a_reconnect() {
         use crate::tui::screen::ScreenId;
-        use crate::tui::table::render_lines;
 
         let mut app = App::new(None, None, false, true);
         app.active_screen = ScreenId::Dashboard;
         let status_bar = |app: &mut App| {
-            let rows = render_lines(120, 24, |frame, _| app.render(frame));
+            let rows = app.frame(120, 24);
             rows.last().cloned().unwrap_or_default()
         };
 
@@ -452,5 +524,34 @@ mod tests {
 
         assert!(!app.effects.is_active());
         assert!(app.should_draw());
+    }
+
+    #[test]
+    fn the_launch_waits_a_moment_for_the_network_it_opens_on() {
+        let start = Instant::now();
+        let waiting = |controller: Option<Controller>| {
+            let mut app = App::new(controller, None, true, true);
+            app.opening = Some(start + OPENING_WAIT);
+            app
+        };
+
+        let mut app = waiting(Some(Controller::new(
+            unifly_api::ControllerConfig::default(),
+        )));
+        assert!(!app.opened(start, false), "not connected yet");
+        app.connection_status = ConnectionStatus::Connected;
+        assert!(!app.opened(start, true), "the first data is still coming");
+        assert!(app.opened(start, false));
+        assert!(app.effects.is_active(), "it opens with the reveal");
+        assert!(app.opened(start, true), "it opens once");
+
+        // A controller that takes longer does not keep the screen empty.
+        let mut app = waiting(Some(Controller::new(
+            unifly_api::ControllerConfig::default(),
+        )));
+        assert!(app.opened(start + OPENING_WAIT, false));
+
+        // The setup wizard has nothing to wait for.
+        assert!(waiting(None).opened(start, false));
     }
 }

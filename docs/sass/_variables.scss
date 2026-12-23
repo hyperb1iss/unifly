@@ -121,6 +121,9 @@ $z-skip-link: 500;
 // ─────────────────────────────────────────────────────────────────────────────
 
 :root {
+  // Code highlighting picks its colors with light-dark(), which follows this.
+  color-scheme: dark;
+
   // Backgrounds
   --bg-base: #121218;
   --bg-panel: #181820;
@@ -206,6 +209,8 @@ $z-skip-link: 500;
 // ─────────────────────────────────────────────────────────────────────────────
 
 [data-theme="light"] {
+  color-scheme: light;
+
   --bg-base: #faf8ff;
   --bg-panel: #f1ecff;
   --bg-elevated: #efeaff;

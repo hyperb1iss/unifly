@@ -1,16 +1,21 @@
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 
-use unifly_api::{Command, Controller, DemoFleetOptions, Network};
+use unifly_api::{
+    Command, Controller, CreateNetworkRequest, DemoFleetOptions, DhcpUpdate, Network,
+    UpdateNetworkRequest,
+};
 
 use super::{reference_summary, state_accepts_writes};
-use crate::tui::action::{Action, ConfirmRequest};
+use crate::config::DemoConfig;
+use crate::sanitizer::Sanitizer;
+use crate::tui::action::{Action, ConfirmRequest, NetworksSubTab};
 use crate::tui::app::App;
 use crate::tui::screen::ScreenId;
-use crate::tui::table::render_lines;
 
 /// An App on the Networks screen of a connected demo fleet, holding the
 /// fleet's networks as the data bridge would deliver them.
@@ -29,7 +34,9 @@ fn sync(app: &mut App, demo: &Controller) {
         .expect("networks");
 }
 
+/// Press a key on what is drawn.
 fn press(app: &mut App, code: KeyCode) {
+    screen(app);
     let key = KeyEvent::new(code, KeyModifiers::NONE);
     if let Some(action) = app.handle_key_event(key).expect("key") {
         app.process_action(&action).expect("action");
@@ -51,14 +58,14 @@ async fn run_until(app: &mut App, done: impl Fn(&Action) -> bool) -> Action {
             .expect("the app reports back")
             .expect("the action channel stays open");
         app.process_action(&action).expect("action");
-        if done(&action) {
+        if done(action.inner()) {
             return action;
         }
     }
 }
 
 fn screen(app: &mut App) -> String {
-    render_lines(100, 30, |frame, _| app.render(frame)).join("\n")
+    app.frame(100, 30).join("\n")
 }
 
 fn network<'a>(networks: &'a [Arc<Network>], name: &str) -> &'a Arc<Network> {
@@ -112,9 +119,8 @@ async fn a_refused_save_keeps_the_form_and_a_good_one_closes_it_on_fresh_data() 
     press(&mut app, KeyCode::Backspace);
     type_text(&mut app, &render_vlan.to_string());
     press(&mut app, KeyCode::Enter);
-    assert!(app.pending_confirm.is_some(), "a VLAN change asks first");
+    assert!(app.asked().is_some(), "a VLAN change asks first");
     press(&mut app, KeyCode::Char('y'));
-    run_until(&mut app, |action| matches!(action, Action::NetworkSave(..))).await;
     assert!(
         screen(&mut app).contains("Saving\u{2026}"),
         "the form says it is saving while the controller has the draft"
@@ -129,7 +135,7 @@ async fn a_refused_save_keeps_the_form_and_a_good_one_closes_it_on_fresh_data() 
         text.contains("Edit network: Studio"),
         "the form is open:\n{text}"
     );
-    assert!(text.contains("used by Render"), "{text}");
+    assert!(text.contains("by Render"), "{text}");
     assert!(
         app.notices.is_empty(),
         "the failure shows in the form, not a toast"
@@ -142,7 +148,7 @@ async fn a_refused_save_keeps_the_form_and_a_good_one_closes_it_on_fresh_data() 
     press(&mut app, KeyCode::BackTab);
     type_text(&mut app, " B");
     press(&mut app, KeyCode::Enter);
-    assert!(app.pending_confirm.is_some(), "a VLAN change asks first");
+    assert!(app.asked().is_some(), "a VLAN change asks first");
     press(&mut app, KeyCode::Char('y'));
     run_until(&mut app, |action| matches!(action, Action::Notify(_))).await;
 
@@ -156,6 +162,155 @@ async fn a_refused_save_keeps_the_form_and_a_good_one_closes_it_on_fresh_data() 
         text.contains("Studio B"),
         "the table shows the new name:\n{text}"
     );
+}
+
+/// A redacting form opens on stand-ins. Editing one part of a field must
+/// not send the controller the stand-in in the rest of it, whatever the
+/// network's record has come to say while the form was open.
+#[tokio::test]
+async fn a_redacted_address_is_saved_as_the_real_one() {
+    let (_, demo) = networks_app().await;
+    let update = |name: &str, update: UpdateNetworkRequest| Command::UpdateNetwork {
+        id: network(&demo.networks_snapshot(), name).id.clone(),
+        update,
+    };
+    let public = |server: &str, subnet: &str| {
+        let dhcp = DhcpUpdate {
+            range_start: None,
+            range_stop: None,
+            dns_servers: Some(vec![server.into()]),
+        };
+        let studio = UpdateNetworkRequest {
+            dhcp: Some(dhcp),
+            ..UpdateNetworkRequest::default()
+        };
+        let render = UpdateNetworkRequest {
+            subnet: Some(subnet.into()),
+            dhcp_enabled: Some(false),
+            ..UpdateNetworkRequest::default()
+        };
+        [update("Studio", studio), update("Render", render)]
+    };
+    for command in public("8.8.8.8", "8.8.4.1/28") {
+        demo.execute(command).await.expect("a public address");
+    }
+    let sanitizer = Arc::new(Sanitizer::new(&DemoConfig {
+        enabled: true,
+        ..DemoConfig::default()
+    }));
+    let mut app = App::new(Some(demo.clone()), Some(sanitizer.clone()), false, true);
+    app.active_screen = ScreenId::Networks;
+    app.process_action(&Action::NetworksUpdated(
+        sanitizer.sanitize_networks(&demo.networks_snapshot()),
+    ))
+    .expect("networks");
+
+    for (name, field, typed) in [("Studio", 7, ", 10.0.0.2"), ("Render", 2, "\u{8}7")] {
+        edit(&mut app, &demo, name);
+        for _ in 0..field {
+            press(&mut app, KeyCode::Tab);
+        }
+        for ch in typed.chars() {
+            press(
+                &mut app,
+                if ch == '\u{8}' {
+                    KeyCode::Backspace
+                } else {
+                    KeyCode::Char(ch)
+                },
+            );
+        }
+        let form = screen(&mut app);
+        assert!(!form.contains("8.8."), "{form}");
+        let [studio, render] = public("9.9.9.9", "9.9.8.1/28");
+        demo.execute(if name == "Studio" { studio } else { render })
+            .await
+            .expect("another admin's change");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('y'));
+        run_until(&mut app, |action| matches!(action, Action::Notify(_))).await;
+    }
+
+    let saved = demo.networks_snapshot();
+    let dhcp = network(&saved, "Studio").dhcp.clone().expect("DHCP");
+    let servers: Vec<String> = dhcp.dns_servers.iter().map(ToString::to_string).collect();
+    assert_eq!(servers, ["8.8.8.8", "10.0.0.2"]);
+    let render = network(&saved, "Render");
+    assert_eq!(render.gateway_ip, Some(Ipv4Addr::new(8, 8, 4, 1)));
+    assert_eq!(render.subnet.as_deref(), Some("8.8.4.0/27"));
+}
+
+/// The same for a network made with addresses copied off the screens.
+#[tokio::test]
+async fn a_network_made_with_masked_addresses_gets_the_real_ones() {
+    let (_, demo) = networks_app().await;
+    let sanitizer = Arc::new(Sanitizer::new(&DemoConfig::default()));
+    let shown = |ip: &str| {
+        let masked = sanitizer.sanitize_ip(ip.parse().expect("address"));
+        assert_ne!(masked.to_string(), ip);
+        masked
+    };
+    let request: CreateNetworkRequest = serde_json::from_value(json!({
+        "name": "Lab", "vlan_id": 77, "management": "Gateway",
+        "subnet": format!("{}/28", shown("8.8.4.1")),
+        "dhcp_range_start": shown("8.8.4.3"), "dhcp_range_stop": shown("8.8.4.9"),
+        "dns_servers": [shown("8.8.8.8"), "10.0.0.2"],
+        "dhcp_enabled": true, "enabled": true,
+        "isolation_enabled": false, "internet_access_enabled": true,
+    }))
+    .expect("a network request");
+    let mut app = App::new(Some(demo.clone()), Some(sanitizer), false, true);
+    app.process_action(&Action::NetworkCreate(Box::new(request)))
+        .expect("create");
+    run_until(&mut app, |action| {
+        matches!(action, Action::NetworkEditResult(_))
+    })
+    .await;
+
+    let made = network(&demo.networks_snapshot(), "Lab").clone();
+    assert_eq!(made.gateway_ip, Some(Ipv4Addr::new(8, 8, 4, 1)));
+    let dhcp = made.dhcp.clone().expect("DHCP");
+    let range = [dhcp.range_start, dhcp.range_stop].map(|bound| bound.map(|ip| ip.to_string()));
+    assert_eq!(range, [Some("8.8.4.3".into()), Some("8.8.4.9".into())]);
+    let servers: Vec<String> = dhcp.dns_servers.iter().map(ToString::to_string).collect();
+    assert_eq!(servers, ["8.8.8.8", "10.0.0.2"]);
+}
+
+/// The name field opens on the stand-in. Left alone it is not sent, and
+/// edited in part it is refused in the form.
+#[tokio::test]
+async fn a_name_edited_from_a_masked_one_is_not_saved() {
+    let (_, demo) = networks_app().await;
+    let sanitizer = Arc::new(Sanitizer::new(&DemoConfig {
+        enabled: true,
+        redact_names: vec!["Render".into()],
+        ..DemoConfig::default()
+    }));
+    // Shown as Moonbeam, which sorts where Render does.
+    let networks = sanitizer.sanitize_networks(&demo.networks_snapshot());
+    let mut app = App::new(Some(demo.clone()), Some(sanitizer), false, true);
+    app.active_screen = ScreenId::Networks;
+    app.process_action(&Action::NetworksUpdated(networks))
+        .expect("networks");
+    let answered = |action: &Action| matches!(action, Action::NetworkEditResult(_));
+
+    edit(&mut app, &demo, "Render");
+    type_text(&mut app, " B");
+    press(&mut app, KeyCode::Enter);
+    run_until(&mut app, answered).await;
+    let text = screen(&mut app);
+    assert!(text.contains("masked by --demo"), "{text}");
+    assert!(text.contains("Edit network"), "the draft stays:\n{text}");
+
+    press(&mut app, KeyCode::Esc);
+    edit(&mut app, &demo, "Render");
+    press(&mut app, KeyCode::Tab);
+    type_text(&mut app, "1");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('y'));
+    run_until(&mut app, answered).await;
+    let saved = demo.networks_snapshot();
+    assert_eq!(network(&saved, "Render").vlan_id, Some(201));
 }
 
 #[tokio::test]
@@ -241,6 +396,53 @@ async fn a_created_network_shows_up_and_deleting_it_names_what_uses_it() {
     );
 }
 
+/// A question can quote an error, and an error names the controller.
+#[tokio::test]
+async fn a_failed_delete_check_does_not_name_the_controller_under_redaction() {
+    use crate::tui::app::firewall::tests::{SITE, controller, mount_refresh, page};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    // Its own server, so that dropping it closes the port.
+    let server = MockServer::builder().start().await;
+    let networks = json!({
+        "id": "7f3b1f3e-0000-4000-8000-000000000001", "name": "Studio", "enabled": true,
+        "vlanId": 20, "management": "GATEWAY", "default": false,
+        "metadata": { "origin": "USER_DEFINED" },
+    });
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/proxy/network/integration/v1/sites/{SITE}/networks"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(&[networks])))
+        .mount(&server)
+        .await;
+    mount_refresh(&server).await;
+    let controller = controller(&server).await;
+    controller.full_refresh().await.expect("refresh");
+    let host = controller.config().url.host_str().expect("host").to_owned();
+    let sanitizer = Arc::new(Sanitizer::new(&DemoConfig::default()));
+    let mut app = App::new(Some(controller.clone()), Some(sanitizer), false, true);
+    app.active_screen = ScreenId::Networks;
+    sync(&mut app, &controller);
+    drop(server);
+
+    press(&mut app, KeyCode::Char('D'));
+    let checked = run_until(&mut app, |action| {
+        matches!(action, Action::NetworkDeleteChecked { .. })
+    })
+    .await;
+    let Action::NetworkDeleteChecked { confirm, .. } = checked.inner() else {
+        unreachable!();
+    };
+    let detail = confirm.detail.as_deref().expect("the reason");
+    assert!(detail.contains("could not be checked"), "{detail}");
+    assert!(
+        detail.contains("controller.example") && !detail.contains(&host),
+        "{detail}"
+    );
+}
+
 /// The reference check takes a moment. What the user does in that moment
 /// must not be answered by a delete question they have not read.
 #[tokio::test]
@@ -249,7 +451,7 @@ async fn a_delete_check_that_comes_back_to_something_else_does_not_ask() {
     let checked = "Checked what uses Studio. Press D on it again to delete it.";
     let after_the_check = |app: &App| {
         (
-            app.pending_confirm.is_some(),
+            app.asked().is_some(),
             app.notices.latest().map(|toast| toast.message.clone()),
         )
     };
@@ -275,6 +477,25 @@ async fn a_delete_check_that_comes_back_to_something_else_does_not_ask() {
     select(&mut app, &demo, "Render");
     run_until(&mut app, |action| matches!(action, Action::Notify(_))).await;
     assert_eq!(after_the_check(&app), (false, Some(checked.to_owned())));
+
+    // Another sub-tab of the same screen, where `y` copies and `D` deletes
+    // something else. The cursor under it is still on Studio.
+    for steps in 1..NetworksSubTab::ALL.len() {
+        select(&mut app, &demo, "Studio");
+        press(&mut app, KeyCode::Char('D'));
+        for _ in 0..steps {
+            press(&mut app, KeyCode::Char('l'));
+        }
+        run_until(&mut app, |action| matches!(action, Action::Notify(_))).await;
+        assert_eq!(
+            after_the_check(&app),
+            (false, Some(checked.to_owned())),
+            "{:?}",
+            NetworksSubTab::ALL[steps]
+        );
+        app.process_action(&Action::NetworksSubTab(NetworksSubTab::Networks))
+            .expect("back to the networks");
+    }
 
     // Another screen, and the help overlay, are in front.
     for key in [KeyCode::Tab, KeyCode::Char('?')] {
@@ -304,6 +525,36 @@ async fn a_delete_check_that_comes_back_to_something_else_does_not_ask() {
             .any(|network| network.name == "Studio"),
         "nothing was deleted"
     );
+}
+
+/// A save and a delete check that end after a switch to another
+/// controller are about a network that is no longer on screen.
+#[tokio::test]
+async fn an_answer_about_the_previous_controllers_network_is_dropped() {
+    for keys in [
+        &[KeyCode::Char('D')][..],
+        &[KeyCode::Char('e'), KeyCode::Char('x'), KeyCode::Enter],
+    ] {
+        let (mut app, demo) = networks_app().await;
+        select(&mut app, &demo, "Studio");
+        for key in keys {
+            press(&mut app, *key);
+        }
+        while let Ok(action) = app.action_rx.try_recv() {
+            app.process_action(&action).expect("action");
+        }
+        app.process_action(&Action::ControllerChanged)
+            .expect("change");
+        run_until(&mut app, |action| {
+            matches!(
+                action,
+                Action::NetworkDeleteChecked { .. } | Action::Notify(_)
+            )
+        })
+        .await;
+        assert!(app.notices.is_empty(), "{keys:?}: {:?}", app.notices);
+        assert!(app.asked().is_none(), "{keys:?}");
+    }
 }
 
 #[test]
@@ -384,7 +635,7 @@ async fn a_save_and_a_move_are_still_sent_while_a_refresh_is_failing() {
     })
     .await;
     assert!(
-        matches!(saved, Action::NetworkEditResult(Ok(()))),
+        matches!(saved.inner(), Action::NetworkEditResult(Ok(()))),
         "{saved:?}"
     );
 

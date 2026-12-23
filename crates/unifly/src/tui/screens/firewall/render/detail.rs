@@ -7,11 +7,13 @@ use ratatui::style::Style;
 use ratatui::text::Line;
 use unifly_api::EntityId;
 use unifly_api::model::{
-    AclAction, AclRule, EntityOrigin, FirewallPolicy, FirewallZone, IpSpec, IpVersion, NatPolicy,
+    AclAction, AclRule, EntityOrigin, FirewallPolicy, FirewallZone, IpSpec, NatPolicy,
     PolicyEndpoint, PortSpec, TrafficFilter,
 };
 
-use super::policies::{action_color, action_label, zone_networks_label};
+use super::policies::{
+    action_color, action_label, ip_version_label, states_label, zone_networks_label,
+};
 use super::rules::{acl_type_label, nat_endpoint};
 use crate::tui::action::FirewallSubTab;
 use crate::tui::screens::firewall::FirewallScreen;
@@ -35,7 +37,7 @@ fn switch(on: bool, yes: &'static str, no: &'static str) -> (&'static str, Style
     }
 }
 
-fn origin_label(origin: Option<EntityOrigin>) -> &'static str {
+pub(super) fn origin_label(origin: Option<EntityOrigin>) -> &'static str {
     match origin {
         Some(EntityOrigin::UserDefined) => "User-defined",
         Some(EntityOrigin::SystemDefined) => "System-defined, fixed",
@@ -53,6 +55,8 @@ fn ports_text(ports: &PortSpec) -> String {
         } => {
             let lead = if *match_opposite {
                 "every port except"
+            } else if items.len() == 1 {
+                "port"
             } else {
                 "ports"
             };
@@ -231,24 +235,11 @@ impl FirewallScreen {
         grid.field("Position", position, value());
         let protocol = policy.protocol_summary.as_deref().unwrap_or("Any");
         grid.field("Protocol", protocol, value());
-        grid.field(
-            "IP version",
-            match policy.ip_version {
-                IpVersion::Ipv4 => "IPv4",
-                IpVersion::Ipv6 => "IPv6",
-                IpVersion::Both => "IPv4 and IPv6",
-            },
-            value(),
-        );
+        grid.field("IP version", ip_version_label(policy.ip_version), value());
         let (logging, style) = switch(policy.logging_enabled, "On", "Off");
         grid.field("Logging", logging, style);
         grid.field("Origin", origin_label(policy.origin), value());
-        let connections = if policy.connection_states.is_empty() {
-            "Any".to_owned()
-        } else {
-            policy.connection_states.join(", ")
-        };
-        grid.field("States", connections, value());
+        grid.field("States", states_label(policy), value());
         grid.field(
             "Schedule",
             policy.schedule.as_deref().unwrap_or("Always"),
@@ -341,7 +332,9 @@ impl FirewallScreen {
         grid.field("Status", status, style);
         grid.field(
             "Protocol",
-            rule.protocol.as_deref().unwrap_or("Any"),
+            rule.protocol
+                .as_ref()
+                .map_or_else(|| "Any".to_owned(), |name| name.to_uppercase()),
             value(),
         );
         grid.field(

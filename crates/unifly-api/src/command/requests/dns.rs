@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::DnsPolicyType;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateDnsPolicyRequest {
     pub name: String,
     pub policy_type: DnsPolicyType,
@@ -51,6 +52,7 @@ pub struct CreateDnsPolicyRequest {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateDnsPolicyRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,

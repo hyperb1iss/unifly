@@ -8,6 +8,8 @@ use crate::model::firewall::{
 
 use super::helpers::origin_from_metadata;
 
+mod scope;
+
 // ── Firewall Policy ──────────────────────────────────────────────
 
 impl From<integration_types::FirewallPolicyResponse> for FirewallPolicy {
@@ -86,8 +88,8 @@ impl From<integration_types::FirewallPolicyResponse> for FirewallPolicy {
             destination: destination_endpoint,
             source_summary,
             destination_summary,
-            protocol_summary: None,
-            schedule: None,
+            protocol_summary: scope::protocol_summary(p.ip_protocol_scope.as_ref()),
+            schedule: scope::schedule_summary(p.extra.get("schedule")),
             ipsec_mode,
             connection_states,
             logging_enabled: p.logging_enabled,

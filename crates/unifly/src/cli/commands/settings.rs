@@ -302,7 +302,7 @@ pub async fn handle(
                         .to_owned()
                 },
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -326,7 +326,7 @@ pub async fn handle(
                         .to_owned()
                 },
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -343,7 +343,7 @@ pub async fn handle(
                 }
             }
             let out = output::render_json_pretty(&sections);
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
     }

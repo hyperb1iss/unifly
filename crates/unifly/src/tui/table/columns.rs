@@ -3,7 +3,8 @@
 //! Each column asks for the width of its header or widest value. When the
 //! table is wider than the columns need, the spare cells widen the gaps
 //! between columns evenly (up to a cap) instead of all landing in one name
-//! column. When it is narrower, elastic columns give width back widest
+//! column, and what does not divide goes to the first gaps so the table
+//! still ends at the right edge. When it is narrower, elastic columns give width back widest
 //! first, and only past their floors does the right edge get cut.
 
 use std::cmp::Reverse;
@@ -16,7 +17,7 @@ const COLUMN_SPACING: u16 = 1;
 
 /// Most spare cells one column takes, so a sparse table on a wide terminal
 /// keeps its columns together instead of scattering them across the screen.
-const MAX_GROWTH: u16 = 8;
+const MAX_GROWTH: u16 = 6;
 
 /// A trailing column narrower than this is dropped rather than shown as a
 /// sliver.
@@ -185,9 +186,9 @@ fn grow(widths: &mut [u16], columns: &[Column], slack: u16) {
     if count == 0 {
         return;
     }
-    let share = (slack / count).min(MAX_GROWTH);
-    for index in growers {
-        widths[index] += share;
+    for (position, index) in (0_u16..).zip(growers) {
+        let share = slack / count + u16::from(position < slack % count);
+        widths[index] += share.min(MAX_GROWTH);
     }
 }
 
@@ -249,6 +250,9 @@ mod tests {
         // wants 2 + 9 + 17 + 6 = 34, plus 3 gaps = 37; 10 spare cells
         let widths = lengths(&plan_columns(&columns, 47));
         assert_eq!(widths, vec![2, 14, 22, 6]);
+        // An odd cell goes to the first gap, not to the right edge.
+        let widths = lengths(&plan_columns(&columns, 48));
+        assert_eq!(widths, vec![2, 15, 22, 6]);
     }
 
     #[test]

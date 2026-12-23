@@ -28,7 +28,7 @@ pub(super) async fn handle(
                 |rule| acl_row(rule, &painter),
                 |rule| rule.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -37,7 +37,7 @@ pub(super) async fn handle(
             let rule = util::lookup::resolve(snapshot.as_slice(), &id)?;
             let out =
                 output::render_single(&global.output, rule, detail, |rule| rule.id.to_string());
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -46,7 +46,7 @@ pub(super) async fn handle(
             let req = build_acl_create_request(args)?;
             if dry_run {
                 let preview = Controller::preview_acl_create(req)?;
-                output::print_output(&util::render_change_preview(&preview, global), global.quiet);
+                output::print_output(&util::render_change_preview(&preview, global), global.quiet)?;
                 return Ok(());
             }
             let result = controller.execute(CoreCommand::CreateAclRule(req)).await?;
@@ -58,7 +58,7 @@ pub(super) async fn handle(
                     super::render::detail,
                     |r| r.id.to_string(),
                 );
-                crate::cli::output::print_output(&out, global.quiet);
+                crate::cli::output::print_after_write(&out, global.quiet);
             } else {
                 crate::cli::output::warn_unrenderable_create(global.quiet);
             }
@@ -74,7 +74,7 @@ pub(super) async fn handle(
             let update = build_acl_update_request(args)?;
             if dry_run {
                 let preview = controller.preview_acl_update(&id, update).await?;
-                output::print_output(&util::render_change_preview(&preview, global), global.quiet);
+                output::print_output(&util::render_change_preview(&preview, global), global.quiet)?;
                 return Ok(());
             }
             controller
@@ -119,7 +119,7 @@ pub(super) async fn handle(
                     .map(|id| id.to_string())
                     .collect::<Vec<_>>();
                 let out = render_reorder_ids(&global.output, &ids);
-                output::print_output(&out, global.quiet);
+                output::print_output(&out, global.quiet)?;
             }
             Ok(())
         }

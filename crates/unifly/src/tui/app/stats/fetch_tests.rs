@@ -16,7 +16,7 @@ async fn next_action(app: &mut App, why: &str) -> Action {
         .expect(why)
         .expect("action channel remains open");
     match action {
-        Action::MonitorFetched { result, .. } => *result,
+        Action::FromController { action, .. } => *action,
         other => other,
     }
 }
@@ -293,10 +293,8 @@ async fn load(app: &mut App, request: &Action) -> crate::tui::action::StatsData 
             .expect("the load reports")
             .expect("action channel remains open");
         app.process_action(&action).expect("process");
-        if let Action::MonitorFetched { result, .. } = action
-            && let Action::StatsUpdated(data) = *result
-        {
-            return data;
+        if let Action::StatsUpdated(data) = action.inner() {
+            return data.clone();
         }
     }
 }

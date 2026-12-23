@@ -3,19 +3,24 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Span;
-use ratatui::widgets::{Cell, Paragraph, Row, Table};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
 
 use unifly_api::Device;
-use unifly_api::model::{PoeMode, Port, PortConnector, PortMode, PortProfile, PortState};
+use unifly_api::model::{
+    PoeMode, Port, PortConnector, PortMode, PortProfile, PortState, UplinkMedium,
+};
 
+use super::clients::client_name;
 use super::detail::list_rows;
-use super::grid::{self, DASH};
+use super::grid;
 use crate::tui::screens::devices::DevicesScreen;
+use crate::tui::screens::devices::commands::device_name;
 use crate::tui::screens::devices::detail::{Detail, Profiles, ordered_ports};
-use crate::tui::table::{Column, plan_columns};
+use crate::tui::table::{Sheet, known, marker};
 use crate::tui::theme;
+use crate::tui::widgets::bytes_fmt::fmt_link_speed;
 use crate::tui::widgets::hyperchart::SwitchFaceplate;
 
 /// Fewest ports worth a faceplate: an access point's one or two say
@@ -62,7 +67,11 @@ pub(super) fn render(
             layout[1],
         );
     }
-    render_list(screen, frame, layout[2], &ports, detail);
+    let plugged_in: Vec<Option<String>> = ports
+        .iter()
+        .map(|port| plugged_in(screen, device, port.index))
+        .collect();
+    render_list(screen, frame, layout[2], &ports, &plugged_in, detail);
 }
 
 /// Rows the tab wants at `width`: the faceplate, the note about missing
@@ -107,71 +116,41 @@ fn profile_note(profiles: &Profiles) -> Option<String> {
     }
 }
 
-/// One port's cells as text.
-struct PortCells {
-    index: String,
-    name: String,
-    link: String,
-    link_color: Color,
-    poe: String,
-    poe_color: Color,
-    /// Mode, native network, and tagged networks, once profiles loaded.
-    profile: Option<[String; 3]>,
-    /// Connector and top speed, shown until the profiles load.
-    hardware: [String; 2],
-}
-
-impl PortCells {
-    fn new(port: &Port, profile: Option<&PortProfile>) -> Self {
-        let (link, link_color) = match port.state {
-            PortState::Up => (fmt_speed(port.speed_mbps, "up"), theme::success()),
-            PortState::Down => ("down".to_owned(), theme::text_muted()),
-            PortState::Unknown => (DASH.to_owned(), theme::text_muted()),
-        };
-        let (poe, poe_color) = poe_cell(port, profile);
-        Self {
-            index: port.index.to_string(),
-            name: profile
-                .and_then(|profile| profile.name.clone())
-                .or_else(|| port.name.clone())
-                .unwrap_or_else(|| DASH.to_owned()),
-            link,
-            link_color,
-            poe,
-            poe_color,
-            profile: profile.map(profile_cells),
-            hardware: [
-                connector_label(port.connector.as_ref()).to_owned(),
-                fmt_speed(port.max_speed_mbps, DASH),
-            ],
-        }
+/// The speed a port's link runs at, or that it is down.
+fn link_cell(port: &Port) -> Line<'static> {
+    let color = Style::default();
+    match port.state {
+        PortState::Up => Line::styled(
+            port.speed_mbps
+                .map_or_else(|| "up".to_owned(), fmt_link_speed),
+            color.fg(theme::success()),
+        ),
+        PortState::Down => Line::styled("down", color.fg(theme::text_muted())),
+        PortState::Unknown => known::<&str>(None),
     }
 }
 
-fn fmt_speed(mbps: Option<u32>, unknown: &str) -> String {
-    match mbps {
-        Some(speed) if speed >= 1000 && speed % 1000 == 0 => format!("{}G", speed / 1000),
-        Some(speed) if speed >= 1000 => format!("{:.1}G", f64::from(speed) / 1000.0),
-        Some(speed) => format!("{speed}M"),
-        None => unknown.to_owned(),
-    }
+/// The port's name: the one set in its profile, or the switch's own.
+fn port_name(port: &Port, profile: Option<&PortProfile>) -> Option<String> {
+    profile
+        .and_then(|profile| profile.name.clone())
+        .or_else(|| port.name.clone())
 }
 
-fn connector_label(connector: Option<&PortConnector>) -> &'static str {
+fn connector_label(connector: PortConnector) -> &'static str {
     match connector {
-        Some(PortConnector::Rj45) => "RJ45",
-        Some(PortConnector::Sfp) => "SFP",
-        Some(PortConnector::SfpPlus) => "SFP+",
-        Some(PortConnector::Sfp28) => "SFP28",
-        Some(PortConnector::Qsfp28) => "QSFP28",
-        None => DASH,
+        PortConnector::Rj45 => "RJ45",
+        PortConnector::Sfp => "SFP",
+        PortConnector::SfpPlus => "SFP+",
+        PortConnector::Sfp28 => "SFP28",
+        PortConnector::Qsfp28 => "QSFP28",
     }
 }
 
 /// The port's PoE setting, and whether it is delivering power.
-fn poe_cell(port: &Port, profile: Option<&PortProfile>) -> (String, Color) {
+fn poe_cell(port: &Port, profile: Option<&PortProfile>) -> Line<'static> {
     let Some(poe) = &port.poe else {
-        return (DASH.to_owned(), theme::text_muted());
+        return known::<&str>(None);
     };
     // A mode the profile does not name follows whether power is on.
     let mode = match profile.and_then(|profile| profile.poe_mode) {
@@ -181,44 +160,74 @@ fn poe_cell(port: &Port, profile: Option<&PortProfile>) -> (String, Color) {
         Some(PoeMode::Other) | None if poe.enabled => "auto",
         Some(PoeMode::Off | PoeMode::Other) | None => "off",
     };
+    let color = |color| Style::default().fg(color);
     if poe.enabled && poe.state == PortState::Up {
-        (format!("{mode} \u{26A1}"), theme::accent_secondary())
+        Line::styled(format!("{mode} \u{26A1}"), color(theme::accent_secondary()))
     } else if poe.enabled {
-        (mode.to_owned(), theme::text_secondary())
+        Line::styled(mode, color(theme::text_secondary()))
     } else {
-        (mode.to_owned(), theme::text_muted())
+        Line::styled(mode, color(theme::text_muted()))
     }
 }
 
-fn profile_cells(profile: &PortProfile) -> [String; 3] {
-    let mode = match profile.mode {
-        PortMode::Access => "access",
-        PortMode::Trunk => "trunk",
-        PortMode::Mirror => "mirror",
-        PortMode::Unknown => DASH,
-    };
-    let native = profile
+fn mode_label(profile: &PortProfile) -> Option<&'static str> {
+    match profile.mode {
+        PortMode::Access => Some("access"),
+        PortMode::Trunk => Some("trunk"),
+        PortMode::Mirror => Some("mirror"),
+        PortMode::Unknown => None,
+    }
+}
+
+/// The untagged network, by name where the controller resolved it.
+fn native_label(profile: &PortProfile) -> Option<String> {
+    profile
         .native_network_name
         .clone()
         .or_else(|| profile.native_vlan_id.map(|vlan| format!("VLAN {vlan}")))
-        .unwrap_or_else(|| DASH.to_owned());
-    let tagged = if profile.tagged_all {
-        "all".to_owned()
-    } else if !profile.tagged_network_names.is_empty() {
-        profile.tagged_network_names.join(", ")
-    } else if !profile.tagged_vlan_ids.is_empty() {
+}
+
+/// The tagged networks, by name where the controller resolved them.
+fn tagged_label(profile: &PortProfile) -> Option<String> {
+    if profile.tagged_all {
+        return Some("all".to_owned());
+    }
+    if !profile.tagged_network_names.is_empty() {
+        return Some(profile.tagged_network_names.join(", "));
+    }
+    if !profile.tagged_vlan_ids.is_empty() {
         let vlans: Vec<String> = profile
             .tagged_vlan_ids
             .iter()
             .map(ToString::to_string)
             .collect();
-        vlans.join(", ")
-    } else if profile.mode == PortMode::Unknown {
-        DASH.to_owned()
-    } else {
-        "none".to_owned()
-    };
-    [mode.to_owned(), native, tagged]
+        return Some(vlans.join(", "));
+    }
+    (profile.mode != PortMode::Unknown).then(|| "none".to_owned())
+}
+
+/// What is plugged into port `index` of `device`: the switch or access
+/// point that uplinks through it, else the clients on it.
+fn plugged_in(screen: &DevicesScreen, device: &Device, index: u32) -> Option<String> {
+    let downstream = screen.devices.iter().find(|other| {
+        let through = other.uplink_device_mac.as_ref() == Some(&device.mac)
+            || other.uplink_device_id.as_ref() == Some(&device.id);
+        through
+            && other.uplink_port_idx == Some(index)
+            && other.uplink_medium != Some(UplinkMedium::Wireless)
+    });
+    if let Some(downstream) = downstream {
+        return Some(device_name(downstream).to_owned());
+    }
+    let mut clients = screen
+        .detail_clients()
+        .iter()
+        .filter(|listed| listed.via.is_none() && listed.client.switch_port == Some(index));
+    let first = client_name(&clients.next()?.client).to_owned();
+    Some(match clients.count() {
+        0 => first,
+        more => format!("{first} +{more}"),
+    })
 }
 
 fn render_list(
@@ -226,71 +235,63 @@ fn render_list(
     frame: &mut Frame,
     area: Rect,
     ports: &[&Port],
+    plugged_in: &[Option<String>],
     detail: &Detail,
 ) {
-    let cells: Vec<PortCells> = ports
-        .iter()
-        .map(|port| PortCells::new(port, detail.profile(port.index)))
-        .collect();
-    let with_profiles = cells.iter().any(|cells| cells.profile.is_some());
-    let extra = |cells: &PortCells, at: usize| -> String {
-        match &cells.profile {
-            Some(profile) => profile[at.min(2)].clone(),
-            None if with_profiles => DASH.to_owned(),
-            None => cells.hardware.get(at).cloned().unwrap_or_default(),
-        }
+    let profile = |row: usize| detail.profile(ports[row].index);
+    let selected = detail.cursor_index();
+    let len = ports.len();
+    let mut sheet = Sheet::new(len, Some(selected));
+    sheet.column("", |row| marker(row == selected)).tight();
+    sheet
+        .column("Port", |row| ports[row].index.to_string())
+        .number();
+    sheet
+        .column("Name", |row| {
+            let name = port_name(ports[row], profile(row));
+            known(name.map(|name| Line::styled(name, theme::row_name(row == selected))))
+        })
+        .max(28)
+        .shrink_to(8);
+    // Where every port is named after what is on it, the names say it.
+    let news = |row: usize| {
+        let there = plugged_in[row].as_deref();
+        there.is_some() && port_name(ports[row], profile(row)).as_deref() != there
     };
-    let extra_headers: &[&str] = if with_profiles {
-        &["Mode", "Native", "Tagged"]
+    if (0..len).any(news) {
+        sheet
+            .column("Connected", |row| known(plugged_in[row].clone()))
+            .max(28)
+            .rank(1);
+    }
+    sheet
+        .column("Link", |row| link_cell(ports[row]))
+        .at_least(8)
+        .number();
+    sheet.column("PoE", |row| poe_cell(ports[row], profile(row)));
+    if (0..len).any(|row| profile(row).is_some()) {
+        sheet.column("Mode", |row| known(profile(row).and_then(mode_label)));
+        sheet
+            .column("Native", |row| known(profile(row).and_then(native_label)))
+            .max(40)
+            .shrink_to(6);
+        sheet
+            .column("Tagged", |row| known(profile(row).and_then(tagged_label)))
+            .max(40)
+            .shrink_to(6);
     } else {
-        &["Type", "Max"]
-    };
-
-    let mut headers = vec!["", "Port", "Name", "Link", "PoE"];
-    let mut columns = vec![
-        Column::fixed(1).tight(),
-        Column::fit("Port", cells.iter().map(|c| &c.index), 4),
-        Column::fit("Name", cells.iter().map(|c| &c.name), 28).shrink_to(8),
-        Column::fit("Link", cells.iter().map(|c| &c.link), 5),
-        Column::fit("PoE", cells.iter().map(|c| &c.poe), 6),
-    ];
-    for (at, header) in extra_headers.iter().enumerate() {
-        headers.push(header);
-        let column = Column::fit(header, cells.iter().map(|c| extra(c, at)), 40);
-        columns.push(if at > 0 { column.shrink_to(6) } else { column });
+        // Until the profiles load there is still the hardware to show.
+        sheet.column("Type", |row| {
+            known(ports[row].connector.map(connector_label))
+        });
+        sheet
+            .column("Max", |row| {
+                known(ports[row].max_speed_mbps.map(fmt_link_speed))
+            })
+            .number();
     }
 
-    let widths = plan_columns(&columns, area.width);
-    let selected = detail.cursor_index();
-    let rows: Vec<Row> = cells
-        .iter()
-        .enumerate()
-        .map(|(index, cells)| {
-            let is_selected = index == selected;
-            let mut row = vec![
-                Cell::from(if is_selected { "▸" } else { " " }),
-                Cell::from(cells.index.clone()),
-                Cell::from(grid::clipped(&widths, 2, cells.name.clone(), 0))
-                    .style(Style::default().fg(theme::accent_secondary())),
-                Cell::from(cells.link.clone()).style(Style::default().fg(cells.link_color)),
-                Cell::from(cells.poe.clone()).style(Style::default().fg(cells.poe_color)),
-            ];
-            row.extend((0..extra_headers.len()).map(|at| Cell::from(extra(cells, at))));
-            Row::new(row).style(if is_selected {
-                theme::table_selected().add_modifier(Modifier::BOLD)
-            } else {
-                theme::table_row()
-            })
-        })
-        .collect();
-
-    let header = Row::new(
-        headers
-            .into_iter()
-            .map(|label| Cell::from(label).style(theme::table_header())),
-    );
-    let table = Table::new(rows, widths).header(header);
-    let len = cells.len();
+    let table = sheet.lay_out(area.width).into_table();
     let drawn = detail
         .scroll
         .render(frame, table, area, &detail.cursor, len);

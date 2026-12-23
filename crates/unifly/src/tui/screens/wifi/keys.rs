@@ -5,9 +5,11 @@
 use crossterm::event::KeyCode;
 
 use super::ssid_detail::Setting;
+use super::state::neighbor_name;
 use super::{OverviewPanel, WifiScreen};
 use crate::tui::action::{WifiSortField, WifiSubTab};
 use crate::tui::component::LIST_HELP;
+use crate::tui::copy::Copyable;
 use crate::tui::widgets::click::{self, Hint};
 
 /// The sort field `s` moves to from `current` on `sub_tab`.
@@ -45,6 +47,40 @@ fn sort_hint() -> (u8, Hint) {
 }
 
 impl WifiScreen {
+    /// What `y` and `Y` copy from the active sub-tab's row. An SSID offers
+    /// its name and never its passphrase.
+    pub(super) fn copyable_row(&self) -> Vec<Copyable> {
+        let row = match self.sub_tab {
+            WifiSubTab::Overview => self.selected_ap().map(|ap| Copyable::device(ap)),
+            WifiSubTab::Clients => self
+                .selected_client()
+                .map(|client| Copyable::client(client)),
+            WifiSubTab::Ssids => self.selected_ssid().map(|ssid| {
+                vec![
+                    Copyable::new("SSID", ssid.name.as_str()),
+                    Copyable::id(&ssid.id),
+                ]
+            }),
+            WifiSubTab::Neighbors => self.selected_neighbor().map(|neighbor| {
+                neighbor_name(neighbor)
+                    .map(|name| Copyable::new("SSID", name))
+                    .into_iter()
+                    .chain([Copyable::new("BSSID", neighbor.bssid.as_str())])
+                    .collect()
+            }),
+            WifiSubTab::Roaming => self.roam_target.as_ref().map(|target| {
+                self.clients
+                    .iter()
+                    .find(|client| client.mac.to_string() == target.mac)
+                    .map_or_else(
+                        || vec![Copyable::new("MAC", target.mac.as_str())],
+                        |client| Copyable::client(client),
+                    )
+            }),
+        };
+        row.unwrap_or_default()
+    }
+
     /// What the status bar offers for the active sub-tab and selection,
     /// ranked for a narrow bar: the way into a panel first, the way out
     /// last. Moving, switching tabs, and the band keys on the toolbar are

@@ -16,6 +16,8 @@ mod state;
 #[cfg(test)]
 mod tests;
 
+pub(in crate::tui) use self::state::write_default_to;
+
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
@@ -33,6 +35,7 @@ use crate::tui::forms::probe::{ProbeFailure, ProbeSlot};
 use crate::tui::forms::session::Session;
 use crate::tui::widgets::click::{Click, HitMap};
 use crate::tui::widgets::line_input::LineInput;
+use crate::tui::widgets::theme_picker::ThemePicker;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SettingsState {
@@ -76,6 +79,8 @@ pub(super) enum SettingsField {
 /// A row of the form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FormEntry {
+    /// A blank row, where the terminal has room for one.
+    Gap,
     Section(&'static str),
     Field(SettingsField),
     /// A read-only row: its label and what it says.
@@ -138,7 +143,7 @@ pub struct SettingsScreen {
     /// First form row drawn, and whether it follows the focused field.
     scroll: Cell<usize>,
     follow_focus: Cell<bool>,
-    theme_selector: RefCell<Option<opaline::ThemeSelectorState>>,
+    theme_picker: RefCell<Option<ThemePicker>>,
     /// What the last frame drew where: key hints and overlays, then the
     /// form's own rows.
     hits: RefCell<HitMap<Click>>,
@@ -220,6 +225,15 @@ impl Component for SettingsScreen {
         self.typing()
     }
 
+    fn stage(&self) -> &'static str {
+        match self.state {
+            SettingsState::Editing => "editing",
+            SettingsState::Testing => "testing",
+            SettingsState::Saving => "saving",
+            SettingsState::Naming => "naming",
+        }
+    }
+
     /// The form's keys. The help overlay gives a key 11 columns and its
     /// description 24, and cuts what does not fit.
     fn help(&self) -> Vec<(&'static str, &'static str)> {
@@ -231,7 +245,7 @@ impl Component for SettingsScreen {
         ];
         // A redacting session reveals nothing.
         if !self.private {
-            keys.push(("Ctrl+T", "Show or hide a secret"));
+            keys.push(("^t", "Show or hide a secret"));
         }
         keys.extend([
             ("n", "New profile (on Profile)"),

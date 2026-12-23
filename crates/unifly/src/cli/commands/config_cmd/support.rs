@@ -31,6 +31,9 @@ pub(super) fn format_config_redacted(cfg: &Config) -> String {
     let _ = writeln!(out, "color = \"{}\"", cfg.defaults.color);
     let _ = writeln!(out, "insecure = {}", cfg.defaults.insecure);
     let _ = writeln!(out, "timeout = {}", cfg.defaults.timeout);
+    if let Some(ref theme) = cfg.defaults.theme {
+        let _ = writeln!(out, "theme = \"{theme}\"");
+    }
 
     let mut names: Vec<_> = cfg.profiles.keys().collect();
     names.sort();
@@ -62,6 +65,9 @@ pub(super) fn format_config_redacted(cfg: &Config) -> String {
         }
         if profile.password.is_some() {
             let _ = writeln!(out, "password = \"{MASKED}\"");
+        }
+        if let Some(ref env) = profile.totp_env {
+            let _ = writeln!(out, "totp_env = \"{env}\"");
         }
         if let Some(ref argv) = profile.totp_command {
             let quoted: Vec<_> = masked_totp_command(argv)

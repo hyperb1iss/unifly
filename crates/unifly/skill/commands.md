@@ -1,426 +1,303 @@
 # Operational command notes
 
-Use `unifly <command> --help` for exact arguments and accepted values. The
-command inventory below these notes comes from the installed CLI's parser.
-Load `unifly skill concepts` for authentication and configuration, or
-`unifly skill workflows` for recipes.
+These notes cover what `unifly <command> --help` cannot tell you: transports,
+prompts, defaults that change scope, and identifiers that look interchangeable
+but are not. Sections follow the command families. The inventory at the end
+lists every command path.
 
-## Profile checks and read failures
+## Files and writes
 
-Run `unifly doctor -o json` before investigating access. A partial result
-exits successfully. Check the required capability explicitly. For Site
-Manager, `cloud whoami` reports key expiry and granted access.
+`-F FILE` takes JSON or JSONC, comments and trailing commas included. Start
+from `unifly skill examples`. Put the whole request in the file or in inline
+flags: a request flag beside `-F` exits 2. `--dry-run` and `--after-system` still
+work with a file.
 
-DNS, ACL, firewall, NAT, traffic-list, and voucher reads report failed or
-incomplete requests as errors. Only interpret an empty list after checking
-the exit status. Never infer that a rule can be removed from a failed read.
+Unknown keys are rejected by name, so a misspelled one never passes. VPN
+payloads are the exception: they send extra keys on to the controller, because
+its VPN records differ by type. Read a VPN record back after a write. An update
+file holds only what changes, except that a VPN one always needs `name` and
+`vpn_type`, or `name`, `interface_ip`, and `public_key` for a peer. A
+create-only key such as `record_type` on `dns update` is rejected there.
 
-## Release checks
+These prompt, and exit 2 without a terminal unless you pass `--yes`:
 
-Use `unifly --version` offline. To check for a newer stable release, run
-`unifly check-update -o json`. It contacts GitHub directly and needs no
-controller. Check the exit status first, then read `update_available`.
-A successful check exits 0 even when an update is available.
+- every `delete`, plus `devices remove`, `clients forget`, `admin revoke`,
+  `hotspot purge`, `alarms archive-all`, and the `hotspot guests` writes;
+- `devices restart`, `upgrade`, `provision`, and `port-cycle`, and
+  `vpn connections restart`;
+- `devices port-set` when it applies a file, a reset, or a trunk that allows all
+  VLANs;
+- `system reboot` and `system poweroff`.
 
-## Output, limits, and identifiers
+Everything else runs at once, including `clients block` and `kick`,
+`networks update`, `wifi update`, `settings set`, every `reorder`, and raw `api`
+writes.
 
-Choose `-o json` for automation. List output is normally an array; get output
-is normally an object. `unifly skill concepts` lists the JSON field names for
-devices, clients, events, alarms, health, WANs, and stats. Compact JSON
-(`-o json-compact`) serializes the same value on one line, including the
-whole array for lists. Convert list output to one object per line with
-`jq -c '.[]'` when needed. Event watching emits
-one compact JSON event per line with either JSON format.
+Most get commands, device commands, and network `update`, `delete`, and `refs`
+accept names. Other `update` and `delete` commands take the ID, and so do `vpn
+servers get`, `vpn tunnels get`, `lags get`, `mc-lag-domains get`,
+`switch-stacks get`, and the VPN records that need Session.
 
-`config show` masks stored credentials in every format, so the JSON
-preference holds for config inspection too. Stats and raw API commands use
-pretty JSON for table/plain output. Port export always emits JSONC.
-
-Plain output (`-o plain`) usually emits record IDs. IDs may be Integration
-UUIDs or Session IDs; a command accepting a MAC needs the `mac` field instead.
-Get commands accept the record ID or its display name, compared exactly but
-case-insensitively: networks, WiFi, firewall policies, zones, and groups,
-NAT, ACL, traffic lists, DNS (by domain), and hotspot vouchers (by code).
-Device commands and client get, roams, and WiFi experience also take an IP
-or a MAC in any spelling (colons, dashes, dots, or none; any case); clients
-answer to their hostname too. A MAC- or IP-shaped identifier only ever
-matches MACs or IPs, never a name. A name two records share fails with exit
-2 and lists the candidates; pass an ID then. Network update, delete, and refs
-also accept names. Other update/delete commands and VPN commands take IDs. Client find searches IP, name, hostname, and MAC by
-substring.
-
-Most lists default to 25 entries. Pass `--all` for complete enumeration when
-available. The shared list handler applies filtering, offset, and limit to
-its available collection; `--all` removes the limit but preserves the offset.
-A truncation hint appears on stderr only when more matching entries exist
-than the limit, and `-q` silences it. Hotspot, events, and alarms lists
-default to 100 and lack `--all`; client roams defaults to 50. Check each
-command's help for pagination.
-
-Lists built from the controller snapshot sort before filtering and paging,
-so every run and every output format agrees and consecutive `--offset`
-pages never overlap. Named entities sort case-insensitively by name
-(clients by alias, else hostname, then IP and MAC), with unnamed entries
-last. Firewall policies group by source then destination zone name and
-follow the evaluation `index` within each pair. ACL rules follow `index`
-and NAT rules `rule_index`. Events and hotspot vouchers list newest first.
-Lists fetched live from the controller keep its order.
-
-Local list filters accept one expression, with case-insensitive comparisons:
-
-```text
-name.eq('Office')
-name.contains('guest')
-state.in('Online','Offline')
-```
-
-Field paths follow the JSON shape and support nested fields. Boolean
-combinations and comparison operators are unsupported in local filters.
-A malformed expression fails with exit 2 before anything is fetched, but a
-well-formed one naming a missing field matches nothing and exits 0. Hotspot
-purge passes its filter to the controller and uses the server's filter
-language instead.
-
-Create commands generally print the created record on stdout and a
-confirmation on stderr. Sites create and system backup create have no
-created-record output. A create may also succeed without a renderable record
-and warn on stderr; inspect existing state before retrying a successful
-create. Quiet mode suppresses normal output and is unsuitable for capturing
-created IDs.
-
-## Files and mutations
-
-Load `unifly skill examples` for supported payload templates. File payloads
-use JSON or JSONC (comments and trailing commas are accepted). Do not mix
-`--from-file` with inline payload flags: conflict checks vary by command,
-and accepted inline flags can be ignored when a file is supplied.
-
-Typed payloads often ignore unknown keys. Switch port payloads reject them;
-VPN payloads with extra-field maps preserve controller-specific keys. Check
-field names against the relevant example before writing. Traffic-list and DNS
-updates require `--from-file`; they have no inline update fields.
-
-The CLI has no general dry-run mode. Read current state before changing it,
-then re-fetch to verify. Confirmation prompts exist for selected operations,
-not every mutation. Use `--yes` for an already-authorized operation when its
-prompt would block automation. Raw API mutations have no confirmation guard.
+Creates print the new record, and `-o json | jq -r .id` captures its ID. The
+exceptions: VPN records call it `_id`, vouchers come as an array, and
+`sites create` and `system backup create` have no record to print. `-o plain`
+prints the bare ID of all that have one. When the controller answers with
+success and unifly cannot read the rest, a create warns on stderr, prints no
+record, and exits 0. Look for the record before you send it again.
 
 ## Devices and switch ports
 
-Device operations use different transports:
+Transport decides which profiles can run a device command:
 
-- Adoption, restart, and locate use Integration when its client and site ID
-  are available, otherwise Session. Integration errors are not retried via Session.
-- Removal and PoE port cycling require Integration.
-- Firmware upgrade, provision, and speedtest require Session HTTP.
-- Port inspection, export, and configuration require Session HTTP.
+- `adopt` and `restart` use the Integration API when the profile has it,
+  otherwise Session. A failure is not retried on the other path.
+- `locate` uses Session when the profile has it. The Integration API documents no
+  locate action, so expect a cloud profile to be refused.
+- `remove` and `port-cycle` need the Integration API.
+- `upgrade`, `provision`, `speedtest`, `ports`, `ports-export`, and `port-set`
+  need Session HTTP.
+- `lags`, `mc-lag-domains`, and `switch-stacks` need the Integration API from
+  Network 11.
 
-A UniFi OS API key can access Session HTTP without a username/password.
-Cloud connector auth supports Integration operations, not Session operations.
-Locate takes an explicit boolean (`--on true` or `--on false`). Firmware
-upgrade accepts an optional custom firmware URL.
+`port-set` works on 1-based port numbers and verifies the change against the
+controller. Preview every one with `--dry-run -o json`, which prints an array
+with `before`, `after`, `uplink`, and `connections` for each changed port. An
+empty array means the port already matches. Stop and tell the user if `uplink`
+is true or `connections` lists something they did not mention.
 
-Port indices are 1-based. PoE's negotiating mode is `auto`, not `on`.
-Port VLAN flags accept network names or Session IDs; duplicate names fail
-resolution. Inline `--mode trunk` without tagged VLANs allows all VLANs.
-A file preserves omitted tags on an existing trunk. For a new trunk,
-specify a list or set `tagged_all` to true. Use speed `auto` for autonegotiation.
+- VLAN flags take network names or Session IDs, not VLAN numbers and not the
+  UUIDs from `networks list`. A name shared by two networks fails.
+- `--mode trunk` without `--tagged-vlans` allows **every** VLAN. In a file, an
+  omitted tag list keeps an existing trunk's list; a new trunk needs a list or
+  `"tagged_all": true`. An empty array clears the list.
+- PoE is `auto`, `off`, `pasv24`, or `passthrough`; `auto` is the "on" setting.
+  Output spells passive PoE `passive24v`, which writes accept too.
+- A file changes only the ports it lists, each by `index`. `"reset": true` (or
+  `--reset`) removes a port's override.
 
-Port export always emits JSONC for `port-set --from-file`, regardless of
-the global output format. Export is sparse by default; `--all` includes
-ports without an override. A file applies only its listed ports and
-preserves other overrides. Each entry needs an `index`.
-Use `reset: true` to remove an override and restore controller defaults.
-A single-port `--reset` does the same and conflicts with other setting flags.
-Preview any change with `devices port-set ... --dry-run -o json`.
-File application, resets and inline trunks allowing all VLANs prompt unless `--yes` is supplied.
+`ports-export` always writes JSONC for `port-set -F`. It lists only ports with
+an override; add `--all` for the rest. `--with-clients` adds
+`// last-seen TIME: MAC (NAME, KIND)` comments, which make two exports
+comparable with `git diff`.
 
-Port payload fields include `name`, `mode`, `native_network_id` (alias
-`native_vlan`), `tagged_network_ids` (alias `tagged_vlans`), `tagged_all`,
-`poe`, `speed`, and `reset`. An empty tagged array clears the list; an omitted
-field preserves it. The single-port positional index conflicts with a file.
+## Clients and WiFi diagnostics
 
-Port inspection and export support `--with-clients` for connected clients
-and adopted devices. JSON entries carry a `kind` discriminator. Exported
-`// last-seen ` comments record the observation time, MAC, name, and kind;
-re-exporting supports configuration and connection comparisons.
+`block`, `unblock`, and `kick` go over Session HTTP whenever the profile has it.
+Integration-only access can act only on clients that are connected now, and
+Network 11 documents no such action there, so expect a refusal. Those three,
+`forget`, `set-ip`, and `remove-ip` take a MAC, while `authorize` and
+`unauthorize` take the client's ID. `-o plain` prints IDs, so read `mac` from
+JSON. A VPN client has no MAC: its `mac` holds a stand-in made from its ID, and
+these commands refuse it.
 
-## Clients and wireless diagnostics
+`roams`, `wifi`, reservations, `forget`, and guest authorization need Session
+HTTP. `diagnose` also answers without it, from the current connection alone, and
+lists what it could not read under `unavailable_sources`. The controller's log
+can start later than `--since`, so an empty timeline does not prove there were no
+drops. For a client that is offline, pass its MAC to `diagnose` or `roams`;
+`wifi` needs an IPv4 address or a connected client. `roams` returns 50 events by
+default, and each row nests its details, for example
+`.parameters.DEVICE_FROM.name`, with `timestamp` in epoch milliseconds.
 
-Client block, unblock, and kick use Integration when its client and site ID
-are available, otherwise Session. Integration errors are not retried via Session.
-Forget, guest authorization, reservations, roams, and WiFi experience require
-Session HTTP. Reservations include offline clients. Setting a reserved IP
-can infer its network from the subnet; an explicit network overrides that
-choice. Removing a reservation defaults to all networks unless scoped.
+`set-ip` picks the network whose subnet holds the address unless you name one.
+`remove-ip` clears the reservation on every network unless you name one.
+`reservations` includes clients that are offline.
 
-Client roams and WiFi experience accept a name, hostname, ID, IP, or MAC and
-resolve against the current client snapshot. A MAC for roams or an IPv4
-address for WiFi experience that the snapshot lacks goes to the controller
-as is; other identifiers need a matching client in the snapshot.
-WiFi experience targets wireless clients and reports signal, rates, nearby
-APs, and uplink information when the controller provides them.
+`wifi neighbors` takes `--within` in seconds. `wifi channels` lists what the
+country allows, not what each AP uses; for that, read `radios` in
+`devices list`. `topology -o json` holds `gateway`, `devices` (each with its
+`clients`), and `unlinked_clients`.
 
-WiFi neighbors uses Session observations from your APs. The time window is
-in seconds, not milliseconds. Results default to 25; use `--all` or an
-explicit limit. WiFi channels reports country-level regulatory availability,
-not the current channel of each AP; its JSON and YAML rows carry `country` and
-`country_code`. Device radios describe individual APs. Topology draws a tree in
-table and plain output; its JSON and YAML hold `gateway`, `devices` (each with
-its uplinked `clients`), and `unlinked_clients`.
+## Networks
 
-Switching inventory uses Integration API 11: `devices lags`,
-`devices mc-lag-domains`, and `devices switch-stacks` each provide `list`
-and `get <UUID>`. Lists accept the usual filters and limits.
+- `networks delete` and `wifi delete` tell the controller to force only when you
+  pass `--force`. `--yes` does not imply it. Run `networks refs NAME` first.
+- Creating a gateway or switch network needs an IPv4 host and prefix
+  (`--ipv4-host`, or `subnet` in a file), even with DHCP off. A switch network
+  also needs the owning switch's UUID (`--device-id`). Enabling DHCP needs both
+  range bounds. Unmanaged VLANs take neither.
+- Isolation applies to gateway and switch networks. Internet access, mDNS
+  forwarding, and IPv6 apply only to gateway networks. unifly refuses a setting
+  the network's kind lacks before it sends anything.
+- Turning DHCP off discards its range, so turning it back on needs
+  `dhcp_enabled: true` and both bounds. `dhcp.dns_servers` takes one to four
+  IPv4 addresses, and an empty list restores the gateway's own.
+- `--ipv6 true` sets up prefix delegation with SLAAC on a network that has no
+  IPv6 settings. If several WANs could delegate, choose one from `wans list`
+  with `--ipv6-wan UUID`. `--ipv6 false` deletes the whole IPv6 configuration.
+  Change an existing one in the console.
 
-## Guest access
+## WiFi
 
-Use `hotspot guests list` and `hotspot guests get UUID` on Network 11.1.61.
-Guest authorization IDs differ from voucher IDs. Verify a bulk filter with
-`hotspot guests list --filter` before any authorized `end-matching` operation.
-Password issuance writes to the OS keyring. Never retrieve a password via
-raw API output or include one in a report.
+`--network` takes a network UUID or `native`. `--frequencies` takes GHz values
+such as `2.4,5,6`. Payloads have no field for a RADIUS profile or client
+isolation, so set those in the console. An SSID with per-network keys
+(`preshared_key_count` above 0) has no single passphrase to update.
 
-## Networks, WiFi, firewall, NAT, ACL, and DNS
+`wifi list` is a summary. Read `wifi get NAME` for `hidden`,
+`client_isolation`, `band_steering`, `mlo_enabled`, and `fast_roaming`. A
+missing key means unknown, not off.
 
-Run `firewall audit` with optional `--source-zone` and `--destination-zone`
-to inspect policies in zone pair order. Findings describe configuration.
-Do not claim reachability, shadowing, or safe deletion from this output.
+## Firewall, NAT, and ACL
 
-Before deleting a zone or traffic list, run `firewall zones refs NAME` or
-`traffic-lists refs NAME` with `-o json`. Check the exit status. The scan
-includes disabled policies and negated filters. Its scope is firewall
-policies only. Review the `uses` array for each match.
+Policies are evaluated by ascending `index` within one source and destination
+zone pair, and the first match wins. `firewall audit` prints them in that order
+with zone names, which makes it the best read before any change. It reports
+configuration and does not simulate traffic. When a pair lists no catch-all
+policy, its default verdict is unknown: say so rather than assume one.
 
-Preview firewall policy creates and updates with `--dry-run -o json`.
-Compare `before` and `after`, including unchanged filters and the IP version.
-Creation has a null `before`. Placement with `--after-system` requires the
-new policy ID and happens separately. A preview grants no write permission.
-Port and address shorthands keep the other restrictions on update. A full
-`source_filter` or `destination_filter` in a file replaces that filter.
+- Policies, `reorder`, and `firewall audit` take a zone by name or UUID, in flags
+  and in files. `--src-network` and `--dst-network` take names too, but
+  `firewall zones create` and `update` need network UUIDs.
+- `--states ESTABLISHED` in a block also drops replies to connections the other
+  side opened. Use `NEW` to stop only new connections.
+- An omitted `ip_version` means IPv4 and IPv6, but an IPv4 address filter does
+  nothing for a host's IPv6 addresses.
+- A create without `protocol` matches every protocol, ports or not. An update
+  without it keeps the one the policy has, and `any` removes it. `--protocol`
+  takes `tcp`, `udp`, `tcp_udp`, another name, a number, or `any`. `icmp` needs
+  `--ip-version IPV4` and `icmpv6` needs `IPV6`.
+- An allow policy creates no mirrored return policy unless you pass
+  `--allow-return-traffic true`.
+- Output describes a filter by `kind`; file payloads use `type`. The two shapes
+  are not interchangeable.
+- On update, the address and port flags change only what you name. A full
+  `source_filter` or `destination_filter` in a file replaces that side.
+- `policies patch` changes logging and flow reporting. `patch --enabled` rewrites
+  the whole policy instead, which system policies refuse. Read it back.
+- Group flags such as `--dst-port-group` take group names, but groups live in the
+  Session API, so they need Session access on top of Integration.
+- `--after-system` on create moves the new policy in a second request. If that
+  fails, or the answer did not name the new policy, the command exits 1 and the
+  policy sits ahead of the system rules. Do not create it again: move it with `policies reorder`.
 
-Network, WiFi configuration, firewall policy/zone, ACL, DNS, and traffic-list
-commands require Integration. WiFi neighbors/channels are Session exceptions.
-Network VLAN values are 1 through 4009. Network DNS flags are repeatable.
-Run `networks refs` before deleting to inspect dependencies. Both
-`networks delete` and `wifi delete` send `force=true` only for an explicit
-`--force`. The CLI still asks for confirmation unless you supply `--yes`.
-For `networks update`, choose inline flags or a JSON file. A file needs at
-least one change. Unknown fields, including nested DHCP fields, fail validation.
-Gateway- and switch-managed network creation require an IPv4 host/prefix
-via `--ipv4-host` (or `subnet` in a file), even with DHCP disabled.
-Switch-managed creation also requires the owning Integration switch UUID
-via `--device-id` (or `device_id` in a file).
-Gateway and switch DHCP creation require both valid IPv4 range bounds;
-unmanaged VLANs reject DHCP and IPv4 settings.
-Settings a network's kind has no field for are refused before anything is
-sent: isolation on an unmanaged network, and internet access, mDNS
-forwarding, and IPv6 on anything but a gateway-managed one.
-Turning IPv6 off with `--ipv6 false` removes the entire IPv6 configuration.
-Turning it on with `--ipv6 true` sets up prefix delegation, SLAAC and high
-priority router advertisements on a network without IPv6 settings.
-The CLI uses the WAN already shared by delegated networks or the only WAN
-on the site. If ambiguous, run `wans list` and specify
-`--ipv6 true --ipv6-wan <UUID>` (JSON fields `ipv6_enabled` and `ipv6_wan_id`).
-Use the console to change an existing IPv6 configuration.
-`networks get` shows the IPv6 mode, the prefix the network serves (for
-prefix delegation, the one the gateway carved from its WAN's delegation),
-aliases such as a ULA, SLAAC and DHCPv6, RA priority, and IPv6 DNS servers.
-Clients and devices carry every IPv6 address in `ipv6_addresses`, widest
-reach first; any of them works as a `clients get` or `devices get`
-identifier. A device's `wan_ipv6` is set on gateways only.
-`dhcp.dns_servers` takes one to four IPv4 addresses; an empty list removes
-the override so the gateway's own servers are used.
-DHCP updates accept `dhcp.range_start` and `dhcp.range_stop` in file payloads.
-An omitted bound preserves the active server's value. Turning DHCP off clears
-the server configuration, so enabling it again requires both bounds together
-with `dhcp_enabled: true`.
+`firewall zones refs` and `traffic-lists refs` accept names and search firewall
+policies only, disabled ones included.
 
-WiFi security and broadcast type are separate choices. Frequencies are
-comma-separated GHz values (`2.4,5,6`). Use file payloads for enterprise
-RADIUS settings and other fields absent from inline flags. Network 11 controls
-`--channel-2g-locked-to-6 true|false` and
-`--dtim-period-2g-locked-to-3 true|false` work on create and update. RADIUS profiles
-and WAN inventory are available through their Integration reference commands.
-Use `--network native` for the native network or a UUID for a specific network.
+NAT needs Session HTTP. `--name` and `--description` set the same label, so pass
+one. `--interface-id` ties a rule to a network: the WAN a forward comes in on, or
+the one masqueraded traffic leaves by. Without it the rule names no interface.
+It takes the network's name (`Internet 1`) or the ID another rule on that WAN
+shows. `wans list` prints a different kind of ID, meant for `--ipv6-wan`. This
+lists every name and ID, and the WANs are those whose `purpose` is `wan`. Keep the
+filter: the raw records hold VPN keys. A forward does not prove the traffic is
+admitted: look for a firewall policy that allows it, and check the reverse zone
+pair, where a block with empty `connection_states` also matches the replies.
 
-Firewall policy patch changes logging or flow reporting without the full
-update path. The controller's PATCH has no `enabled` field, so
-`patch --enabled true|false` fetches the policy and writes it back whole with
-only that changed, which system-defined policies refuse. The
-`--report-flow true|false` flag also works for create and update. New allow policies and block-to-allow updates do not create a mirrored return policy unless
-`--allow-return-traffic true` is explicit.
-Reorder reads two lists for a source/destination zone pair:
-`beforeSystemDefined` and `afterSystemDefined`. A set replaces only the
-before-system list unless `--after-system` selects the other list. Naming an
-ID from the opposite list moves it across the system-rule boundary. Never
-combine both lists into one set; preserve both for rollback. ACL reorder
-also supports get/set, without
-firewall zone-pair arguments.
-
-Preview `acl create` or `acl update` with `--dry-run -o json`. Check
-`after` against the intended scope. An omitted endpoint on create permits
-any address on that side to match. Use network UUIDs or IPv4 addresses
-and CIDRs for IPv4 selectors. Firewall zone IDs are invalid. Port flags
-take comma-separated integers and preserve existing address selectors
-on update. Protocols are TCP and UDP. MAC rules require `--network` and
-accept `--source-mac` and `--destination-mac`. Use `--device` to restrict
-enforcement. Files use Network fields such as `type` (`IPV4` or `MAC`),
-`sourceFilter`, `destinationFilter`, `networkIdFilter` and `protocolFilter`.
-An explicit `PORTS` endpoint replaces the address selector. Verify applied
-scope with `acl get <ID> -o json`.
-
-Firewall zone network lists require Integration network UUIDs, not names.
-
-Firewall groups use Session HTTP. Group records have Session IDs and
-`external_id` UUIDs; policies reference the latter. Policy source/destination
-port-group and address-group flags resolve group names to those UUIDs.
-File payloads also support shorthand filter fields. Name resolution for
-Session groups needs Session access even when the policy uses Integration.
-
-NAT uses Session v2 HTTP, including in Session-only auth. Update fetches the
-existing rule and merges changed fields. The mutually exclusive name and
-description flags both set the display description. Masquerade uses the
-outgoing interface address; destination NAT forwards to a translated address
-and port. Read back the resulting rule to verify interface and match scope.
-
-DNS record types on the CLI are lowercase (`a`, `aaaa`, `cname`, `mx`, `txt`,
-`srv`, `forward`), even though API tokens differ. TTL accepts 0 through 86400.
-For SRV creation, use `--from-file` to supply the required service,
-protocol, port, and weight. DNS and traffic-list updates also require a file.
-Traffic-list create accepts ports, IPv4, or IPv6 lists.
-
-Hotspot create generates one or more vouchers with shared duration, guest,
-data, and rate limits. Hotspot has no file payload flag. Purge deletes
-vouchers matching a server-side filter after confirmation; inspect the
-intended scope before authorizing it.
-
-## Events, statistics, and system operations
-
-Event watching requires password-based Session or Hybrid auth for its
-WebSocket. A UniFi OS API key suffices for event listing, not the WebSocket.
-Watch filters accept category names case-insensitively: Device, Client,
-Network, System, Admin, Firewall, Vpn, Unknown. Event-name globs do not work.
-
-Statistics require Session HTTP. Device/client queries take comma-separated
-`--macs`, not positional MACs. Intervals are `5m`, `hourly`, `daily`, or
-`monthly`. All report start/end flags accept RFC 3339 or Unix-second timestamps;
-device/client queries honor the same bounds.
-Network 11 selects its modern statistics engine automatically. Native bucket
-sizes are 5 minutes, 1 hour, 8 hours (`daily`), and 1 month. JSON rows carry
-actual `duration` in milliseconds and preserve fractional measurements.
-Without explicit bounds, the corresponding windows are 12 hours, 7 days,
-30 days, and 365 days. Missing measurements remain absent.
-
-DPI statistics group by app or category. DPI apps/categories are Integration reference data, while DPI
-status/enable/disable use Session HTTP.
-
-System info uses Integration when available and falls back to Session.
-System health requires Session, so it is not a cloud connectivity probe.
-Backups, reboot, and poweroff also use Session. Backup download accepts a
-file path or an existing directory (create the directory first). Admin
-revoke/update take a positional admin ID; fetch it with
-admin list. Site creation takes a display name with `--name` (`--description`
-is an alias); the controller assigns its internal reference.
-
-## VPN and settings
-
-VPN servers/tunnels are Integration inventories with get commands for detail.
-VPN status and health provide Session-backed monitoring. Manual site-to-site,
-remote-access server, and client profile CRUD use Session network records.
-Their payloads are different from Integration inventory records.
-
-VPN connection inventory and restart use Session v2. WireGuard peer writes
-and get require a parent remote-access server ID; peer list can omit it to
-list peers across servers. Peer subnets reports consumed subnets. Magic
-site-to-site inventory
-is read-only. Remote-access helpers suggest an OpenVPN port and download
-configuration files; treat downloaded VPN files as sensitive.
-
-VPN get/create output redacts sensitive fields and places controller details
-under `fields`. A redacted record is not a complete update payload. VPN
-settings patch accepts raw settings or the get wrapper (the inner `fields`
-object is sent). Supply required secret material explicitly when updating.
-
-Site settings use Session HTTP. Settings set reads the section, merges the
-patch, and writes the section back. Positional values parse as bool, number,
-null, or string; `--data` accepts a JSON object instead. Metadata is removed
-before
-writing. Exports always emit JSON, regardless of the global output format.
-
-Settings hide `x_` credential fields by default. Use `--with-secrets` only
-when needed. Omitted object credentials are preserved during updates, but
-arrays containing stored credentials need special care: a stripped array
-update is refused. Use a secret-inclusive export or explicitly authorize
-removal with `--allow-secret-removal`. An array containing credentials is
-taken as written, including changes to order and membership.
-
-## Raw API and cloud
-
-Raw API requires Session HTTP and is unavailable through cloud connector auth.
-Paths are appended to the controller's platform prefix (`/proxy/network` on
-UniFi OS), without automatic site substitution. Include the complete route:
-
-```text
-api/s/<site>/stat/device
-api/s/<site>/cmd/stamgr
-v2/api/site/<site>/traffic-flow-latest-statistics
-integration/v1/sites/<site-uuid>/clients
+```bash
+unifly api api/s/SITE/rest/networkconf | jq '.data[] | {_id, name, purpose}'
 ```
 
-Raw responses retain their API shape, including Session envelopes. Body data
-is JSON for POST/PUT/PATCH. Delete does not require a body. Transport handles
-CSRF; do not construct or cache CSRF tokens yourself.
+In an `acl` rule, an endpoint you omit matches any address. Selectors take
+network UUIDs or IPv4 addresses and CIDRs, never zone IDs, and ports are single
+numbers. MAC rules need `--network`; `--device` limits a rule to switches by UUID.
+ACL files use the controller's names (`sourceFilter`, `networkIdFilter`,
+`protocolFilter`).
 
-Cloud fleet commands use Site Manager directly and need its API key, without
-a host ID. Select a cloud profile or supply a Site Manager key explicitly.
-Saved LAN profile keys are excluded. Cloud switch selects a connector site and updates the active cloud
-profile; it is a configuration write. Regular Integration commands in cloud
-mode need a console host ID (automatically resolved when unambiguous).
-Cloud device host filters can be repeated. ISP query reports partial-success
-warnings when Site Manager returns incomplete results.
+## DNS and traffic lists
 
-## Event history and alarms
+`dns update ID` takes `--enabled true|false`, `--value`, `--domain`, `--ttl`, and
+`--priority`, and leaves the rest of the record alone. A field the record's type
+does not have, such as a TTL on an MX record, is refused. `traffic-lists update`
+takes a file only. An SRV record needs a file, with `service`, `protocol`,
+`port`, `priority`, and `weight`. `--record-type` is lowercase (`a`, `cname`,
+`forward`). A record can exist and be off: check `enabled` when a name does not
+resolve.
 
-`events list --within 168 --limit 500` queries up to 500 events from the last
-week, newest first. Modern controllers use the system log; older controllers
-use the legacy event endpoint. Firewall blocks are hidden unless
-`--include-firewall` is set. Intrusion-prevention events remain visible.
-The limit counts visible events across controller pages.
+## Hotspot and guests
 
-`alarms list` reads dashboard alert groups on modern controllers. These are
-separate from event history: an empty alarm list does not mean there are no
-security events. `alarms archive <ID>` marks the entire selected group as read,
-including its aggregated occurrences. `archive-all` acknowledges all groups.
-Neither operation deletes event history. Older controllers use legacy alarms.
+`hotspot list` shows vouchers; `hotspot guests` manages guest authorizations and
+needs Network 11.1.61. The two use different IDs. `hotspot create` prints working
+codes at once. `--minutes` counts from the first guest's sign-in and later guests
+share that end time; `--guest-limit 1` makes a code single-use, and without it
+any number of guests can use one. `hotspot purge` and
+`guests end-matching` send their filter to the controller, which has its own
+filter language. Try the same filter on `hotspot guests list --filter` before an
+`end-matching`. Issued guest passwords go to the OS keyring; do not fetch them
+through `api` or put them in a report.
+
+## Events, alarms, and stats
+
+`events list` hides firewall blocks unless you pass `--include-firewall`.
+`--limit` counts visible events, newest first, so a long window with the default
+of 100 loses its oldest events: raise both together. An empty list does not prove
+that nothing happened.
+
+`events watch` prints one JSON object per line until interrupted. `--types` takes
+categories (`device`, `client`, `network`, `system`, `admin`, `firewall`, `vpn`,
+`unknown`, in any case); anything else, such as an `EVT_*` name, exits 2.
+
+Alarms are the console's alert groups, separate from event history. `alarms
+archive` marks a whole group read and deletes nothing.
+
+`stats device`, `client`, and `dpi` select targets with `--macs`; `stats site` and
+`gateway` cover everything and do not take it. `--start` and `--end` take RFC 3339
+or Unix seconds. `--interval` sets the bucket and the default window: `5m` covers
+12 hours, `hourly` 7 days, `daily` 30 days in 8-hour buckets on Network 11, and
+`monthly` a year.
+
+`dpi apps` and `dpi categories` are Integration reference data. `dpi status`,
+`enable`, and `disable` need Session; `dpi status -o json` prints
+`{"enabled": true}` or `{"enabled": false}`.
+
+## System, sites, and admins
+
+`system health`, backups, `reboot`, and `poweroff` need Session HTTP.
+`system info` works with either. `system backup create` and `sites create` print
+no record: list afterward to confirm. `sites create` takes a display name and the
+controller picks the internal one. `admin revoke` and `admin update` take the ID
+from `admin list`.
+
+## VPN
+
+`vpn servers` and `vpn tunnels` are read-only Integration inventories that list
+when run bare or with `list`. All other VPN commands need
+Session HTTP and use Session IDs, so an ID from one group does not work in the
+other. Magic site-to-site is read-only.
+
+Output redacts keys to `***REDACTED***` and nests controller fields under
+`fields`. A write that still holds the placeholder is refused and names the field.
+Leave a secret out of an update and unifly sends the live one back, so it stays;
+an empty string removes it. `enabled` stays as it is when left out too. A new
+`vpn_type` drops the old secrets, and a peer's new `public_key` drops its old
+`private_key` but keeps the `preshared_key`, so include what the new one needs
+if the controller needs it. Peer `get` and writes need the server ID; `peers list`
+can omit it. `remote-access download-config` writes credentials to disk.
+
+## Site settings
+
+`settings set KEY FIELD VALUE` merges one field and leaves the rest. `--data`
+takes a JSON object for several. Machine formats drop `x_` credential fields
+unless you pass `--with-secrets`, and an update restores the ones you left out.
+Arrays are the exception: replacing an array that holds credentials is refused
+unless you include them or pass `--allow-secret-removal`. The table view shows a
+credential as `***`, which `settings set` refuses. `settings export` always prints
+JSON.
+
+## Cloud
+
+`cloud` commands read Site Manager with its own API key, never a LAN profile's
+key. `cloud whoami` reports what the key can see and when it expires. A cloud
+profile can also run any Integration command against one console, set by
+`--host-id` or found automatically when there is only one. `cloud switch` saves a
+new default site to the profile; use `--site` for a single command. ISP metrics
+can be partial, with a warning on stderr.
+
+## Release checks
+
+`unifly check-update -o json` asks GitHub and exits 0 whether or not an update
+exists; read `update_available`. `unifly --version` stays offline.
 
 ## Demo fleet
 
-`--demo-fleet` (or `UNIFI_DEMO_FLEET=true`) answers from a synthetic,
-offline network with no controller, credentials, or config file. Only these
-read-only commands work: `system health|info`, `alarms list`, `wans list`,
-`devices list|get|stats|ports|ports-export`, `devices port-set --dry-run`,
-`clients list|get|find|diagnose|roams|wifi`, `networks list|get`,
-`wifi list|get|neighbors|channels`, `firewall audit`, `firewall policies list|get`,
-`firewall zones list|get|refs`, `nat policies list|get`, `acl list|get`,
-`events list`, `stats site|gateway|dpi`, `topology`, and `sites list`.
-Each honors every output format except `devices ports-export`, which always
-writes JSONC, as it does against a real controller. Any other command,
-including `devices port-set` without `--dry-run`, exits 5 with "not available in demo mode"
-before reading config or touching the network. The fleet has
-problems worth diagnosing: an offline AP, an AP with firmware waiting, a
-dark camera port on the core switch, and an unplugged second WAN. Alarms,
-events, WANs, devices, and switch ports agree on them; health shows the
-offline AP as a `wlan` warning. Demo stats rows carry the default
-attributes and ignore `--attrs`.
-`--demo-seed N` selects a different fleet; the same seed reproduces the
-same names, MACs, IPs, and IDs. Timestamps follow the launch time, except
-the `// last-seen` markers of `devices ports-export --with-clients`, which
-carry a fixed 2026-03-18T15:30Z so a seed exports the same bytes on every
-run. The data is fictional, so never present it as the user's network.
-`unifly tui --demo-fleet` runs the dashboard against the same fleet, while
-plain `--demo` sanitizes a real controller's data in the TUI. Controller and
-cloud commands cannot sanitize their output, so in demo mode (`--demo`,
-`UNIFI_DEMO`, or `[demo] enabled = true` in config) without `--demo-fleet`
-they exit 5 before connecting or reading credentials. `config` commands still
-run; turn the file switch off by setting `enabled = false` under `[demo]`.
+`--demo-fleet` (or `UNIFI_DEMO_FLEET=true`) reads no configuration or
+credentials and never opens a connection. It answers reads of devices, clients,
+networks, WiFi, firewall, NAT, ACL, DNS records, vouchers, sites, events,
+alarms, WANs, health, topology, and `stats site|gateway|dpi`, plus `--dry-run`
+for `devices port-set` and `firewall policies create`. The refusal message lists
+the rest. The fleet has faults to find: an offline AP, one waiting for firmware,
+a dark camera port, and an unplugged second WAN.
+
+`--demo-seed N` selects another fleet, and the same seed always gives the same
+names and IDs. Times follow the launch time. `stats` rows ignore `--attrs`.
+`unifly tui --demo-fleet` opens the dashboard on the same data.

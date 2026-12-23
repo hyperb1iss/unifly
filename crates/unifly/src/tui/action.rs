@@ -1,18 +1,23 @@
 //! All possible UI actions. Actions are the sole mechanism for state mutation.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use crossterm::event::KeyEvent;
 use serde_json::Value;
 use unifly_api::model::{
-    AclRule, Alarm, FirewallPolicy, FirewallZone, NatPolicy, PoeMode, PortProfile, WifiBroadcast,
+    AclRule, Alarm, DnsPolicy, FirewallPolicy, FirewallZone, NatPolicy, PoeMode, PortProfile,
+    Voucher, WifiBroadcast,
 };
 use unifly_api::session_models::{ChannelAvailability, RogueAp};
+use unifly_api::store::FailedReads;
 use unifly_api::{
-    Client, CreateNetworkRequest, Device, EntityId, Event, EventHistoryQuery, Network,
-    UpdateNetworkRequest,
+    Client, CreateDnsPolicyRequest, CreateNetworkRequest, CreateVouchersRequest, Device, EntityId,
+    Event, EventHistoryQuery, Network, UpdateNetworkRequest, VpnInventory,
 };
 
+use crate::tui::app::Target;
+use crate::tui::copy::Copyable;
 use crate::tui::screen::ScreenId;
 
 /// Client type filter for the clients screen.
@@ -81,6 +86,40 @@ impl FirewallSubTab {
         Self::AclRules,
         Self::NatPolicies,
     ];
+}
+
+/// Networks screen sub-tab: the networks, then the services they offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NetworksSubTab {
+    #[default]
+    Networks,
+    Dns,
+    Vpn,
+    Vouchers,
+}
+
+impl NetworksSubTab {
+    pub const ALL: [Self; 4] = [Self::Networks, Self::Dns, Self::Vpn, Self::Vouchers];
+}
+
+/// A write to one of the network's services. Each is checked against
+/// what the controller reports afterwards.
+#[derive(Debug, Clone)]
+pub enum ServiceWrite {
+    SetDnsEnabled {
+        id: EntityId,
+        on: bool,
+    },
+    DeleteDns(EntityId),
+    CreateDns(Box<CreateDnsPolicyRequest>),
+    CreateVouchers(Box<CreateVouchersRequest>),
+    DeleteVoucher(EntityId),
+    /// Dial a VPN client connection again. The name is as the screen shows
+    /// it: the store holds no VPNs to look it up in.
+    RestartVpn {
+        id: EntityId,
+        name: String,
+    },
 }
 
 /// WiFi dashboard sub-tab.
@@ -272,37 +311,69 @@ pub enum NotificationLevel {
 /// A toast notification.
 #[derive(Debug, Clone)]
 pub struct Notification {
+    /// The app's own words. A name in them is as the screens show it.
     pub message: String,
+    /// What the controller or the system said, as it came. It can name
+    /// anything, so a redacting session hides more in it.
+    pub cause: Option<String>,
     pub level: NotificationLevel,
 }
 
 impl Notification {
-    pub fn success(msg: impl Into<String>) -> Self {
+    fn new(message: impl Into<String>, level: NotificationLevel) -> Self {
         Self {
-            message: msg.into(),
-            level: NotificationLevel::Success,
+            message: message.into(),
+            cause: None,
+            level,
         }
+    }
+
+    pub fn success(msg: impl Into<String>) -> Self {
+        Self::new(msg, NotificationLevel::Success)
     }
 
     pub fn error(msg: impl Into<String>) -> Self {
-        Self {
-            message: msg.into(),
-            level: NotificationLevel::Error,
-        }
+        Self::new(msg, NotificationLevel::Error)
     }
 
     pub fn info(msg: impl Into<String>) -> Self {
-        Self {
-            message: msg.into(),
-            level: NotificationLevel::Info,
-        }
+        Self::new(msg, NotificationLevel::Info)
     }
 
     pub fn warning(msg: impl Into<String>) -> Self {
+        Self::new(msg, NotificationLevel::Warning)
+    }
+
+    /// An error with nothing to add to what the controller said.
+    pub fn failure(error: impl std::fmt::Display) -> Self {
+        Self::error("").because(error)
+    }
+
+    /// Add what the controller or the system said, after a colon.
+    #[must_use]
+    pub fn because(self, cause: impl std::fmt::Display) -> Self {
         Self {
-            message: msg.into(),
-            level: NotificationLevel::Warning,
+            cause: Some(cause.to_string()),
+            ..self
         }
+    }
+
+    /// Whether it says that something did not go as asked.
+    pub fn failed(&self) -> bool {
+        matches!(
+            self.level,
+            NotificationLevel::Warning | NotificationLevel::Error
+        )
+    }
+
+    /// For a write whose bad news arrives after the session moved to
+    /// another controller. It gives no names: a redacting session masks
+    /// those of the controller it is on now.
+    pub fn left_behind() -> Self {
+        Self::warning(
+            "A change sent before the connection switched may not have gone through. \
+             Check it on that controller.",
+        )
     }
 }
 
@@ -421,7 +492,6 @@ pub enum Action {
     // ── Lifecycle ──────────────────────────────────────────────────
     Quit,
     Tick,
-    Render,
     Invalidate,
     ChartPeak,
     Resize(u16, u16),
@@ -436,11 +506,45 @@ pub enum Action {
     ShowDevice(EntityId),
     /// Switch to the Clients screen with this client's detail open.
     ShowClient(EntityId),
+    /// Switch to the Events screen's Alarms view, on this alarm if given.
+    ShowAlarms(Option<EntityId>),
     /// Inspect a site-scoped MAC without changing the current screen.
     DiagnoseClient(unifly_api::MacAddress),
-    /// Press a key as if it were typed, for a tapped key hint.
+    /// A screen's answer to a tap on a key hint: the App handles the key
+    /// at once, as if it had been typed.
     PressKey(KeyEvent),
     GoBack,
+
+    // ── Jumps ─────────────────────────────────────────────────────
+    /// Open the palette over the active screen, or close it.
+    TogglePalette,
+    /// Pick a theme, previewed on the screen behind the picker.
+    OpenThemePicker,
+    /// Select this network on the Networks screen, with its detail open.
+    ShowNetwork(EntityId),
+    /// Open a DNS record, VPN, or voucher on its sub-tab of the Networks
+    /// screen.
+    ShowService(NetworksSubTab, EntityId),
+    /// Select this SSID on the WiFi screen, with its detail open.
+    ShowSsid(EntityId),
+    /// Select this row of a Firewall sub-tab, with its detail open.
+    ShowFirewallRule(FirewallSubTab, EntityId),
+
+    /// Copy this. It carries the value and not where it was selected,
+    /// because an update can move the selection before it is handled.
+    Copy(Copyable),
+    /// Go to an entry of the jump palette.
+    JumpTo(Target),
+
+    /// Something background work got from a controller, or did to it, and
+    /// which controller that was: they are counted as the session moves
+    /// from one to the next. The app acts on it only while that is the one
+    /// it is connected to. Sent through
+    /// [`Deliveries`](crate::tui::data_bridge::Deliveries).
+    FromController {
+        generation: u64,
+        action: Box<Action>,
+    },
 
     // ── Data Events (from unifly-core streams) ─────────────────────
     DevicesUpdated(Arc<Vec<Arc<Device>>>),
@@ -453,14 +557,19 @@ pub enum Action {
     WifiBroadcastsUpdated(Arc<Vec<Arc<WifiBroadcast>>>),
     EventReceived(Arc<Event>),
     HealthUpdated(Arc<Vec<unifly_api::HealthSummary>>),
+    /// The last refresh could not read site health, so what screens hold
+    /// is from an earlier one.
+    HealthFailed,
     WifiNeighborsUpdated(Arc<Vec<RogueAp>>),
     WifiChannelsUpdated(Arc<Vec<ChannelAvailability>>),
     WifiClientDetailLoaded {
-        ip: String,
+        id: EntityId,
+        /// The address it was looked up by, as the screens show it.
+        address: IpAddr,
         data: Arc<Value>,
     },
     WifiClientDetailFailed {
-        ip: String,
+        id: EntityId,
         error: String,
     },
     WifiRoamHistoryLoaded {
@@ -516,7 +625,7 @@ pub enum Action {
     RequestForgetClient(EntityId),
     RequestWifiNeighbors(Option<i64>),
     RequestWifiChannels,
-    RequestWifiClientDetail(String),
+    RequestWifiClientDetail(EntityId),
     RequestWifiRoamHistory {
         mac: String,
         limit: Option<u32>,
@@ -528,8 +637,6 @@ pub enum Action {
     OpenPrompt(PromptRequest),
     /// The prompt's answer, delivered to the active screen.
     PromptSubmitted(String),
-    ConfirmYes,
-    ConfirmNo,
 
     // ── Search ────────────────────────────────────────────────────
     OpenSearch,
@@ -562,6 +669,9 @@ pub enum Action {
     OpFinished {
         progress: Option<u64>,
         notification: Notification,
+        /// Whether it was sent to change something. Only then is its
+        /// failure news once the session is on another controller.
+        write: bool,
     },
 
     // ── Stats ─────────────────────────────────────────────────────
@@ -613,17 +723,26 @@ pub enum Action {
         switch: RuleSwitch,
         on: bool,
     },
+    // ── services ──────────────────────────────────────────────────
+    NetworksSubTab(NetworksSubTab),
+    DnsPoliciesUpdated(Arc<Vec<Arc<DnsPolicy>>>),
+    VouchersUpdated(Arc<Vec<Arc<Voucher>>>),
+    /// Which of the two could not be read last time, so what screens hold
+    /// of it is old, or missing.
+    ServiceReads(FailedReads),
+    ServiceWrite(ServiceWrite),
+    /// The open create form's request is back: the new entry to select
+    /// once the list shows it, or why nothing was created.
+    ServiceCreated(Result<Option<EntityId>, String>),
+    /// Read the site's VPNs and their state.
+    RequestVpn,
+    VpnFetched(Result<Arc<VpnInventory>, String>),
+
     // ── WiFi ──────────────────────────────────────────────────────
     /// The neighbor scan could not be read; the WiFi screen shows why.
     WifiNeighborsFailed(String),
     /// The regulatory channel list could not be read.
     WifiChannelsFailed(String),
-    /// What a WiFi fetch brought back, tagged with the controller it asked:
-    /// an answer that outlived its controller is dropped.
-    WifiAnswer {
-        generation: u64,
-        answer: Box<Action>,
-    },
     /// Read one SSID in full: the controller's list leaves most of its
     /// settings out.
     RequestWifiBroadcastDetail(EntityId),
@@ -700,14 +819,6 @@ pub enum Action {
         period: StatsPeriod,
         message: String,
     },
-    /// What a monitor fetch came back with, and the controller generation
-    /// it was asked under. It is acted on only while that controller is
-    /// still the one connected, so a result that outlives a profile switch
-    /// cannot land in the next controller's screens.
-    MonitorFetched {
-        generation: u64,
-        result: Box<Action>,
-    },
     /// Load a stats period again because the user asked: nothing cached
     /// stands in for a fresh read.
     ReloadStats(StatsPeriod),
@@ -778,4 +889,45 @@ pub enum Action {
     SetupNewProfile(String),
     /// Leave a setup wizard that was opened from a running session.
     SetupCancelled,
+}
+
+impl Action {
+    /// Whether this came without the user: an answer to work in the
+    /// background, or a tick. It waits for the next frame, so that nothing
+    /// changes under a key but what the user did since the last one.
+    pub(super) fn is_arrival(&self) -> bool {
+        matches!(
+            self,
+            Self::FromController { .. }
+                | Self::SetupProbeFinished { .. }
+                | Self::SetupSaveFinished { .. }
+                | Self::SetupKeyringChecked { .. }
+                | Self::Tick
+        )
+    }
+
+    /// Whether this says that a write did not go as asked.
+    pub(super) fn is_failed_write(&self) -> bool {
+        match self {
+            Self::ServiceCreated(result) => result.is_err(),
+            Self::NetworkEditResult(result) => result.is_err(),
+            Self::OpFinished {
+                notification,
+                write: true,
+                ..
+            } => notification.failed(),
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Action {
+    /// The action itself, without the mark of the controller it is from.
+    pub(super) fn inner(&self) -> &Self {
+        match self {
+            Self::FromController { action, .. } => action,
+            other => other,
+        }
+    }
 }

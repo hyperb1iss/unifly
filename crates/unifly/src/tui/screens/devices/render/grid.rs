@@ -4,7 +4,7 @@
 use std::net::Ipv6Addr;
 
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Rect};
+use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -12,6 +12,7 @@ use ratatui::widgets::Paragraph;
 use unifly_api::model::{Ipv6Scope, ipv6_in_scope};
 
 use crate::tui::theme;
+pub use crate::tui::widgets::wrap::truncate;
 
 /// Narrowest column the grid lays fields out in.
 const MIN_COLUMN: usize = 34;
@@ -91,38 +92,6 @@ pub fn width_of(text: &str) -> usize {
     Span::raw(text).width()
 }
 
-/// `text` cut to `width` columns, closing a cut with an ellipsis.
-pub fn truncate(text: &str, width: usize) -> String {
-    if width_of(text) <= width {
-        return text.to_owned();
-    }
-    let mut kept = String::new();
-    let mut used = 1;
-    for ch in text.chars() {
-        used += width_of(ch.encode_utf8(&mut [0; 4]));
-        if used > width {
-            break;
-        }
-        kept.push(ch);
-    }
-    if width > 0 {
-        kept.push('\u{2026}');
-    }
-    kept
-}
-
-/// `text` cut to the width the table planner gave column `column`, less
-/// `reserved` cells for a marker drawn after it, so a name that does not
-/// fit ends in an ellipsis instead of mid-word.
-pub fn clipped(widths: &[Constraint], column: usize, text: String, reserved: usize) -> String {
-    match widths.get(column) {
-        Some(Constraint::Length(width)) => {
-            truncate(&text, usize::from(*width).saturating_sub(reserved))
-        }
-        _ => text,
-    }
-}
-
 /// The grid's lines for an area `width` by `height`: fields run down the
 /// first column and on into the next, in as few columns as hold them all,
 /// with labels padded to one width so the values line up.
@@ -195,33 +164,6 @@ fn cell(field: &Field, label_width: usize, column_width: usize) -> Vec<Span<'sta
     spans.push(Span::styled(value, Style::default().fg(field.color)));
     spans.push(Span::raw(" ".repeat(pad)));
     spans
-}
-
-/// Screen height below which an open detail takes the whole screen: the
-/// pane needs its tabs and a few lines more than the table needs two rows.
-const SHARE_FROM: u16 = 12;
-
-/// Rows the table keeps above an open detail in a screen `height` rows
-/// tall: a third, between four and twelve, or none on a very short screen.
-pub fn list_rows_beside_detail(height: u16) -> u16 {
-    if height < SHARE_FROM {
-        0
-    } else {
-        (height / 3).clamp(4, 12)
-    }
-}
-
-/// Rows the table keeps above a detail that wants `detail` rows, borders
-/// included, in a screen `height` rows tall. The detail takes what it
-/// needs and no more, so the list stays in view; the table still keeps
-/// its share when the detail would take everything.
-pub fn list_rows_above_detail(height: u16, detail: u16) -> u16 {
-    let floor = list_rows_beside_detail(height);
-    if floor == 0 {
-        0
-    } else {
-        height.saturating_sub(detail).max(floor)
-    }
 }
 
 /// Draw one muted line in the middle of `area`: the empty, loading, and
@@ -321,13 +263,5 @@ mod tests {
             assert_eq!(usize::from(rows_within(15, 76, height)), drawn, "{height}");
         }
         assert_eq!(rows_within(15, 76, 11), 8);
-    }
-
-    #[test]
-    fn a_cut_value_ends_in_an_ellipsis_and_fits_its_column() {
-        assert_eq!(truncate("dailies-review-station", 10), "dailies-r\u{2026}");
-        assert_eq!(truncate("short", 10), "short");
-        // Wide glyphs count by the cells they take.
-        assert!(width_of(&truncate("渲染渲染渲染渲染", 7)) <= 7);
     }
 }

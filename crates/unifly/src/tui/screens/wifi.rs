@@ -1,5 +1,4 @@
 mod channels;
-mod client_index;
 mod fetch;
 mod input;
 mod keys;
@@ -8,11 +7,13 @@ mod roam;
 mod ssid_detail;
 mod ssids;
 mod state;
+mod stations;
 #[cfg(test)]
 mod tests;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -30,7 +31,8 @@ use unifly_api::{Client, Device, EntityId, MacAddress};
 
 use crate::tui::action::{Access, Action, WifiBand, WifiSortField, WifiSubTab};
 use crate::tui::component::Component;
-use crate::tui::table::TableScroll;
+use crate::tui::copy::Copyable;
+use crate::tui::table::{Rows, TableScroll};
 use crate::tui::widgets::click::{Click, Hint, HitMap};
 
 /// What the Overview draws beside the AP table. One panel at a time, so
@@ -59,9 +61,12 @@ struct RoamTarget {
     label: String,
 }
 
-/// The WiFi detail on hand, and whose it is.
+/// The WiFi detail on hand, and whose it is. By ID, since an address goes
+/// to another client once its lease runs out, and by the address it was
+/// looked up by, since the controller has none for the client without it.
 struct ClientDetail {
-    ip: String,
+    id: EntityId,
+    address: IpAddr,
     data: Arc<Value>,
     loaded_at: Instant,
 }
@@ -79,8 +84,16 @@ struct Failure {
     error: String,
 }
 
+/// Whether the user has had this screen in front of them yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Visit {
+    Unseen,
+    Seen,
+}
+
 pub struct WifiScreen {
     focused: bool,
+    visit: Visit,
     action_tx: Option<UnboundedSender<Action>>,
     /// What the controller can reach; `None` until it has connected.
     access: Option<Access>,
@@ -93,7 +106,12 @@ pub struct WifiScreen {
     network_names: HashMap<EntityId, String>,
     /// AP names by MAC, for the client and neighbor tables.
     ap_names: HashMap<MacAddress, String>,
-    ap_clients: client_index::ApClients,
+    stations: stations::Stations,
+    /// The rows of the two tables that get long, filtered and sorted when
+    /// something they depend on changes: see `prepare_rows`.
+    client_rows: Rows<Arc<Client>>,
+    /// Positions in `neighbors`.
+    neighbor_rows: Rows<usize>,
     ap_table_state: TableState,
     client_table_state: TableState,
     ssid_table_state: TableState,
@@ -127,8 +145,8 @@ pub struct WifiScreen {
     channels: Arc<Vec<ChannelAvailability>>,
     channels_error: Option<String>,
     client_detail: Option<ClientDetail>,
-    client_detail_pending_ip: Option<String>,
-    /// Failed detail fetches by client IP.
+    client_detail_pending: Option<EntityId>,
+    /// Failed detail fetches by client ID.
     client_detail_failures: HashMap<String, Failure>,
     /// When the client cursor last moved, so a scroll through the list
     /// fetches only the detail it settles on.
@@ -180,6 +198,12 @@ impl Component for WifiScreen {
     }
 
     fn set_focused(&mut self, focused: bool) {
+        // Rows sort by health once clients arrive, so a cursor set before
+        // anyone saw the list can sit partway down it.
+        if focused && self.visit == Visit::Unseen {
+            self.visit = Visit::Seen;
+            self.select_top_rows();
+        }
         self.focused = focused;
         if focused {
             self.mark_refresh_due();
@@ -191,6 +215,10 @@ impl Component for WifiScreen {
 
     fn search_query(&self) -> Option<&str> {
         self.active_query()
+    }
+
+    fn copyable(&self) -> Vec<Copyable> {
+        self.copyable_row()
     }
 
     fn help(&self) -> Vec<(&'static str, &'static str)> {

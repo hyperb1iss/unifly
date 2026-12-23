@@ -102,7 +102,7 @@ fn draw_grid(pixmap: &mut Pixmap, scene: &ChartScene<'_>, frame: Frame) {
         builder.line_to(frame.right_edge(), row);
     }
     if let Some(path) = builder.finish() {
-        stroke_path(pixmap, &path, Color::DarkGray, GRID_ALPHA, 1.0);
+        stroke_path(pixmap, &path, scene.grid.color, GRID_ALPHA, 1.0);
     }
 
     let baseline = frame.y_px(0.0);
@@ -110,7 +110,7 @@ fn draw_grid(pixmap: &mut Pixmap, scene: &ChartScene<'_>, frame: Frame) {
     builder.move_to(0.0, baseline);
     builder.line_to(frame.right_edge(), baseline);
     if let Some(path) = builder.finish() {
-        stroke_path(pixmap, &path, Color::Gray, BASELINE_ALPHA, 1.0);
+        stroke_path(pixmap, &path, scene.grid.color, BASELINE_ALPHA, 1.0);
     }
 }
 
@@ -279,10 +279,11 @@ mod tests {
     use ratatui::style::Color;
 
     use super::*;
+    use crate::tui::widgets::hyperchart::TEST_GRID;
     use crate::tui::widgets::hyperchart::model::{
         Baseline, FillStyle, SeriesData, SeriesDirection, XAxis,
     };
-    use crate::tui::widgets::hyperchart::scene::{Annotation, GridSpec};
+    use crate::tui::widgets::hyperchart::scene::Annotation;
 
     fn scene(series: Vec<SceneSeries<'_>>, y_max: f64, x_max: f64) -> ChartScene<'_> {
         ChartScene {
@@ -295,7 +296,7 @@ mod tests {
             },
             baseline: Baseline::Zero { y_max },
             series,
-            grid: GridSpec { tick_count: 4 },
+            grid: TEST_GRID,
             annotations: Vec::new(),
         }
     }

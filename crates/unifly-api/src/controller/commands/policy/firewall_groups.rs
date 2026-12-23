@@ -4,7 +4,7 @@ use crate::command::{Command, CommandResult};
 use crate::core_error::CoreError;
 use crate::model::FirewallGroupType;
 
-use super::super::{CommandContext, require_session};
+use super::super::{CommandContext, accepted, require_session};
 
 pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandResult, CoreError> {
     let session = ctx.session.as_ref();
@@ -25,9 +25,10 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
                 "group_members": req.group_members,
             });
 
-            let created = session.create_firewall_group(&body).await?;
+            let created = accepted(session.create_firewall_group(&body).await)?;
             Ok(created
-                .first()
+                .as_ref()
+                .and_then(|created| created.first())
                 .and_then(crate::convert::firewall_group_from_session)
                 .map_or(CommandResult::Ok, CommandResult::FirewallGroup))
         }

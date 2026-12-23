@@ -1,36 +1,65 @@
-//! Async Rust client and reactive data layer for UniFi controller APIs.
+//! Async Rust client, reactive data layer, and domain model for UniFi
+//! controller APIs.
 //!
-//! This crate provides both the HTTP transport layer and the domain model
-//! for communicating with UniFi Network controllers.
+//! Start with [`Controller`]: it logs in, merges the controller's two local
+//! APIs into one model, keeps it fresh in the background, and routes writes.
+//! Use the clients under it for direct access to single endpoints.
+//!
+//! ```no_run
+//! use secrecy::SecretString;
+//! use unifly_api::{AuthCredentials, Controller, ControllerConfig, TlsVerification};
+//!
+//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+//! let controller = Controller::new(ControllerConfig {
+//!     url: "https://192.168.1.1".parse()?,
+//!     auth: AuthCredentials::ApiKey(SecretString::from("your-api-key")),
+//!     tls: TlsVerification::DangerAcceptInvalid,
+//!     ..Default::default()
+//! });
+//! controller.connect().await?;
+//! println!("{} devices", controller.devices_snapshot().len());
+//! controller.disconnect().await;
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! ## Transport layer
 //!
-//! - **Integration API** ([`IntegrationClient`]) — RESTful OpenAPI-based interface
-//!   authenticated via `X-API-KEY` header. Primary surface for CRUD operations on
-//!   devices, clients, networks, firewall rules, and other managed entities.
+//! - **Integration API** ([`IntegrationClient`]): the documented REST interface,
+//!   authenticated with an `X-API-KEY` header. Primary surface for reading and
+//!   writing devices, clients, networks, WiFi, firewall rules, and other managed
+//!   entities.
 //!
-//! - **Session API** ([`SessionClient`]) — UniFi's internal `/api/` and `/v2/api/`
+//! - **Session API** ([`SessionClient`]): UniFi's internal `/api/` and `/v2/api/`
 //!   surface, authenticated by session cookie + CSRF (username/password login) or
-//!   by Integration `X-API-KEY` on UniFi OS. Covers data not yet exposed by the
-//!   Integration API: events, traffic stats, admin users, DPI data, system info,
-//!   and real-time WebSocket events (WebSocket still requires the cookie session).
+//!   by the API key on UniFi OS. Covers what the Integration API does not:
+//!   events, statistics, admin users, DPI data, NAT, switch ports, site settings,
+//!   and real-time WebSocket events (the WebSocket always needs the cookie).
 //!
-//! Both clients share a common [`TransportConfig`] for reqwest-based HTTP transport
-//! with configurable TLS ([`TlsMode`]: system CA, custom PEM, or danger-accept for
-//! self-signed controllers) and timeout settings.
+//! - **Site Manager API** ([`SiteManagerClient`]): Ubiquiti's cloud API for every
+//!   console on an account.
+//!
+//! The clients share a [`TransportConfig`] with a timeout and a [`TlsMode`]:
+//! system CA, custom PEM, or accept-any for self-signed controllers. **The
+//! default accepts any certificate**; choose [`TlsMode::System`] or
+//! [`TlsMode::CustomCa`] when the controller has one you can verify.
 //!
 //! ## Domain layer
 //!
-//! - **[`Controller`]** — Central facade managing the full lifecycle: authentication,
-//!   background refresh, and command routing.
+//! - [`Controller`]: connection lifecycle, background refresh, and command routing.
 //!
-//! - **[`DataStore`]** — Lock-free reactive storage built on `DashMap` + `watch` channels.
+//! - [`DataStore`]: reactive storage built on `DashMap` and `watch` channels.
 //!
-//! - **[`EntityStream<T>`]** — Subscription handle for TUI reactive rendering.
+//! - [`EntityStream`]: a subscription to one collection, with the current
+//!   snapshot and a wait for the next change.
 //!
-//! - **Domain model** ([`model`]) — Canonical types (`Device`, `Client`, `Network`,
-//!   `FirewallPolicy`, `Event`, etc.) with [`EntityId`] supporting both UUID and
-//!   string-based identifiers.
+//! - [`model`]: canonical types (`Device`, `Client`, `Network`, `FirewallPolicy`,
+//!   `Event`, and more). [`EntityId`] holds either API's identifier.
+//!
+//! ## Features
+//!
+//! - `demo` (off by default): `Controller::demo`, a synthetic offline fleet for
+//!   tests and examples.
 
 // ── Transport layer ──────────────────────────────────────────────
 pub mod auth;
@@ -41,7 +70,7 @@ pub mod site_manager;
 pub mod transport;
 pub mod websocket;
 
-// ── Domain layer (merged from unifly-core) ───────────────────────
+// ── Domain layer ─────────────────────────────────────────────────
 pub mod command;
 pub mod config;
 pub mod controller;
@@ -85,5 +114,5 @@ pub use model::{
     MagicSiteToSiteVpnConfig, NatPolicy, NatType, Network, PoeMode, PortMode, PortProfile,
     PortSpeedSetting, PortState, RadiusProfile, RemoteAccessVpnServer, Site, SiteToSiteVpn,
     StpState, SysInfo, SystemInfo, TrafficMatchingList, UplinkMedium, VpnClientConnection,
-    VpnClientProfile, VpnServer, VpnSetting, VpnTunnel, WanInterface, WireGuardPeer,
+    VpnClientProfile, VpnInventory, VpnServer, VpnSetting, VpnTunnel, WanInterface, WireGuardPeer,
 };

@@ -44,7 +44,7 @@ pub(super) async fn handle(
                 |client| client_row(client, &painter),
                 |client| client.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -67,7 +67,7 @@ pub(super) async fn handle(
                 |client| client_row(client, &painter),
                 |client| client.id.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -76,7 +76,7 @@ pub(super) async fn handle(
             let out = output::render_single(&global.output, &client, detail, |client| {
                 client.id.to_string()
             });
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -89,7 +89,7 @@ pub(super) async fn handle(
                 |report| report.lines().join("\n"),
                 |report| report.mac.to_string(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -108,7 +108,7 @@ pub(super) async fn handle(
                         .map_or_else(|| "-".into(), |timestamp| timestamp.to_string())
                 },
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -121,7 +121,7 @@ pub(super) async fn handle(
                 |value| wifi_experience_detail(value, &painter),
                 |_| ip.clone(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 
@@ -231,7 +231,7 @@ pub(super) async fn handle(
                 |res| reservation_row(res, &painter),
                 |res| res.mac.clone(),
             );
-            output::print_output(&out, global.quiet);
+            output::print_output(&out, global.quiet)?;
             Ok(())
         }
 

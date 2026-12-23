@@ -1,24 +1,19 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use jiff::Timestamp;
+
 use crate::tui::action::Action;
 use crate::tui::widgets::hyperchart::axis;
 use unifly_api::DeviceType;
 
+use super::attention::Alarms;
+use super::standing;
+use super::subsystems::Health;
 use super::{
-    BANDWIDTH_SCALE_PERCENTILE, BANDWIDTH_SCALE_WINDOW_SAMPLES, BANDWIDTH_TICK_COUNT,
-    BandwidthSample, DashboardScreen, LIVE_CHART_SAMPLE_INTERVAL, LIVE_CHART_WINDOW_SAMPLES,
+    BANDWIDTH_TICK_COUNT, DashboardScreen, LIVE_CHART_SAMPLE_INTERVAL, LIVE_CHART_WINDOW_SAMPLES,
     MIN_BANDWIDTH_SCALE,
 };
-
-/// Arrivals closer together than this are one refresh reporting twice.
-const SAME_REFRESH: Duration = Duration::from_millis(500);
-/// How long a rate stays live before two refreshes have set the pace.
-const STALE_DEFAULT: Duration = Duration::from_secs(45);
-/// A rate is live for at least this long, however fast refreshes come.
-const STALE_FLOOR: Duration = Duration::from_secs(15);
-/// A rate is stale after this long, however slowly refreshes come.
-const STALE_CEILING: Duration = Duration::from_mins(3);
 
 impl DashboardScreen {
     /// Format the data age as a human-readable string for the title bar.
@@ -81,66 +76,25 @@ impl DashboardScreen {
         self.peak_tx.max(self.peak_rx) > previous_peak
     }
 
-    pub(super) fn bandwidth_scale_reference(series: &[(f64, f64)]) -> f64 {
-        let mut values: Vec<f64> = series
-            .iter()
-            .rev()
-            .take(BANDWIDTH_SCALE_WINDOW_SAMPLES)
-            .map(|&(_, value)| value)
-            .filter(|value| *value > 0.0)
-            .collect();
-
-        if values.is_empty() {
-            return 0.0;
-        }
-
-        values.sort_by(f64::total_cmp);
-        let percentile_index =
-            ((values.len().saturating_sub(1)) * BANDWIDTH_SCALE_PERCENTILE) / 100;
-        let percentile_value = values[percentile_index];
-        let current_value = series.last().map_or(0.0, |&(_, value)| value);
-
-        percentile_value.max(current_value)
+    /// The pulse for a rate that just arrived and tops the ones before it.
+    fn pulse_on_new_peak(&mut self) -> Option<Action> {
+        let (tx_bps, rx_bps) = self.wan_rate.latest()?;
+        let peak = self.update_peaks(tx_bps, rx_bps);
+        (peak && self.focused).then_some(Action::ChartPeak)
     }
 
-    pub(super) fn current_bandwidth(&self) -> Option<(u64, u64)> {
-        match (self.device_bandwidth, self.health_bandwidth) {
-            (Some(device), Some(health)) => {
-                if health.captured_at >= device.captured_at {
-                    Some((health.tx_bps, health.rx_bps))
-                } else {
-                    Some((device.tx_bps, device.rx_bps))
-                }
-            }
-            (Some(device), None) => Some((device.tx_bps, device.rx_bps)),
-            (None, Some(health)) => Some((health.tx_bps, health.rx_bps)),
-            (None, None) => None,
-        }
+    /// What the axis has to reach: the highest sample on screen, however
+    /// short the burst, so that no part of the curve is cut off.
+    fn bandwidth_scale_reference(series: &[(f64, f64)]) -> f64 {
+        series.iter().map(|&(_, value)| value).fold(0.0, f64::max)
     }
 
-    /// Record that a WAN rate arrived at `now`. Two sources report in the
-    /// same refresh, so arrivals a moment apart count as one.
-    fn note_bandwidth(&mut self, now: Instant) {
-        if let Some(seen) = self.bandwidth_seen_at {
-            let gap = now.duration_since(seen);
-            if gap >= SAME_REFRESH {
-                self.bandwidth_gap = Some(gap);
-            }
+    /// How long ago the WAN rate was last measured, when there is none now.
+    pub(super) fn bandwidth_missing_for(&self, now: Instant) -> Option<Duration> {
+        if self.live_bandwidth(now).is_some() {
+            return None;
         }
-        self.bandwidth_seen_at = Some(now);
-    }
-
-    /// How long ago the WAN rate last arrived, once that is long enough
-    /// that it no longer describes the link: three refreshes at the pace
-    /// they have been arriving, or at once when the controller is gone.
-    /// One failed refresh is neither: the rate it would have brought is
-    /// simply late, and the age limit catches it if more follow.
-    pub(super) fn bandwidth_stale_for(&self, now: Instant) -> Option<Duration> {
-        let age = now.duration_since(self.bandwidth_seen_at?);
-        let limit = self.bandwidth_gap.map_or(STALE_DEFAULT, |gap| {
-            (gap * 3).clamp(STALE_FLOOR, STALE_CEILING)
-        });
-        (!self.link.reachable() || age > limit).then_some(age)
+        self.wan_rate.age(now)
     }
 
     /// What the chart's title says in place of a stale rate: that the
@@ -158,19 +112,18 @@ impl DashboardScreen {
         }
     }
 
-    /// The WAN rate right now, or `None` when the last one is stale.
+    /// The WAN rate right now. One that stopped updating is not, and none
+    /// is once the controller is gone.
     pub(super) fn live_bandwidth(&self, now: Instant) -> Option<(u64, u64)> {
-        if self.bandwidth_stale_for(now).is_some() {
-            return None;
-        }
-        self.current_bandwidth()
+        self.wan_rate.live(now).filter(|_| self.link.reachable())
     }
 
     #[allow(clippy::cast_precision_loss, clippy::as_conversions)]
     pub(super) fn sample_bandwidth_if_due(&mut self, now: Instant) -> Option<bool> {
-        if self.last_chart_sample_at.is_some_and(|last_sample_at| {
-            now.duration_since(last_sample_at) < LIVE_CHART_SAMPLE_INTERVAL
-        }) {
+        let due = self
+            .last_chart_sample_at
+            .map_or(now, |last| last + LIVE_CHART_SAMPLE_INTERVAL);
+        if now < due {
             return None;
         }
 
@@ -187,93 +140,96 @@ impl DashboardScreen {
             self.bandwidth_rx.clear();
         }
         let peak_changed = self.push_bandwidth_sample(tx_bps, rx_bps);
-        self.last_chart_sample_at = Some(now);
+        // Kept to a schedule. Counted from the tick that took it, a sample
+        // whose tick came a moment early waits for the next, and the
+        // chart's seconds stretch.
+        let on_time = now.duration_since(due) < LIVE_CHART_SAMPLE_INTERVAL;
+        self.last_chart_sample_at = Some(if on_time { due } else { now });
         Some(peak_changed)
     }
 
-    /// Right edge of the chart's x-range at `now`: the last sample index plus
-    /// the fraction of the sample interval that has elapsed since it, so the
-    /// plot scrolls continuously between samples instead of stepping.
-    pub(super) fn chart_x_max(&self, now: Instant) -> f64 {
-        let fraction = self.last_chart_sample_at.map_or(0.0, |last| {
-            now.duration_since(last).as_secs_f64() / LIVE_CHART_SAMPLE_INTERVAL.as_secs_f64()
-        });
-        self.sample_counter.max(0.0) + fraction.clamp(0.0, 1.0)
-    }
-
-    /// Copy of a series with its last real value held flat out to `x_max`,
-    /// so the line reaches "now" without inventing a measurement.
-    pub(super) fn series_held_to(series: &[(f64, f64)], x_max: f64) -> Vec<(f64, f64)> {
-        let mut held = Vec::with_capacity(series.len() + 1);
-        held.extend_from_slice(series);
-        if let Some(&(last_x, last_value)) = series.last()
-            && x_max > last_x
-        {
-            held.push((x_max, last_value));
-        }
-        held
-    }
-
     pub(super) fn apply_action(&mut self, action: &Action) -> Option<Action> {
+        let follow_up = self.take(action);
+        if matches!(
+            action,
+            Action::DevicesUpdated(_)
+                | Action::ClientsUpdated(_)
+                | Action::HealthUpdated(_)
+                | Action::HealthFailed
+                | Action::AlarmsLoaded(_)
+                | Action::AlarmsFailed(_)
+                | Action::AccessUpdated(_)
+                | Action::Connecting
+                | Action::Connected
+                | Action::Reconnecting { .. }
+                | Action::Disconnected(_)
+        ) {
+            self.review();
+        }
+        follow_up
+    }
+
+    fn take(&mut self, action: &Action) -> Option<Action> {
         match action {
             Action::Tick => {
-                // Sample regardless of focus so the history stays continuous;
-                // redraw on every tick while focused so the chart scrolls
-                // smoothly between the once-a-second samples.
+                // Sample regardless of focus so the history stays continuous.
+                // The chart moves with its samples and holds still between
+                // them: every picture of it is a new image to send.
                 let now = Instant::now();
+                let stalled = self.chart_stalled;
                 let sampled = self.sample_bandwidth_if_due(now);
                 if self.focused {
                     if sampled == Some(true) {
                         return Some(Action::ChartPeak);
                     }
-                    let live = !self.bandwidth_tx.is_empty() && !self.chart_stalled;
-                    if sampled.is_some() || live || self.age_label_changed() {
+                    if sampled.is_some()
+                        || self.chart_stalled != stalled
+                        || self.age_label_changed()
+                    {
                         return Some(Action::Invalidate);
                     }
                 }
             }
             Action::DevicesUpdated(devices) => {
                 self.devices = Arc::clone(devices);
+                self.devices_loaded = true;
                 let now = Instant::now();
                 self.last_data_update = Some(now);
-                self.device_bandwidth = self
+                let gateway = self
                     .devices
                     .iter()
-                    .find(|d| d.device_type == DeviceType::Gateway)
-                    .and_then(|gw| {
-                        gw.stats
-                            .uplink_bandwidth
-                            .as_ref()
-                            .map(|bw| BandwidthSample {
-                                tx_bps: bw.tx_bytes_per_sec,
-                                rx_bps: bw.rx_bytes_per_sec,
-                                captured_at: now,
-                            })
-                    });
-                if self.device_bandwidth.is_some() {
-                    self.note_bandwidth(now);
-                }
-                if let Some((tx_bps, rx_bps)) = self.current_bandwidth()
-                    && self.update_peaks(tx_bps, rx_bps)
-                    && self.focused
-                {
-                    return Some(Action::ChartPeak);
-                }
+                    .find(|device| device.device_type == DeviceType::Gateway);
+                self.wan_rate.take_gateway(gateway.and_then(|gateway| {
+                    let rate = gateway.stats.uplink_bandwidth?;
+                    let measured = gateway.stats.uplink_measured_at;
+                    let measured = measured.map_or(now, |at| instant_of(at, now));
+                    Some(((rate.tx_bytes_per_sec, rate.rx_bytes_per_sec), measured))
+                }));
+                return self.pulse_on_new_peak();
             }
             Action::ClientsUpdated(clients) => {
                 self.clients = Arc::clone(clients);
+                self.busiest = standing::busiest(clients);
+                self.on_networks = standing::on_networks(&self.networks, clients);
             }
             Action::NetworksUpdated(networks) => {
                 self.networks = Arc::clone(networks);
+                self.on_networks = standing::on_networks(networks, &self.clients);
             }
             Action::EventReceived(event) => {
                 self.events.insert(Arc::clone(event));
             }
             Action::AccessUpdated(access) => self.access = Some(*access),
             Action::AlarmsLoaded(alarms) => {
-                self.active_alarms = Some(alarms.iter().filter(|alarm| !alarm.archived).count());
+                let active = alarms.iter().filter(|alarm| !alarm.archived);
+                self.alarms = Alarms {
+                    active: Some(active.cloned().collect()),
+                    failed: false,
+                };
             }
-            Action::AlarmsFailed(_) => self.active_alarms = None,
+            // What was read before still stands: a failed read clears no
+            // alarm.
+            Action::AlarmsFailed(_) => self.alarms.failed = true,
             Action::Connecting
             | Action::Connected
             | Action::Reconnecting { .. }
@@ -282,34 +238,24 @@ impl DashboardScreen {
                 *self = Self {
                     focused: self.focused,
                     focus: self.focus,
-                    column: self.column,
+                    anchor: self.anchor,
                     ..Self::new()
                 };
             }
             Action::HealthUpdated(health) => {
-                self.health = Arc::clone(health);
+                self.health = Health {
+                    reports: Arc::clone(health),
+                    failed: false,
+                };
                 let now = Instant::now();
                 self.last_data_update = Some(now);
-                self.health_bandwidth = self
-                    .health
-                    .iter()
-                    .find(|health| health.subsystem == "wan")
-                    .filter(|wan| wan.tx_bytes_r.is_some() || wan.rx_bytes_r.is_some())
-                    .map(|wan| BandwidthSample {
-                        tx_bps: wan.tx_bytes_r.unwrap_or(0),
-                        rx_bps: wan.rx_bytes_r.unwrap_or(0),
-                        captured_at: now,
-                    });
-                if self.health_bandwidth.is_some() {
-                    self.note_bandwidth(now);
-                }
-                if let Some((tx_bps, rx_bps)) = self.current_bandwidth()
-                    && self.update_peaks(tx_bps, rx_bps)
-                    && self.focused
-                {
-                    return Some(Action::ChartPeak);
-                }
+                let wan = health.iter().find(|health| health.subsystem == "wan");
+                let rate = wan.and_then(|wan| wan.tx_bytes_r.zip(wan.rx_bytes_r));
+                self.wan_rate.take_health(rate.map(|rate| (rate, now)));
+                return self.pulse_on_new_peak();
             }
+            // The old report still stands: a failed read clears no problem.
+            Action::HealthFailed => self.health.failed = true,
             _ => {}
         }
 
@@ -317,10 +263,15 @@ impl DashboardScreen {
     }
 }
 
+/// When `at` was on the clock that `now` reads, which cannot go back past
+/// the start of the machine.
+fn instant_of(at: Timestamp, now: Instant) -> Instant {
+    let age = Timestamp::now().duration_since(at).unsigned_abs();
+    now.checked_sub(age).unwrap_or(now)
+}
+
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     #[test]
@@ -356,52 +307,32 @@ mod tests {
         screen.focused = true;
         screen.apply_action(&Action::EventReceived(event(1)));
         screen.push_bandwidth_sample(10_000, 20_000);
-        screen.health_bandwidth = Some(BandwidthSample {
-            tx_bps: 1,
-            rx_bps: 2,
-            captured_at: Instant::now(),
-        });
+        screen.wan_rate.take_health(Some(((1, 2), Instant::now())));
 
         screen.apply_action(&Action::ControllerChanged);
 
         assert!(screen.events.is_empty());
-        assert!(screen.bandwidth_tx.is_empty() && screen.health_bandwidth.is_none());
+        assert!(screen.bandwidth_tx.is_empty() && screen.wan_rate.latest().is_none());
         assert_eq!(screen.peak_rx, 0);
         assert!(screen.focused, "focus is the app's, not the controller's");
     }
 
     #[test]
-    fn current_bandwidth_prefers_most_recent_sample() {
+    fn a_burst_stays_below_the_top_of_the_chart_while_it_is_on_screen() {
         let mut screen = DashboardScreen::new();
-        let base = Instant::now();
-        screen.device_bandwidth = Some(BandwidthSample {
-            tx_bps: 10,
-            rx_bps: 20,
-            captured_at: base,
-        });
-        screen.health_bandwidth = Some(BandwidthSample {
-            tx_bps: 30,
-            rx_bps: 40,
-            captured_at: base + Duration::from_secs(1),
-        });
-
-        assert_eq!(screen.current_bandwidth(), Some((30, 40)));
-    }
-
-    #[test]
-    fn bandwidth_scaling_uses_recent_visible_samples() {
-        let mut screen = DashboardScreen::new();
-        for idx in 1..=4 {
-            screen
-                .bandwidth_tx
-                .push((f64::from(idx), f64::from(idx * 1000)));
-            screen
-                .bandwidth_rx
-                .push((f64::from(idx), f64::from(idx * 500)));
+        let burst = 30_000_000;
+        for second in 0..LIVE_CHART_WINDOW_SAMPLES {
+            let rate = if (20..24).contains(&second) {
+                burst
+            } else {
+                20_000_000
+            };
+            screen.push_bandwidth_sample(rate, rate);
         }
 
-        let reference = DashboardScreen::bandwidth_scale_reference(&screen.bandwidth_tx);
-        assert!(reference >= 4_000.0);
+        for top in [screen.chart_tx_y_max, screen.chart_rx_y_max] {
+            assert!(top > 30_000_000.0, "the burst is cut off at {top}");
+        }
     }
 
     #[test]
@@ -417,13 +348,10 @@ mod tests {
     #[test]
     fn focused_tick_pulses_on_new_peak_after_sampling() {
         let mut screen = DashboardScreen::new();
+        screen.apply_action(&Action::Connected);
         screen.focused = true;
         let now = Instant::now();
-        screen.device_bandwidth = Some(BandwidthSample {
-            tx_bps: 10_000,
-            rx_bps: 40_000,
-            captured_at: now,
-        });
+        screen.wan_rate.take_gateway(Some(((10_000, 40_000), now)));
 
         let action = screen.apply_action(&Action::Tick);
 
@@ -433,49 +361,63 @@ mod tests {
     }
 
     #[test]
-    fn chart_x_max_advances_between_samples() {
+    fn samples_keep_to_one_a_second_between_ticks() {
         let mut screen = DashboardScreen::new();
-        let now = Instant::now();
-        screen.device_bandwidth = Some(BandwidthSample {
-            tx_bps: 1,
-            rx_bps: 1,
-            captured_at: now,
-        });
-        assert_eq!(screen.sample_bandwidth_if_due(now), Some(true));
-        assert!((screen.chart_x_max(now) - 1.0).abs() < f64::EPSILON);
-        let half = now + LIVE_CHART_SAMPLE_INTERVAL / 2;
-        assert!((screen.chart_x_max(half) - 1.5).abs() < 0.01);
-        // never runs ahead of the next sample slot
-        let late = now + LIVE_CHART_SAMPLE_INTERVAL * 3;
-        assert!((screen.chart_x_max(late) - 2.0).abs() < f64::EPSILON);
-        // and a second sample is not taken before the interval elapses
-        assert_eq!(screen.sample_bandwidth_if_due(half), None);
+        screen.apply_action(&Action::Connected);
+        let start = Instant::now();
+        // Ticks that come a millisecond short of every quarter second.
+        for tick in 0..=160 {
+            let now = start + Duration::from_millis(249) * tick;
+            screen.wan_rate.take_gateway(Some(((1, 1), now)));
+            screen.sample_bandwidth_if_due(now);
+        }
+
+        assert_eq!(screen.bandwidth_tx.len(), 40);
     }
 
     #[test]
-    fn series_held_to_extends_last_value_without_new_points() {
-        let series = [(1.0, 10.0), (2.0, 30.0)];
-        let held = DashboardScreen::series_held_to(&series, 2.6);
-        assert_eq!(held, vec![(1.0, 10.0), (2.0, 30.0), (2.6, 30.0)]);
-        assert_eq!(
-            DashboardScreen::series_held_to(&series, 2.0),
-            series.to_vec()
-        );
-        assert_eq!(DashboardScreen::series_held_to(&[], 5.0), Vec::new());
+    fn a_tick_between_samples_draws_nothing() {
+        let mut screen = DashboardScreen::new();
+        screen.apply_action(&Action::Connected);
+        screen.focused = true;
+        screen
+            .wan_rate
+            .take_gateway(Some(((10_000, 40_000), Instant::now())));
+        assert!(screen.apply_action(&Action::Tick).is_some());
+        screen.age_drawn.replace(screen.refresh_age_str());
+
+        assert!(screen.apply_action(&Action::Tick).is_none());
+    }
+
+    #[test]
+    fn a_rate_that_stops_is_drawn_as_stopped() {
+        let mut screen = DashboardScreen::new();
+        screen.apply_action(&Action::Connected);
+        screen.focused = true;
+        screen
+            .wan_rate
+            .take_gateway(Some(((10_000, 40_000), Instant::now())));
+        assert!(screen.apply_action(&Action::Tick).is_some());
+        screen.age_drawn.replace(screen.refresh_age_str());
+
+        screen.wan_rate = crate::tui::screens::dashboard::WanRate::default();
+        screen.last_chart_sample_at = None;
+
+        assert!(matches!(
+            screen.apply_action(&Action::Tick),
+            Some(Action::Invalidate)
+        ));
     }
 
     #[test]
     fn focused_tick_invalidates_without_new_peak() {
         let mut screen = DashboardScreen::new();
+        screen.apply_action(&Action::Connected);
         screen.focused = true;
         let now = Instant::now();
         screen.peak_tx = 100_000;
         screen.peak_rx = 100_000;
-        screen.device_bandwidth = Some(BandwidthSample {
-            tx_bps: 10_000,
-            rx_bps: 40_000,
-            captured_at: now,
-        });
+        screen.wan_rate.take_gateway(Some(((10_000, 40_000), now)));
 
         let action = screen.apply_action(&Action::Tick);
 

@@ -1,11 +1,12 @@
 //! Read-only client evidence shared by the CLI and terminal dashboard.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::net::IpAddr;
 use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use serde_json::Value;
 use unifly_api::model::WirelessInfo;
 use unifly_api::{
@@ -18,55 +19,141 @@ const ROAM_LIMIT: u32 = 1_000;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Diagnosis {
-    site: String,
+    pub site: String,
     pub mac: MacAddress,
     #[serde(serialize_with = "unifly_api::model::timestamp::serialize")]
-    since: Timestamp,
+    pub since: Timestamp,
     #[serde(serialize_with = "unifly_api::model::timestamp::serialize")]
-    observed_at: Timestamp,
-    current: Option<Current>,
-    timeline: Vec<Observation>,
-    unavailable_sources: Vec<String>,
-    gaps: Vec<String>,
-    conclusion: String,
+    pub observed_at: Timestamp,
+    pub current: Option<Current>,
+    pub timeline: Vec<Observation>,
+    pub unavailable_sources: Vec<String>,
+    pub gaps: Vec<Gap>,
+    pub conclusion: Conclusion,
 }
 
 #[derive(Debug, Serialize)]
-struct Current {
-    name: Option<String>,
-    addresses: Vec<IpAddr>,
+pub(crate) struct Current {
+    pub name: Option<String>,
+    pub addresses: Vec<IpAddr>,
     #[serde(serialize_with = "unifly_api::model::timestamp::optional")]
-    connected_at: Option<Timestamp>,
+    pub connected_at: Option<Timestamp>,
     #[serde(flatten)]
-    link: Link,
+    pub link: Link,
     #[serde(skip_serializing_if = "Option::is_none")]
-    last_observed_link: Option<Link>,
+    pub last_observed_link: Option<Link>,
 }
 
 #[derive(Debug, Default, Serialize)]
-struct Link {
+pub(crate) struct Link {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(serialize_with = "unifly_api::model::timestamp::optional")]
-    observed_at: Option<Timestamp>,
-    uplink: Option<String>,
-    via: Option<String>,
-    switch_port: Option<u32>,
-    wireless: Option<WirelessInfo>,
+    pub observed_at: Option<Timestamp>,
+    pub uplink: Option<String>,
+    pub via: Option<String>,
+    pub switch_port: Option<u32>,
+    pub wireless: Option<WirelessInfo>,
 }
 
 #[derive(Debug, Serialize)]
-struct Observation {
+pub(crate) struct Observation {
     #[serde(serialize_with = "unifly_api::model::timestamp::serialize")]
-    timestamp: Timestamp,
-    source: &'static str,
-    event_type: String,
-    client_mac: Option<MacAddress>,
-    device_mac: Option<MacAddress>,
-    message: String,
+    pub timestamp: Timestamp,
+    pub source: &'static str,
+    pub event_type: String,
+    pub client_mac: Option<MacAddress>,
+    pub device_mac: Option<MacAddress>,
+    pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    from_ap: Option<String>,
+    pub from_ap: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    to_ap: Option<String>,
+    pub to_ap: Option<String>,
+    /// The network and signal a roam record carries, for the dashboard.
+    /// The report's text and JSON hold them inside `message`.
+    #[cfg(feature = "tui")]
+    #[serde(skip)]
+    pub ssid: Option<String>,
+    #[cfg(feature = "tui")]
+    #[serde(skip)]
+    pub signal_dbm: Option<i32>,
+}
+
+/// Something the report cannot say, and why.
+#[derive(Debug)]
+pub(crate) enum Gap {
+    /// A history source could not be read.
+    Unread {
+        source: &'static str,
+        reason: &'static str,
+    },
+    /// The client's radio and port readings come from an older poll.
+    StaleLink { at: Timestamp, link: String },
+    /// The last roam on record leads somewhere else than where the client
+    /// is now.
+    BrokenTrail { last: String, now: String },
+    /// Some roam records had no usable time and were left out.
+    UndatedRoams,
+    /// The controller had more roam records than it returns.
+    CappedRoams,
+}
+
+impl fmt::Display for Gap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unread { source, reason } => write!(f, "{source} unavailable ({reason})"),
+            Self::StaleLink { at, link } => {
+                let at = at.strftime("%Y-%m-%d %H:%M:%S");
+                write!(f, "Link last observed {at} UTC")?;
+                if link.is_empty() {
+                    return Ok(());
+                }
+                write!(f, " · {link}")
+            }
+            Self::BrokenTrail { last, now } => write!(
+                f,
+                "Roam history ends at {last}. It does not show how this client reached {now}."
+            ),
+            Self::UndatedRoams => f.write_str("Roam rows without usable timestamps omitted."),
+            Self::CappedRoams => {
+                write!(
+                    f,
+                    "Only the latest {ROAM_LIMIT} roam records were returned."
+                )
+            }
+        }
+    }
+}
+
+impl Serialize for Gap {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+/// What the history establishes about the client's disconnects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Conclusion {
+    Unexplained,
+    /// A disconnect came within 30 seconds of an uplink failure on the
+    /// device the client was on.
+    AfterUplinkFailure,
+}
+
+impl fmt::Display for Conclusion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Unexplained => "Insufficient evidence to establish a cause.",
+            Self::AfterUplinkFailure => {
+                "An uplink failure and a disconnect occurred on the same device within 30 seconds. Cause unconfirmed."
+            }
+        })
+    }
+}
+
+impl Serialize for Conclusion {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
 }
 
 fn uplink<'a>(
@@ -225,7 +312,7 @@ pub(crate) async fn collect(
         timeline: Vec::new(),
         unavailable_sources: Vec::new(),
         gaps: Vec::new(),
-        conclusion: "Insufficient evidence to establish a cause.".into(),
+        conclusion: Conclusion::Unexplained,
     };
     match events {
         Ok(events) => report.events(&events, sanitizer),
@@ -245,12 +332,10 @@ pub(crate) async fn collect(
         .and_then(|c| c.last_observed_link.as_ref())
         && let Some(at) = last.observed_at
     {
-        let mut parts = vec![format!(
-            "Link last observed {} UTC",
-            at.strftime("%Y-%m-%d %H:%M:%S")
-        )];
+        let mut parts = Vec::new();
         last.append_fields(&mut parts);
-        report.gaps.push(parts.join(" · "));
+        let link = parts.join(" · ");
+        report.gaps.push(Gap::StaleLink { at, link });
         report.unavailable_sources.push("station".into());
     }
     if let Some(current) = report
@@ -265,15 +350,14 @@ pub(crate) async fn collect(
             .find_map(|row| row.to_ap.as_ref())
         && last != ap
     {
-        report.gaps.push(format!(
-            "Roam history ends at {last}. It does not show how this client reached {ap}."
-        ));
+        let (last, now) = (last.clone(), ap.clone());
+        report.gaps.push(Gap::BrokenTrail { last, now });
     }
     report
 }
 
 impl Diagnosis {
-    fn unavailable(&mut self, source: &str, error: &CoreError) {
+    fn unavailable(&mut self, source: &'static str, error: &CoreError) {
         let reason = match error {
             CoreError::Api {
                 status: Some(401 | 403),
@@ -286,7 +370,7 @@ impl Diagnosis {
             _ => "request failed",
         };
         self.unavailable_sources.push(source.into());
-        self.gaps.push(format!("{source} unavailable ({reason})"));
+        self.gaps.push(Gap::Unread { source, reason });
     }
 
     fn events(&mut self, events: &[Event], sanitizer: Option<&Sanitizer>) {
@@ -314,7 +398,7 @@ impl Diagnosis {
             }
         }
         if !incidents.is_empty() {
-            self.conclusion = "An uplink failure and a disconnect occurred on the same device within 30 seconds. Cause unconfirmed.".into();
+            self.conclusion = Conclusion::AfterUplinkFailure;
         }
         for event in events {
             let related = incidents
@@ -334,6 +418,10 @@ impl Diagnosis {
                     message: event.message,
                     from_ap: None,
                     to_ap: None,
+                    #[cfg(feature = "tui")]
+                    ssid: event.ssid,
+                    #[cfg(feature = "tui")]
+                    signal_dbm: None,
                     client_mac: event.client_mac,
                     device_mac: event.device_mac,
                 });
@@ -368,10 +456,10 @@ impl Diagnosis {
             let mut parts = Vec::new();
             parts.extend(from.as_ref().map(|ap| format!("from {ap}")));
             parts.extend(to.as_ref().map(|ap| format!("to {ap}")));
-            parts.extend(parameter(params, &["WLAN", "ssid"]));
-            parts.extend(
-                parameter(params, &["SIGNAL_STRENGTH", "signal"]).map(|s| format!("{s} dBm")),
-            );
+            let ssid = parameter(params, &["WLAN", "ssid"]);
+            let signal = parameter(params, &["SIGNAL_STRENGTH", "signal"]);
+            parts.extend(ssid.clone());
+            parts.extend(signal.as_ref().map(|s| format!("{s} dBm")));
             self.timeline.push(Observation {
                 timestamp,
                 source: "roams",
@@ -380,22 +468,25 @@ impl Diagnosis {
                 message: parts.join(" "),
                 from_ap: from,
                 to_ap: to,
+                #[cfg(feature = "tui")]
+                ssid,
+                #[cfg(feature = "tui")]
+                signal_dbm: signal.and_then(|dbm| dbm.parse().ok()),
                 client_mac: Some(self.mac.clone()),
                 device_mac: None,
             });
         }
         if missing != 0 && missing == rows.len() {
             self.unavailable_sources.push("roams".into());
-            self.gaps
-                .push("roams unavailable (no usable timestamps)".into());
+            self.gaps.push(Gap::Unread {
+                source: "roams",
+                reason: "no usable timestamps",
+            });
         } else if missing != 0 {
-            self.gaps
-                .push("Roam rows without usable timestamps omitted.".into());
+            self.gaps.push(Gap::UndatedRoams);
         }
         if u32::try_from(rows.len()).is_ok_and(|n| n >= ROAM_LIMIT) && oldest > self.since {
-            self.gaps.push(format!(
-                "Only the latest {ROAM_LIMIT} roam records were returned."
-            ));
+            self.gaps.push(Gap::CappedRoams);
         }
     }
 
@@ -414,7 +505,7 @@ impl Diagnosis {
                 self.observed_at.strftime("%Y-%m-%d %H:%M")
             ),
         ];
-        lines.extend(self.gaps.iter().cloned());
+        lines.extend(self.gaps.iter().map(ToString::to_string));
         if self.timeline.is_empty() && self.unavailable_sources.is_empty() {
             lines.push("No matching records in the returned history.".into());
         }
@@ -439,7 +530,7 @@ impl Diagnosis {
                 item.message
             ));
         }
-        lines.push(self.conclusion.clone());
+        lines.push(self.conclusion.to_string());
         if self
             .current
             .as_ref()
@@ -535,7 +626,7 @@ mod tests {
             timeline: vec![],
             unavailable_sources: vec![],
             gaps: vec![],
-            conclusion: "Insufficient evidence to establish a cause.".into(),
+            conclusion: Conclusion::Unexplained,
         }
     }
 
@@ -567,7 +658,7 @@ mod tests {
         }
         report.events(&rows, None);
         assert_eq!(report.timeline.len(), 8);
-        assert!(report.conclusion.contains("Cause unconfirmed"));
+        assert_eq!(report.conclusion, Conclusion::AfterUplinkFailure);
         assert!(report.timeline.iter().all(|e| {
             e.client_mac
                 .as_ref()
@@ -646,5 +737,148 @@ mod tests {
         })).expect("client").into();
         let current = Current::new(&client, &[]);
         assert!(current.summary().contains("2001:db8::1"));
+    }
+
+    const SITE: &str = "550e8400-e29b-41d4-a716-446655440000";
+
+    const AP_EAST: &str = "02:00:00:00:10:01";
+
+    /// A controller with one client on `ap-east`, an empty event log, and
+    /// this roam history. The station list was read on `station_ap`.
+    async fn studio(server: &wiremock::MockServer, station_ap: &str, roams: Value) -> Controller {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, ResponseTemplate};
+
+        let list = |items: Value| {
+            let count = items.as_array().map_or(0, Vec::len);
+            json!({"offset":0, "limit":200, "count":count, "totalCount":count, "data":items})
+        };
+        let inventory = |name: &str| format!("/proxy/network/integration/v1/sites/{SITE}/{name}");
+        let legacy = |rows: Value| json!({"meta":{"rc":"ok"}, "data":rows});
+        for (verb, route, body) in [
+            (
+                "GET",
+                "/proxy/network/integration/v1/sites".to_owned(),
+                list(json!([
+                    {"id":SITE, "internalReference":"default", "name":"Default"}
+                ])),
+            ),
+            (
+                "GET",
+                inventory("devices"),
+                list(json!([{
+                    "id":"550e8400-e29b-41d4-a716-446655440010", "name":"ap-east", "model":"U7 Pro",
+                    "macAddress":AP_EAST, "ipAddress":"10.0.0.10", "state":"ONLINE",
+                    "supported":true, "firmwareUpdatable":false, "features":["accessPoint"], "interfaces":["radios"]
+                }])),
+            ),
+            (
+                "GET",
+                inventory("clients"),
+                list(json!([{
+                    "id":"550e8400-e29b-41d4-a716-446655440020", "name":"laptop", "type":"WIRELESS",
+                    "macAddress":"02:00:00:00:00:01", "ipAddress":"10.0.0.20",
+                    "uplinkDeviceId":"550e8400-e29b-41d4-a716-446655440010",
+                    "access":{"type":"DEFAULT"}
+                }])),
+            ),
+            ("GET", inventory("networks"), list(json!([]))),
+            ("GET", inventory("wifi/broadcasts"), list(json!([]))),
+            ("GET", inventory("traffic-matching-lists"), list(json!([]))),
+            (
+                "GET",
+                "/proxy/network/api/s/default/stat/sta".to_owned(),
+                legacy(json!([{
+                    "_id":"laptop", "mac":"02:00:00:00:00:01", "ip":"10.0.0.20", "hostname":"laptop",
+                    "ap_mac":station_ap, "bssid":station_ap, "essid":"Studio", "signal":-52,
+                    "channel":36, "is_wired":false
+                }])),
+            ),
+            (
+                "POST",
+                "/proxy/network/v2/api/site/default/system-log/all".to_owned(),
+                json!({
+                    "data":[], "page_number":0, "total_page_count":0, "total_element_count":0
+                }),
+            ),
+            (
+                "GET",
+                "/proxy/network/v2/api/site/default/system-log/client-connection/02:00:00:00:00:01"
+                    .to_owned(),
+                roams,
+            ),
+        ] {
+            Mock::given(method(verb))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(server)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path("/api/auth/login"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(server)
+            .await;
+        let controller = Controller::new(unifly_api::ControllerConfig {
+            url: server.uri().parse().expect("mock server URL"),
+            auth: unifly_api::AuthCredentials::ApiKey("test-key".to_owned().into()),
+            site: "default".into(),
+            websocket_enabled: false,
+            refresh_interval_secs: 0,
+            polling_interval_secs: 0,
+            ..unifly_api::ControllerConfig::default()
+        });
+        controller.connect_inventory().await.expect("inventory");
+        controller
+    }
+
+    /// While a client roams, the station list can still be the old access
+    /// point's when Integration already names the new one.
+    #[tokio::test]
+    async fn a_reading_from_the_ap_a_client_left_is_not_the_new_ones() {
+        for (station_ap, summary) in [
+            (
+                AP_EAST,
+                "laptop · 10.0.0.20 · Studio · ap-east · 5 GHz · -52 dBm",
+            ),
+            ("02:00:00:00:10:02", "laptop · 10.0.0.20 · Studio · ap-east"),
+        ] {
+            let server = wiremock::MockServer::start().await;
+            let controller = studio(&server, station_ap, json!([])).await;
+            let mac = MacAddress::new("02:00:00:00:00:01");
+            let report = collect(&controller, mac, 24, None).await;
+            let current = report.current.as_ref().expect("connected");
+            assert_eq!(current.summary(), summary);
+            controller.disconnect().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_trail_that_ends_at_another_ap_is_reported_as_broken() {
+        for (last_stop, broken) in [("ap-west", true), ("ap-east", false)] {
+            let server = wiremock::MockServer::start().await;
+            let hour = |ago: i64| (Timestamp::now() - SignedDuration::from_hours(ago)).as_second();
+            // Newest first, as the controller lists them.
+            let roams = json!([
+                {"timestamp":hour(1), "key":"CLIENT_ROAMED", "parameters":{
+                    "DEVICE_FROM":{"name":"ap-north"}, "DEVICE_TO":{"name":last_stop}}},
+                {"timestamp":hour(2), "key":"CLIENT_ROAMED", "parameters":{
+                    "DEVICE_FROM":{"name":"ap-east"}, "DEVICE_TO":{"name":"ap-north"}}},
+            ]);
+            let controller = studio(&server, AP_EAST, roams).await;
+            let mac = MacAddress::new("02:00:00:00:00:01");
+            let report = collect(&controller, mac, 24, None).await;
+
+            let current = report.current.as_ref().expect("connected");
+            assert_eq!(current.link.uplink.as_deref(), Some("ap-east"));
+            assert_eq!(report.unavailable_sources, Vec::<String>::new());
+            assert_eq!(report.timeline.len(), 2);
+            let gaps: Vec<String> = report.gaps.iter().map(ToString::to_string).collect();
+            let expected = "Roam history ends at ap-west. \
+                            It does not show how this client reached ap-east.";
+            assert_eq!(gaps, if broken { vec![expected] } else { vec![] });
+            assert_eq!(report.lines().contains(&expected.to_owned()), broken);
+            controller.disconnect().await;
+        }
     }
 }

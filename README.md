@@ -70,8 +70,6 @@ UniFi controllers expose multiple APIs with different capabilities. unifly unifi
 > unifly skill --install           # --claude targets Claude Code's skills directory
 > ```
 >
-> `npx skills add hyperb1iss/unifly` installs the same skill without the binary, but agents still need the binary to load the guide. Older binaries without `unifly skill` need an update before they can serve it.
->
 > **Humans** get a gorgeous 11-screen TUI, shell completions, pipe-friendly output, and the quiet satisfaction of never opening the UniFi web UI again. Keep scrolling to [Install](#-install).
 
 <p align="center">
@@ -89,7 +87,7 @@ UniFi controllers expose multiple APIs with different capabilities. unifly unifi
 | Capability                    | What You Get                                                                                                                                                                                                        |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 🔮 **Triple-Path API Engine** | Integration API + Session API via a single API key on UniFi OS, plus Site Manager cloud fleet and connector support. Hybrid mode adds WebSocket for live event streaming                                            |
-| ⚡ **Real-Time TUI**          | 11-screen dashboard and network client: SilkCircuit octant traffic charts, zoomable topology, graphics-protocol charts (Kitty/Sixel/iTerm2), plus device, client, network, firewall, and SSID management            |
+| ⚡ **Real-Time TUI**          | 11-screen dashboard and network client: live traffic charts in real pixels (Kitty/Sixel/iTerm2), zoomable topology, 39 themes, plus device, client, network, firewall, and SSID management                          |
 | 🦋 **31 Top-Level Commands**  | Devices and switch port config-as-code, clients, networks, WiFi, firewall policies/zones/groups, ACLs, NAT, DNS, full VPN surface, DPI, RADIUS, site settings, topology, cloud fleet, raw API passthrough, `tui`... |
 | 📡 **Wi-Fi Observability**    | Neighboring APs, regulatory channels, per-client Wi-Fi experience scores, roam timelines                                                                                                                            |
 | 💎 **Flexible Output**        | Table, JSON, compact JSON, YAML, and plain text. Pipe-friendly for scripting                                                                                                                                        |
@@ -98,7 +96,7 @@ UniFi controllers expose multiple APIs with different capabilities. unifly unifi
 | 🧠 **Smart Config**           | Interactive wizard, environment variables, TOML config, CLI overrides                                                                                                                                               |
 | 📡 **WebSocket Events**       | Live event streaming with 10K rolling buffer, category filtering and search, pause/scroll-back, older history, and alarms                                                                                           |
 | 📊 **Historical Stats**       | WAN bandwidth area fills, client counts, DPI app/category breakdown (1h to 30d)                                                                                                                                     |
-| 🎨 **SilkCircuit Theme**      | Neon-on-dark color palette powered by [opaline](https://crates.io/crates/opaline). Token-based theming across CLI and TUI with ANSI fallback                                                                        |
+| 🎨 **SilkCircuit Theme**      | Neon-on-dark color palette powered by [opaline](https://crates.io/crates/opaline). Token-based theming across CLI and TUI, and charts that step down to 256 or 16 colors                                            |
 
 ---
 
@@ -125,6 +123,8 @@ irm https://raw.githubusercontent.com/hyperb1iss/unifly/main/install.ps1 | iex
 | **Cargo**    | `cargo install unifly`                                                                |
 | **Binary**   | Download from [GitHub Releases](https://github.com/hyperb1iss/unifly/releases/latest) |
 
+Prebuilt binaries cover Linux (x86_64, arm64), macOS (Apple Silicon), and Windows (x86_64). The Linux builds need glibc 2.28 or newer (Ubuntu 20.04, Debian 10, RHEL 8); releases up to 0.17.0 need a much newer one. On musl systems or an Intel Mac, use `cargo install unifly` (Rust 1.94+). [Platform details](https://hyperb1iss.github.io/unifly/guide/installation/#supported-platforms)
+
 The install scripts also add the [agent skill](#-ai-agent-skill) to `~/.agents/skills` for your user (set `UNIFLY_NO_SKILL=1` to skip). Homebrew and AUR install unifly for every user and cannot write into your home directory, so after those, Cargo, or a manual download, run `unifly skill --install` yourself.
 
 Run `unifly check-update` to compare your version with the latest stable release on GitHub. The dashboard and interactive CLI also check in the background. Set `UNIFLY_NO_UPDATE_CHECK=1` to turn off automatic checks. Updates are never installed automatically.
@@ -138,17 +138,17 @@ Run `unifly check-update` to compare your version with the latest stable release
 ```bash
 unifly --demo-fleet devices list
 unifly --demo-fleet devices get ap-dock
-unifly --demo-fleet --demo-seed 42 clients diagnose mbp-edit-13 --since 7d
+unifly --demo-fleet --demo-seed 42 clients diagnose handheld-02 --since 7d
 ```
 
-Look for the offline access point. Open the same network with `unifly tui --demo-fleet` and press `q` to quit. Keep `--demo-fleet` on every offline command. The shorter `--demo` hides names and addresses on a **real** connection.
+Look for the offline access point. Open the same network with `unifly tui --demo-fleet` and press `q` to quit. Keep `--demo-fleet` on every offline command. The shorter `--demo` connects to your **real** network and hides its SSIDs, MACs, and public IPs, plus the names you list.
 
 ### Connect your network
 
-- For a **local controller**, run `unifly tui` on first launch. Choose **API Key** on UniFi OS, enter your controller address, then paste a key from **UniFi Network > Settings > Integrations**. The wizard tests the connection and lets you pick a site when there are several. Prefer the CLI? Run `unifly config init` instead.
-- For **Site Manager**, run `unifly config cloud-setup` with a [Site Manager](https://unifi.ui.com) key. Pick your console and site from the list.
+- For a **local controller**, create a key in UniFi Network under **Settings > Control Plane > Integrations** and copy it, because it is shown only once. Then run `unifly tui`. Choose **API Key** on UniFi OS, enter your controller address, and paste the key. The wizard tests the connection and lets you pick a site when there are several. UniFi consoles ship with a self-signed certificate, so if the test stops there, press `t` to turn verification off for this profile and retry. Prefer the CLI? Run `unifly config init` instead.
+- For **Site Manager**, create a key at [unifi.ui.com](https://unifi.ui.com) under **Settings > API Keys**, then run `unifly config cloud-setup`. Pick your console and site from the list.
 
-Each wizard saves a profile the CLI and dashboard share. Check the device names against your site before making changes. If you chose a nondefault profile, add `-p home` with your profile name.
+Each wizard saves a profile the CLI and dashboard share. Check the device names against your site before making changes. If the profile is not your default, add `-p` and its name to each command.
 
 ```bash
 unifly doctor
@@ -158,93 +158,36 @@ unifly clients list
 
 If the connection check says `partial`, read the failed check before choosing a command. A local API key can read most data on UniFi OS. Live events need a session cookie.
 
-See the [quick start](https://hyperb1iss.github.io/unifly/guide/quick-start/) for certificates, multiple profiles, and scripting.
+See the [quick start](https://hyperb1iss.github.io/unifly/guide/quick-start/) for a step-by-step walkthrough, certificates, and multiple profiles.
 
 ---
 
 ## 🔐 Authentication
 
-### API Key (recommended)
+| Mode                  | Use it when                                            | What it reaches                                                                                      |
+| --------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| **API Key**           | You have a UniFi OS console. Start here                | Nearly every command: config changes, device commands, stats, Wi-Fi observability, and `events list` |
+| **Hybrid**            | You also want live events                              | Everything above plus `events watch` and the TUI's live stream                                       |
+| **Username/Password** | Your controller has no API keys                        | Session data and live events, but not networks, WiFi, DNS, ACL, or firewall policies                 |
+| **Cloud**             | You can only reach the controller through Site Manager | Fleet queries, plus Integration API commands on one console                                          |
 
-Generate a key on your controller under **Settings > Integrations**. On UniFi
-OS controllers, the same key also authenticates session HTTP endpoints, so API
-key mode covers most CLI automation: CRUD, device commands, stats, DHCP
-reservations, admin operations, Wi-Fi observability (`wifi neighbors`,
-`wifi channels`, `clients roams`, `clients wifi`), and `events list`.
+`unifly config init` sets up the first three and `unifly config cloud-setup` handles the last. Credentials go to your OS keyring unless you choose plaintext.
 
-Live WebSocket features still need a session cookie, so `events watch`
-requires **Username/Password** or **Hybrid**.
-
-### Username / Password
-
-Session-based auth with cookie and CSRF token handling. Use this when
-you need live WebSocket features (`events watch`) or when your controller does
-not accept API keys on session HTTP endpoints.
+A Site Manager key and a local controller key are different keys. Fleet commands never send a saved local key to the cloud:
 
 ```bash
-unifly config init                     # Select "Username/Password" during setup
-```
-
-### Hybrid Mode
-
-Hybrid uses the key for the Integration API and signs in with your
-username and password for Session HTTP and live events. If that login fails,
-Integration reads can still work. Check the login warning before relying on
-Session data.
-
-### Cloud / Site Manager
-
-Use `auth_mode = "cloud"` when the controller is only reachable through
-Site Manager. unifly will route Integration-backed commands through the cloud
-connector and can auto-resolve `host_id` when exactly one console, or one
-owner console, is visible to the API key.
-
-```bash
-unifly config cloud-setup
 # Replace cloud-home with the profile name printed by setup.
-unifly -p cloud-home cloud whoami
-unifly -p cloud-home cloud hosts
-unifly -p cloud-home cloud sites
-unifly -p cloud-home networks list
+unifly -p cloud-home cloud hosts        # Every console the key can see
+unifly -p cloud-home networks list      # Through the connector, to one console
 ```
 
-Fleet commands use the selected cloud profile or an explicit Site Manager
-key. Saved LAN keys stay on the local controller.
-
-If the API key can see more than one console, `unifly cloud ...` still works
-without `host_id`, but controller-bound commands such as `devices list` need a
-saved `host_id` or a unique auto-resolution path. `unifly cloud switch <site>`
-updates the active cloud profile's controller-side site target using the
-connector's site names or internal references.
-
-### Environment Variables
-
-| Variable         | Description                                                |
-| ---------------- | ---------------------------------------------------------- |
-| `UNIFI_API_KEY`  | Integration API key                                        |
-| `UNIFI_USERNAME` | Session auth username                                      |
-| `UNIFI_PASSWORD` | Session auth password                                      |
-| `UNIFI_HOST_ID`  | Site Manager console/host ID for cloud connector mode      |
-| `UNIFI_URL`      | Controller URL                                             |
-| `UNIFI_PROFILE`  | Profile name                                               |
-| `UNIFI_SITE`     | Site name or UUID                                          |
-| `UNIFI_OUTPUT`   | Default output format                                      |
-| `UNIFI_INSECURE` | Accept self-signed TLS certs (`false` forces verification) |
-| `UNIFI_TIMEOUT`  | Request timeout (seconds)                                  |
-| `UNIFI_TOTP`     | TOTP code for MFA-enabled controllers                      |
-| `UNIFI_DEMO`     | Sanitize PII in the TUI; controller CLI commands refuse it |
-
-Flags and environment variables override profile values, profiles override
-the `[defaults]` config section, and `[defaults]` overrides the built-in
-fallbacks (30-second timeout, system TLS verification). A saved username
-takes precedence over `UNIFI_USERNAME`. For passwords, unifly checks
-`UNIFI_PASSWORD` first, then the profile, then the OS keyring.
+The [Authentication guide](https://hyperb1iss.github.io/unifly/guide/authentication/) covers MFA, credential storage, and which commands each mode reaches. The [Cloud guide](https://hyperb1iss.github.io/unifly/guide/cloud/) covers picking a console and switching sites.
 
 ---
 
 ## 💻 CLI
 
-Tables for people, JSON and plain IDs for scripts, and names that resolve wherever an ID would go:
+Tables for people, JSON and plain IDs for scripts, and names that resolve in place of most IDs:
 
 <p align="center">
   <img src="docs/images/cli-pipeline.png" alt="unifly CLI in a terminal: a devices table, clients per SSID from JSON piped through jq, enabled firewall policies, and a recent events table" width="900">
@@ -256,7 +199,7 @@ Check which firewall policies use a zone or traffic list, including disabled
 policies. A preview shows what the controller would receive.
 
 ```bash
-unifly firewall zones refs Guest
+unifly firewall zones refs Hotspot
 unifly traffic-lists refs "Admin ports"
 unifly firewall policies update "$POLICY_ID" --report-flow true --dry-run
 unifly acl update "$RULE_ID" --destination-port 443 --dry-run -o json
@@ -282,7 +225,7 @@ depend on the zone or list.
 | `devices`       | `dev`, `d` | Manage adopted and pending devices, plus switch ports, LAGs, MC-LAG domains, and switch stacks                                                                               |
 | `doctor`        |            | Check the active profile, site and available APIs                                                                                                                            |
 | `dns`           |            | Manage DNS policies (local records)                                                                                                                                          |
-| `dpi`           |            | DPI reference data                                                                                                                                                           |
+| `dpi`           |            | DPI reference data and control                                                                                                                                               |
 | `events`        |            | View and stream events                                                                                                                                                       |
 | `firewall`      | `fw`       | Manage firewall policies, zones, and groups (port / address / ipv6-address)                                                                                                  |
 | `nat`           |            | Manage NAT policies (masquerade, SNAT, DNAT)                                                                                                                                 |
@@ -305,47 +248,29 @@ depend on the zone or list.
 Most resource groups support `list` and `get`; some also expose `create`, `update`, `delete`, `patch`, or specialized actions. Run `unifly <command> --help` for details.
 
 Cloud note: `unifly cloud ...` talks directly to Site Manager and does not
-require a controller connection. Session-only commands such as `events watch`
+require a controller connection, except `cloud switch`, which looks the site up
+on the console. Session-only commands such as `events watch`
 still need direct Session API access.
 
-### Global Flags
-
-```
--p, --profile <NAME>     Controller profile to use
--c, --controller <URL>   Controller URL (overrides profile)
--s, --site <SITE>        Site name or UUID
-    --api-key <KEY>      Integration API key
--o, --output <FORMAT>    Output: table, json, json-compact, yaml, plain
--k, --insecure[=BOOL]    Accept self-signed TLS certs (--insecure=false forces verification)
-    --no-cache           Disable session caching (forces fresh login)
--v, --verbose            Increase verbosity (-v, -vv, -vvv)
--q, --quiet              Suppress non-error output
--y, --yes                Skip confirmation prompts
-    --timeout <SECS>     Request timeout in seconds (default 30, profiles may override)
-    --color <MODE>       Color: auto, always, never
-```
-
-### Shell Completions
+### Everyday Flags
 
 ```bash
-# Bash
-unifly completions bash > ~/.local/share/bash-completion/completions/unifly
-
-# Zsh
-unifly completions zsh > ~/.zfunc/_unifly
-
-# Fish
-unifly completions fish > ~/.config/fish/completions/unifly.fish
-
-# PowerShell
-unifly completions powershell | Out-String | Invoke-Expression
+unifly devices list -o json             # table, json, json-compact, yaml, or plain
+unifly devices list -p office           # Use another profile
+unifly devices list -s branch           # Use another site
+unifly devices list --all               # Lists stop at 25 rows unless you ask for more
+unifly networks delete lab --yes        # Skip the confirmation prompt
 ```
+
+Deletes, restarts, and firmware upgrades ask first. `--yes` (`-y`) skips the question, and scripts need it. Other writes apply at once, a port or VLAN change included, so preview with `--dry-run` where a command has it. The [full list](https://hyperb1iss.github.io/unifly/reference/cli/#confirmation-prompts) says which is which.
+
+Every command takes `--help`. The [Configuration guide](https://hyperb1iss.github.io/unifly/guide/configuration/) lists all global flags and environment variables, and the [Installation guide](https://hyperb1iss.github.io/unifly/guide/installation/#shell-completions) sets up completions for Bash, Zsh, Fish, and PowerShell.
 
 ---
 
 ## 🖥️ TUI
 
-`unifly tui` launches an 11-screen terminal client for monitoring and managing your network. The status bar on the last row shows the actions that work for the selected row right now, and `?` lists every key.
+`unifly tui` launches an 11-screen terminal client for monitoring and managing your network. The status bar on the last row shows the actions that work for the selected row right now, `Ctrl+k` jumps to any screen or record by name, and `?` lists every key.
 
 ```bash
 unifly tui                   # Launch with default profile
@@ -358,21 +283,21 @@ unifly tui --demo-fleet      # Explore a synthetic studio network, no controller
 
 Cloud profiles can launch the TUI for a single connector-backed console. Fleet
 aggregation, Site Manager host switching, and the screens that need a
-controller session (Events, Stats, WiFi observability, NAT) are still outside
+controller session (Events, Stats, WiFi observability, VPN, NAT) are still outside
 the TUI surface there, and each of those screens says so.
 
 <p align="center">
-  <img src="docs/images/tui-dashboard.png" alt="unifly TUI Dashboard with a mirrored WAN traffic chart, gateway info, CPU and memory gauges, networks, Wi-Fi APs, top clients, and recent events" width="900">
+  <img src="docs/images/tui-dashboard.png" alt="unifly TUI Dashboard: a WAN traffic chart, a Needs attention list led by an offline access point, gateway and health status, access points, networks, top clients, and recent events" width="900">
 </p>
 
 | Screen         | Highlights                                                                                                                                                                                   |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Dashboard**  | btop-style overview: mirrored RX/TX WAN chart, gateway info, CPU/MEM gauges, top clients, events, alarm count. Keyboard focus across panels and a WAN speed test                             |
+| **Dashboard**  | Needs attention lists every problem on the site, worst first, and opens it. Around it: WAN traffic, gateway, health, access points, networks, top clients, and events. WAN speed test        |
 | **Devices**    | Model, firmware with update markers, clients, CPU/MEM. Filter and sort. Restart, locate, upgrade, adopt, provision, remove. Detail tabs with a switch port map, PoE control, and port rename |
-| **Clients**    | Network, uplink AP or switch port, signal, traffic. Filter and sort. Block, kick, fixed IP, guest authorization, forget                                                                      |
-| **Networks**   | VLAN list with a detail panel. Create, edit, and delete, with a dependency check before a delete                                                                                             |
+| **Clients**    | Network, uplink AP or switch port, link quality, traffic. Filter and sort. Diagnose why a client drops. Block, kick, fixed IP, guest authorization, forget                                   |
+| **Networks**   | VLANs with clients and address pool use. Create, edit, and delete, with a dependency check before a delete. Tabs for local DNS, VPN status, and guest vouchers                               |
 | **Firewall**   | Policies grouped by zone pair in evaluation order, plus zones, ACL, and NAT. Detail panels, enable/disable, logging, delete, and pick-up-and-move reordering                                 |
-| **Topology**   | Zoomable network tree with pan, zoom, fit-to-view, and a device cursor that opens the device                                                                                                 |
+| **Topology**   | The site as a tree of connections, with mesh links, trouble marked in place, search, zoom, and a panel for the selected device                                                               |
 | **Events**     | Live stream with an events-by-hour heatmap, 10K buffer, pause, category filter, search, event detail, older history, and an alarms view with archive                                         |
 | **Stats**      | WAN bandwidth, client counts, DPI breakdown (1h/24h/7d/30d)                                                                                                                                  |
 | **WiFi**       | AP health across 2.4/5/6 GHz, per-client experience, SSID management, channel map, neighboring APs, and roaming history                                                                      |
@@ -385,20 +310,27 @@ Anything disruptive asks first and says what it costs. Every command shows a pro
 
 ### ✦ Gallery
 
-Every capture below is the built-in `--demo-fleet` network at 183x47 in Ghostty.
+Every capture below is the built-in `--demo-fleet` network at 185x52 in Ghostty.
 
 **Devices**: model, firmware with update markers, client counts, and live CPU/MEM, plus the switch port map in the detail panel
 
 <p align="center">
-  <img src="docs/images/tui-devices.png" alt="unifly TUI Devices screen with model, IP, firmware, client count, CPU, memory, traffic, and uptime columns" width="440">
+  <img src="docs/images/tui-devices.png" alt="unifly TUI Devices screen: a table with model, IP, firmware, clients, CPU, memory, traffic, uptime, uplink, and MAC columns" width="440">
   <img src="docs/images/tui-devices-ports.png" alt="unifly TUI device detail for sw-core on the Ports tab, showing a colored port map and per-port link speed" width="440">
 </p>
 
-**Clients and Networks**: every client with its network and uplink, and each VLAN with its gateway, subnet, and IPv6 mode
+**Clients and Diagnose**: every client with its network, uplink, and link quality, and the evidence for why one keeps dropping
 
 <p align="center">
-  <img src="docs/images/tui-clients.png" alt="unifly TUI Clients screen with type, IP, MAC, network, uplink, signal, traffic, and duration columns" width="440">
-  <img src="docs/images/tui-networks.png" alt="unifly TUI Networks screen listing six VLANs with gateway, subnet, DHCP, and IPv6 mode" width="440">
+  <img src="docs/images/tui-clients.png" alt="unifly TUI Clients screen: a table with type, IP, link quality, traffic, network, uplink, and MAC columns" width="440">
+  <img src="docs/images/tui-diagnose.png" alt="unifly TUI client diagnosis: a verdict, the evidence for it, and a timeline of connects and disconnects" width="440">
+</p>
+
+**Networks**: each VLAN with its clients and address pool, and tabs for local DNS records, VPNs, and guest vouchers
+
+<p align="center">
+  <img src="docs/images/tui-networks.png" alt="unifly TUI Networks screen listing six VLANs with client counts, subnet, DHCP pool use, and IPv6 mode" width="440">
+  <img src="docs/images/tui-vpn.png" alt="unifly TUI VPN tab: a WireGuard server with its remote users, a site-to-site tunnel, and two VPN clients, with a detail panel for the tunnel" width="440">
 </p>
 
 **Wi-Fi observability**: AP health across every band, per-client experience, and the neighbors your APs can hear
@@ -409,11 +341,11 @@ Every capture below is the built-in `--demo-fleet` network at 183x47 in Ghostty.
   <img src="docs/images/tui-wifi-neighbors.png" alt="unifly TUI Wi-Fi Neighbors tab listing nearby networks with channel, signal, band, and security" width="290">
 </p>
 
-**Firewall and Topology**: policies grouped by zone pair in the order they apply, and the uplink tree from the gateway out
+**Firewall and Topology**: policies grouped by zone pair in the order they apply, and the site as a tree of connections with trouble marked in place
 
 <p align="center">
   <img src="docs/images/tui-firewall.png" alt="unifly TUI Firewall policies grouped by source and destination zone in evaluation order" width="440">
-  <img src="docs/images/tui-topology.png" alt="unifly TUI Topology screen showing the gateway, core switch, edge switches, and APs with uplink ports and a mesh link" width="440">
+  <img src="docs/images/tui-topology.png" alt="unifly TUI Topology screen: the gateway, core switch, edge switches, and access points with uplink ports and a mesh link" width="440">
 </p>
 
 **Events**: the live stream with an events-by-hour heatmap
@@ -431,10 +363,11 @@ Every capture below is the built-in `--demo-fleet` network at 183x47 in Ghostty.
   <img src="docs/images/tui-stats-30d.png" alt="unifly TUI Stats screen, 30 day window" width="440">
 </p>
 
-**Help overlay**: every keybinding at a glance
+**Jump and help**: `Ctrl+k` finds anything on the site by name, IP, or MAC, and `?` lists the keys that work where you are
 
 <p align="center">
-  <img src="docs/images/tui-help.png" alt="unifly TUI help overlay listing navigation and global keybindings over the dashboard" width="900">
+  <img src="docs/images/tui-jump.png" alt="unifly TUI jump palette over the dashboard with matches for a typed name" width="440">
+  <img src="docs/images/tui-help.png" alt="unifly TUI help overlay listing navigation and global keybindings over the dashboard" width="440">
 </p>
 
 Full keybinding reference and screen details in the [TUI documentation](https://hyperb1iss.github.io/unifly/reference/tui).
@@ -459,21 +392,20 @@ Deep dive: [Architecture documentation](https://hyperb1iss.github.io/unifly/arch
 ```bash
 unifly config init             # Local controller setup wizard
 unifly config cloud-setup      # Site Manager cloud setup wizard
-unifly config profiles         # List profiles (* marks active)
+unifly config profiles         # List profiles (* marks the default)
 unifly config use office       # Switch default profile
 unifly -p home devices list    # One-off override
 ```
 
-Named profiles for multiple controllers, OS keyring credential storage, environment variable overrides, and TOML config files. A `[defaults]` section supplies fallbacks for any profile that leaves a value unset:
+Profiles live in `~/.config/unifly/config.toml` (`%APPDATA%\unifly\config\config.toml` on Windows). For scripts and CI, skip the file and set two variables:
 
-```toml
-# ~/.config/unifly/config.toml
-[defaults]
-insecure = false # accept self-signed certificates when true
-timeout = 30     # request timeout in seconds
+```bash
+export UNIFI_URL="https://192.168.1.1"
+export UNIFI_API_KEY="your-api-key"
+unifly devices list -o json    # Add -k if the controller has a self-signed certificate
 ```
 
-CLI flags and environment variables win over profile values, which win over `[defaults]`. Full details: [Configuration guide](https://hyperb1iss.github.io/unifly/guide/configuration)
+Flags and environment variables win over the profile, and the profile wins over the `[defaults]` section. The saved username is the exception: it wins over `UNIFI_USERNAME`. Every setting and variable is in the [Configuration guide](https://hyperb1iss.github.io/unifly/guide/configuration/).
 
 ---
 
@@ -513,9 +445,9 @@ npx skills add hyperb1iss/unifly                    # Claude Code, Cursor, Copil
 npx skills add hyperb1iss/unifly -a claude-code     # Target a specific agent
 ```
 
-`unifly skill --install` works offline, prints the installed path, and is safe to rerun. It upgrades a skill from `npx skills add` or an earlier release in place, and leaves any other `SKILL.md` alone unless you pass `--force`. Use `--dir <path>` for any other skills directory.
+`unifly skill --install` works offline, prints the installed path, and is safe to rerun. It upgrades a skill from `npx skills add` or an earlier release in place, and leaves any other `SKILL.md` alone unless you pass `--force`. Use `--dir <path>` for any other skills directory. `npx skills add` installs the same skill without the binary, but an agent still needs the binary to load the guide.
 
-The skill loads the guide from your installed binary. Try `unifly skill workflows` offline. For the Network Manager agent and status and audit shortcuts, install the full plugin inside Claude Code.
+The skill loads the guide from your installed binary. Try `unifly skill workflows` offline. For the Network Manager agent and the status, diagnose, and audit commands, install the full plugin inside Claude Code.
 
 ```text
 /plugin marketplace add hyperb1iss/unifly
@@ -540,44 +472,17 @@ If it saved you a trip to the web UI today, **sponsorship is what keeps the poli
 
 ## 🦋 Development
 
-### Prerequisites
-
-- Rust 1.94+ (edition 2024)
-- A UniFi Network controller (Cloud Key, Dream Machine, or self-hosted)
-
-### Build
+You need [rustup](https://rustup.rs/), [just](https://github.com/casey/just), Node.js for Prettier, and `lld` on Linux. You don't need a controller: the tests use mocks, and `--demo-fleet` runs the TUI and most read-only commands offline.
 
 ```bash
 git clone https://github.com/hyperb1iss/unifly.git
 cd unifly
-cargo build --workspace
+just check                     # Format, clippy, and tests: the gate CI runs
+just tui --demo-fleet          # Run the dashboard from source
+just cli --demo-fleet devices list
 ```
 
-### Test & Lint
-
-```bash
-cargo test --workspace
-cargo clippy --workspace --all-targets
-```
-
-### Run
-
-```bash
-cargo run -p unifly -- devices list
-cargo run -p unifly -- tui
-```
-
-### Workspace Layout
-
-```
-crates/
-  unifly-api/      # Library: HTTP/WS transport, Controller, DataStore, domain models
-  unifly/          # Single binary: CLI commands + tui subcommand, config, profiles
-```
-
-### Lint Policy
-
-Pedantic clippy with `unsafe_code = "forbid"`. See `Cargo.toml` workspace lints for the full configuration. It's opinionated and we like it that way.
+Pedantic clippy with `unsafe_code = "forbid"`. It's opinionated and we like it that way. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and code style.
 
 ---
 

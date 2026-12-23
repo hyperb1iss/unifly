@@ -112,7 +112,7 @@ where
 
 /// Deserialize a string that UniFi sometimes sends as a bare number
 /// (e.g. `"ht": 20` vs `"ht": "20"`). Non-scalar values become `None`.
-fn lenient_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+pub(crate) fn lenient_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -165,6 +165,15 @@ where
 {
     let value = Option::<serde_json::Value>::deserialize(deserializer)?;
     Ok(value.as_ref().and_then(lenient_u64_from_value))
+}
+
+/// See [`lenient_u32`].
+pub(crate) fn lenient_i64<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let count = lenient_u64(deserializer)?;
+    Ok(count.and_then(|count| i64::try_from(count).ok()))
 }
 
 /// See [`lenient_u32`]; accepts any finite number or numeric string.
@@ -320,6 +329,21 @@ pub struct SessionClientEntry {
     pub tx_bytes: Option<i64>,
     #[serde(default)]
     pub rx_bytes: Option<i64>,
+    /// The totals of a wired station, as its switch counts them.
+    #[serde(default, rename = "wired-tx_bytes", deserialize_with = "lenient_u64")]
+    pub wired_tx_bytes: Option<u64>,
+    #[serde(default, rename = "wired-rx_bytes", deserialize_with = "lenient_u64")]
+    pub wired_rx_bytes: Option<u64>,
+    /// What the station moves right now, in bytes per second.
+    #[serde(default, rename = "tx_bytes-r", deserialize_with = "lenient_f64")]
+    pub tx_bytes_r: Option<f64>,
+    #[serde(default, rename = "rx_bytes-r", deserialize_with = "lenient_f64")]
+    pub rx_bytes_r: Option<f64>,
+    /// The same for a wired station, as its switch counts it.
+    #[serde(default, rename = "wired-tx_bytes-r", deserialize_with = "lenient_f64")]
+    pub wired_tx_bytes_r: Option<f64>,
+    #[serde(default, rename = "wired-rx_bytes-r", deserialize_with = "lenient_f64")]
+    pub wired_rx_bytes_r: Option<f64>,
     #[serde(default)]
     pub tx_rate: Option<i64>,
     #[serde(default)]

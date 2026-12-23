@@ -1,20 +1,61 @@
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use color_eyre::eyre::Result;
 
+use super::focus::Overlay;
 use super::{App, ConnectionStatus};
-use crate::tui::action::{Action, Notification};
+use crate::tui::action::{Access, Action, Notification};
 use crate::tui::screen::ScreenId;
 
 impl App {
+    /// Run what the user's last input led to, and keep what came without
+    /// them for the next frame.
+    pub(super) fn run_queued(&mut self) -> Result<()> {
+        while let Ok(action) = self.action_rx.try_recv() {
+            if action.is_arrival() {
+                self.arrivals.push(action);
+            } else {
+                self.process_action(&action)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Take in what came since the last frame, and everything it leads to,
+    /// right before the next one is drawn.
+    pub(super) fn take_arrivals(&mut self) -> Result<bool> {
+        self.run_queued()?;
+        if self.arrivals.is_empty() {
+            return Ok(false);
+        }
+        let aim = self.aim();
+        for action in std::mem::take(&mut self.arrivals) {
+            self.process_action(&action)?;
+        }
+        self.run_queued()?;
+        self.note_moved(&aim);
+        Ok(true)
+    }
+
     /// Process a single action — update app state and propagate to components.
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     pub(super) fn process_action(&mut self, action: &Action) -> Result<()> {
+        if let Action::FromController { generation, action } = action {
+            if *generation == self.generation {
+                return self.process_action(action);
+            }
+            if action.is_failed_write() {
+                self.show_notification(Notification::left_behind());
+            }
+            return Ok(());
+        }
         let invalidates = action_invalidates(action);
         if self.handle_monitor_action(action)?
-            || self.handle_command_action(action)?
+            || self.handle_command_action(action)
             || self.handle_networks_firewall_action(action)?
+            || self.handle_services_action(action)?
             || self.handle_devices_clients_action(action)?
             || self.handle_setup_action(action)?
         {
@@ -34,13 +75,10 @@ impl App {
             }
             Action::Resize(w, h) => {
                 self.terminal_size = (*w, *h);
+                #[cfg(feature = "tui-graphics")]
+                crate::tui::graphics::follow_cell_size();
             }
             Action::SwitchScreen(target) => self.switch_screen(*target)?,
-            Action::PressKey(key) => {
-                if let Some(next) = self.handle_key_event(*key)? {
-                    self.action_tx.send(next)?;
-                }
-            }
             Action::GoBack => {
                 // Going back does not arm another "back", or Esc would
                 // bounce between the same two screens.
@@ -49,28 +87,25 @@ impl App {
                     self.previous_screen = None;
                 }
             }
-            Action::OpenPrompt(request) => {
-                let input =
-                    crate::tui::widgets::line_input::LineInput::new(request.initial.clone());
-                self.prompt = Some((request.clone(), input));
-                self.prompt_revealed = false;
-            }
+            Action::OpenPrompt(request) => self.open_prompt(request),
             Action::Repaint => {
                 self.repaint = true;
             }
             Action::Refresh => self.refresh_now(),
             Action::ShowDevice(_) => self.show_entity(ScreenId::Devices, action)?,
             Action::ShowClient(_) => self.show_entity(ScreenId::Clients, action)?,
+            Action::ShowAlarms(_) => {
+                self.switch_screen(ScreenId::Events)?;
+                self.forward_to_screen(ScreenId::Events, action)?;
+            }
             Action::DiagnoseClient(mac) => self.diagnose_client(mac),
-            Action::ToggleHelp => {
-                self.help_visible = !self.help_visible;
-            }
-            Action::ToggleNotices => {
-                self.notices_visible = !self.notices_visible;
-            }
-            Action::ToggleAbout => {
-                self.about_visible = !self.about_visible;
-            }
+            Action::TogglePalette => self.toggle_palette(),
+            Action::Copy(value) => self.copy(value),
+            Action::JumpTo(target) => self.choose(target)?,
+            Action::OpenThemePicker => self.open_theme_picker(),
+            Action::ToggleHelp => self.toggle(Overlay::Help),
+            Action::ToggleNotices => self.toggle(Overlay::Notices),
+            Action::ToggleAbout => self.toggle(Overlay::About),
             Action::OpenSearch => self.open_search(),
             Action::SearchSubmit => {
                 // The screen keeps filtering by the query; only the bar
@@ -120,7 +155,6 @@ impl App {
                 }
                 self.needs_redraw = true;
             }
-            Action::Render => {}
             Action::Tick => {
                 self.forward_to_all_screens(action)?;
 
@@ -146,6 +180,7 @@ impl App {
             | Action::WifiBroadcastsUpdated(_)
             | Action::EventReceived(_)
             | Action::HealthUpdated(_)
+            | Action::HealthFailed
             | Action::WifiNeighborsUpdated(_)
             | Action::WifiChannelsUpdated(_)
             | Action::WifiClientDetailLoaded { .. }
@@ -154,11 +189,34 @@ impl App {
             | Action::WifiRoamHistoryFailed { .. }
             | Action::StatsUpdated(_)
             | Action::NetworkEditResult(_) => {
+                self.index_update(action);
                 self.forward_to_all_screens(action)?;
             }
             Action::ControllerChanged => {
-                self.diagnosis = None;
+                self.generation += 1;
+                self.notices.abandon_work();
+                // The status bar speaks for the controller being connected
+                // to from this moment, and not from whenever the bridge
+                // first reports.
+                self.connection_status = ConnectionStatus::Connecting;
+                self.connection_error = None;
+                self.access = Access::default();
                 self.locating.clear();
+                self.ssid_writes.clear();
+                // Work still running on the controller that went holds the
+                // old flags, and must not hold up the next one.
+                self.refreshing = Arc::default();
+                self.policy_move = Arc::default();
+                self.diagnosis = None;
+                // What is asked, and what the palette lists, is about the
+                // controller that went.
+                if matches!(
+                    self.overlay,
+                    Some(Overlay::Confirm(_) | Overlay::Prompt(_) | Overlay::Palette(_))
+                ) {
+                    self.overlay = None;
+                }
+                self.reset_palette();
                 self.forward_to_all_screens(action)?;
             }
             Action::AccessUpdated(access) => {
@@ -220,13 +278,13 @@ impl App {
         {
             return;
         }
-        let refreshing = std::sync::Arc::clone(&self.refreshing);
-        self.spawn_op("Refreshing\u{2026}", async move {
+        let refreshing = Arc::clone(&self.refreshing);
+        self.spawn_read("Refreshing\u{2026}", async move {
             let result = controller.full_refresh().await;
             refreshing.store(false, std::sync::atomic::Ordering::SeqCst);
             match result {
                 Ok(()) => Notification::success("Data refreshed"),
-                Err(error) => Notification::error(format!("Refresh failed: {error}")),
+                Err(error) => Notification::error("Refresh failed").because(error),
             }
         });
         if self.active_screen == ScreenId::Stats {
@@ -262,8 +320,7 @@ impl App {
 fn action_invalidates(action: &Action) -> bool {
     !matches!(
         action,
-        Action::Render
-            | Action::Tick
+        Action::Tick
             | Action::RequestWifiNeighbors(_)
             | Action::RequestWifiChannels
             | Action::RequestWifiClientDetail(_)
