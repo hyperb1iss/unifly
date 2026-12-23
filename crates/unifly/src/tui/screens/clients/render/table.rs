@@ -255,7 +255,9 @@ fn identity_columns<'a>(
         .max(39)
         .shrink_to(15);
     sheet
-        .column("MAC", |row| filtered[row].mac.to_string())
+        .column("MAC", |row| {
+            known(filtered[row].hardware_mac().map(ToString::to_string))
+        })
         .rank(3);
     sheet
         .column("Network", |row| {
@@ -337,6 +339,7 @@ fn link_cell(links: &LinkIndex, client: &Client) -> Line<'static> {
 
 #[cfg(test)]
 mod tests {
+    use crate::tui::component::Component;
     use std::sync::Arc;
 
     use crossterm::event::{KeyCode, KeyEvent};
@@ -521,6 +524,29 @@ mod tests {
         let screen = screen_of(vec![client(1, "quiet", &json!({}))]);
         let text = draw(&screen, 120, 10).join("\n");
         assert!(!text.contains("0B/0B"), "{text}");
+    }
+
+    #[test]
+    fn a_client_without_a_mac_shows_and_copies_none() {
+        // What an Integration VPN client is keyed by: its record's ID.
+        let stand_in = "9b2f6c1e:7a3d:4c5b:8e9f:0a1b2c3d4e5f";
+        let vpn = json!({ "client_type": "Vpn", "mac": stand_in, "ip": "10.40.70.5" });
+        let mut screen = screen_of(vec![client(1, "selene-vpn", &vpn)]);
+
+        let table = draw(&screen, 185, 12).join("\n");
+        press(&mut screen, KeyCode::Enter);
+        let detail = draw(&screen, 185, 40).join("\n");
+        for text in [&table, &detail] {
+            assert!(text.contains("MAC") && !text.contains("9b2f"), "{text}");
+        }
+        let copied: Vec<_> = screen.copyable().iter().map(|copy| copy.what).collect();
+        assert_eq!(copied, ["IP"]);
+
+        screen.apply_action(&Action::SearchInput("9b2f".into()));
+        assert!(
+            screen.filtered_clients().is_empty(),
+            "nothing shown says so"
+        );
     }
 
     #[test]

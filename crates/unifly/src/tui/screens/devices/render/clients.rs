@@ -52,7 +52,9 @@ pub(super) fn render(
         .max(39)
         .shrink_to(15);
     sheet
-        .column("MAC", |row| clients[row].mac.to_string())
+        .column("MAC", |row| {
+            known(clients[row].hardware_mac().map(ToString::to_string))
+        })
         .rank(1);
     // A gateway lists the clients of the devices behind it, so each row
     // says which one; a list that is all this device's own needs no column.

@@ -4,7 +4,7 @@ use super::ClientsScreen;
 use super::view::{ClientSort, filter_matches};
 
 use ratatui::widgets::TableState;
-use unifly_api::{Client, EntityId};
+use unifly_api::{Client, EntityId, MacAddress};
 
 use crate::cli::commands::util::order;
 use crate::tui::action::{Action, ClientTypeFilter, Notification};
@@ -316,7 +316,7 @@ fn matches_query(client: &Client, query: &str) -> bool {
     holds(client.name.as_deref())
         || holds(client.hostname.as_deref())
         || crate::tui::search::address_matches(client.addresses(), query)
-        || client.mac.to_string().to_lowercase().contains(query)
+        || holds(client.hardware_mac().map(MacAddress::as_str))
 }
 
 #[cfg(test)]
