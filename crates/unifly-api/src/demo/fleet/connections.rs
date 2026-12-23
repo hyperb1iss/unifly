@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
+use super::clients::radio_for;
 use super::history::event;
 use super::{AP_BASE, DemoClient, Fleet};
 use crate::demo::catalog::OFFLINE_AP;
@@ -216,14 +217,10 @@ fn log_row(
     let (from, to) = step.ends();
     let place = |index: Option<usize>| index.map(|index| &fleet.devices[index]);
     let wireless = demo.client.wireless.as_ref();
-    let frequency = wireless.and_then(|wireless| wireless.frequency_ghz);
-    let channel = place(to.or(from))
-        .and_then(|ap| {
-            ap.radios.iter().find(|radio| {
-                frequency.is_some_and(|frequency| (radio.frequency_ghz - frequency).abs() < 0.1)
-            })
-        })
-        .and_then(|radio| radio.channel);
+    // The access point of that time may lack the band the client is on now.
+    let radio = place(to.or(from))
+        .zip(wireless.and_then(|wireless| wireless.frequency_ghz))
+        .and_then(|(ap, band)| radio_for(ap, band));
     // One that never leaves its access point reads much the same each time.
     let signal = if demo.mobile {
         -i32::try_from(rng.range(44, 74)).unwrap_or(60)
@@ -234,12 +231,21 @@ fn log_row(
         at,
         (place(from).map(name), place(to).map(name)),
         &Reading {
-            frequency,
-            channel,
+            frequency: radio.map(|radio| radio.frequency_ghz),
+            channel: radio.and_then(|radio| radio.channel),
             signal: Some(signal),
             ssid: wireless.and_then(|wireless| wireless.ssid.as_deref()),
         },
     )
+}
+
+/// A radio's band as the connection log writes it.
+fn band(frequency_ghz: f32) -> &'static str {
+    match frequency_ghz {
+        frequency if frequency > 5.5 => "6g",
+        frequency if frequency > 4.5 => "5g",
+        _ => "2.4g",
+    }
 }
 
 /// The radio side of a connection log row.
@@ -262,11 +268,6 @@ pub(crate) fn row(
         (Some(_), None) => ("CLIENT_DISCONNECTED_WIRELESS", "Disconnected"),
         _ => ("CLIENT_CONNECTED_WIRELESS", "Connected"),
     };
-    let band = match reading.frequency.unwrap_or(5.0) {
-        frequency if frequency > 5.5 => "6g",
-        frequency if frequency > 4.5 => "5g",
-        _ => "2.4g",
-    };
     json!({
         "key": key,
         "event_type": label,
@@ -275,8 +276,8 @@ pub(crate) fn row(
             "DEVICE_FROM": { "name": from.unwrap_or_default() },
             "DEVICE_TO": { "name": to.unwrap_or_default() },
             "SIGNAL_STRENGTH": { "name": reading.signal.unwrap_or(-60).to_string() },
-            "RADIO_BAND": { "name": band },
-            "CHANNEL": { "name": reading.channel.unwrap_or(36).to_string() },
+            "RADIO_BAND": { "name": reading.frequency.map(band).unwrap_or_default() },
+            "CHANNEL": { "name": reading.channel.map(|channel| channel.to_string()).unwrap_or_default() },
             "WLAN": { "name": reading.ssid.unwrap_or_default() },
         }
     })
@@ -328,6 +329,27 @@ mod tests {
                     .filter_map(|row| row["timestamp"].as_i64())
                     .collect();
                 assert_eq!(events, rows, "both logs hold the same moments");
+            }
+        }
+    }
+
+    /// Access points differ in their bands: an outdoor one has no 6 GHz
+    /// radio for a laptop that is on 6 GHz elsewhere now.
+    #[test]
+    fn every_connection_is_on_a_radio_its_access_point_has() {
+        let anchor: Timestamp = "2026-06-11T21:30:00Z".parse().expect("anchor");
+        for seed in [7, 42, 1_234] {
+            let fleet = Fleet::generate(seed, anchor);
+            for row in fleet.connection_logs.values().flatten() {
+                let on = end(row, "DEVICE_TO").or(end(row, "DEVICE_FROM"));
+                let ap = fleet.devices.iter().find(|ap| Some(name(ap)) == on);
+                let radios = &ap.expect("a known access point").radios;
+                let has_it = radios.iter().any(|radio| {
+                    let channel = radio.channel.map(|channel| channel.to_string());
+                    end(row, "RADIO_BAND") == Some(band(radio.frequency_ghz))
+                        && end(row, "CHANNEL") == channel.as_deref()
+                });
+                assert!(has_it, "{on:?} has no such radio: {row}");
             }
         }
     }
