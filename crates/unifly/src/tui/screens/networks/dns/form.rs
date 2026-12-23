@@ -10,7 +10,7 @@ use unifly_api::model::{DnsPolicy, DnsPolicyType};
 
 use super::super::form::{Draft, ServiceForm};
 use super::super::state::format_lease_time;
-use super::{answer, owner_name};
+use super::repeated;
 
 /// Longest name the controller takes.
 const MAX_NAME: usize = 127;
@@ -100,7 +100,7 @@ impl DnsForm {
             domain: Some(name),
             domains: None,
             upstream: None,
-            value: Some(value.clone()),
+            value: Some(value),
             ttl_seconds: has(DnsField::Ttl).then(|| self.ttl()).transpose()?,
             priority: number(DnsField::Priority)?,
             ipv4_address: None,
@@ -115,23 +115,8 @@ impl DnsForm {
             port: number(DnsField::Port)?,
             weight: number(DnsField::Weight)?,
         };
-        let taken = existing.iter().find(|record| {
-            record.policy_type == kind
-                && Some(&record.domain) == request.domain.as_ref()
-                && record.server_domain.as_ref().unwrap_or(&record.value) == &value
-                && record.service == request.service
-                && record.protocol == request.protocol
-                && record.port == request.port
-        });
-        if let Some(record) = taken {
-            return invalid(
-                DnsField::Name,
-                format!(
-                    "{} already answers with {}",
-                    owner_name(record),
-                    answer(record)
-                ),
-            );
+        if let Some(taken) = repeated(&request, existing) {
+            return invalid(DnsField::Name, taken);
         }
         Ok(request)
     }

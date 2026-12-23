@@ -5,10 +5,11 @@ pub(super) mod form;
 mod render;
 
 use std::net::IpAddr;
+use std::sync::Arc;
 
 use crossterm::event::KeyCode;
-use unifly_api::EntityId;
 use unifly_api::model::{DnsPolicy, DnsPolicyType, EntityOrigin};
+use unifly_api::{CreateDnsPolicyRequest, EntityId};
 
 use crate::tui::action::{Action, ConfirmRequest, Notification, ServiceWrite};
 use crate::tui::copy::Copyable;
@@ -37,6 +38,51 @@ pub(crate) fn answer(record: &DnsPolicy) -> String {
         (Some(server), None) => server.clone(),
         _ => record.value.clone(),
     }
+}
+
+/// Whether the controller holds what a request asked for in a field it may
+/// leave out. A name is the same in any case and with or without the root's
+/// dot, and an address can be spelled in several ways.
+pub(crate) fn same_text(asked: Option<&String>, held: Option<&String>) -> bool {
+    let spelled = |text: &String| {
+        text.parse::<IpAddr>().map_or_else(
+            |_| text.trim_end_matches('.').to_ascii_lowercase(),
+            |address| address.to_string(),
+        )
+    };
+    asked.is_none_or(|asked| held.is_some_and(|held| spelled(asked) == spelled(held)))
+}
+
+/// Whether `record` answers with what `request` asks it to.
+pub(crate) fn same_answer(request: &CreateDnsPolicyRequest, record: &DnsPolicy) -> bool {
+    let answer = record.server_domain.as_ref().unwrap_or(&record.value);
+    if request.policy_type == DnsPolicyType::TxtRecord {
+        // Every letter of a text counts. Quotes around it are not part of it.
+        let asked = request.value.as_deref().unwrap_or_default();
+        return asked.trim_matches('"') == answer.trim_matches('"');
+    }
+    same_text(request.value.as_ref(), Some(answer))
+}
+
+/// Why `request` would add nothing: one of the records there answers the
+/// same already.
+pub(crate) fn repeated(
+    request: &CreateDnsPolicyRequest,
+    existing: &[Arc<DnsPolicy>],
+) -> Option<String> {
+    let record = existing.iter().find(|record| {
+        record.policy_type == request.policy_type
+            && same_text(request.domain.as_ref(), Some(&record.domain))
+            && same_answer(request, record)
+            && same_text(request.service.as_ref(), record.service.as_ref())
+            && same_text(request.protocol.as_ref(), record.protocol.as_ref())
+            && (request.port.is_none() || request.port == record.port)
+    })?;
+    Some(format!(
+        "{} already answers with {}",
+        owner_name(record),
+        answer(record)
+    ))
 }
 
 /// The name a record answers for, then what it answers.

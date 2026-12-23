@@ -323,6 +323,38 @@ fn a_draft_the_controller_would_refuse_stays_open_with_the_reason() {
     }
 }
 
+/// A name is the same in any case and with or without the root's dot, and
+/// so is a host a record points at. An address has many spellings.
+#[test]
+fn a_record_that_is_there_under_another_spelling_is_a_duplicate() {
+    for (existing, steps, fields) in [
+        (
+            json!({ "domain": "NAS.Studio.Example." }),
+            0,
+            vec!["nas.studio.example", "10.40.20.5"],
+        ),
+        (
+            json!({ "policy_type": "AaaaRecord", "value": "2001:0DB8:0::21" }),
+            1,
+            vec!["nas.studio.example", "2001:db8::21"],
+        ),
+        (
+            json!({ "policy_type": "CnameRecord", "value": "Files.Studio.Example." }),
+            2,
+            vec!["nas.studio.example", "files.studio.example"],
+        ),
+    ] {
+        let mut screen = dns_screen(vec![record("nas", &existing)]);
+        fill(&mut screen, steps, &fields);
+        let kept = submit(&mut screen).expect_err("a duplicate");
+        assert!(kept.contains("already answers with"), "{existing}\n{kept}");
+    }
+    // Another answer under the same name is a record of its own.
+    let mut screen = dns_screen(vec![record("nas", &json!({}))]);
+    fill(&mut screen, 0, &["nas.studio.example", "10.40.20.6"]);
+    submit(&mut screen).expect("a second address");
+}
+
 #[test]
 fn an_alias_may_live_a_week_and_other_records_a_day() {
     let mut screen = dns_screen(Vec::new());

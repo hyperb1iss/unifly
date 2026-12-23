@@ -40,7 +40,10 @@ use self::offer::Offer;
 use self::usage::Usage;
 use self::vpn::VpnTab;
 
-pub(crate) use self::dns::{answer as dns_record_answer, owner_name as dns_record_name};
+pub(crate) use self::dns::{
+    answer as dns_record_answer, owner_name as dns_record_name, repeated as repeated_dns_record,
+    same_answer as same_dns_answer, same_text as same_dns_text,
+};
 pub(crate) use self::vpn::listing as vpn_listing;
 
 pub struct NetworksScreen {

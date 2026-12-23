@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use crossterm::event::KeyCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -13,8 +15,16 @@ use crate::tui::app::services::tests::{drawn, open, press, toast, write};
 
 const NAME: &str = "vault.studio.example";
 
-/// Fill the form for an A record named [`NAME`] and send it to a
-/// controller that answers `created`, and lists `listed` from then on.
+/// Fill the form for an A record named [`NAME`] and send it.
+fn fill_and_send(app: &mut App) {
+    press(app, [KeyCode::Char('c'), KeyCode::Tab]);
+    press(app, NAME.chars().map(KeyCode::Char));
+    press(app, [KeyCode::Tab]);
+    press(app, "10.40.20.5".chars().map(KeyCode::Char));
+    press(app, [KeyCode::Enter]);
+}
+
+/// Create the record of [`fill_and_send`] on a controller that answers `created`, and lists `listed` from then on.
 async fn create(created: Value, listed: &[Value]) -> (App, Notification) {
     let server = MockServer::start().await;
     let controller = controller(&server).await;
@@ -35,11 +45,7 @@ async fn create(created: Value, listed: &[Value]) -> (App, Notification) {
 
     let mut app = App::new(Some(controller), None, false, true);
     open(&mut app, NetworksSubTab::Dns);
-    press(&mut app, [KeyCode::Char('c'), KeyCode::Tab]);
-    press(&mut app, NAME.chars().map(KeyCode::Char));
-    press(&mut app, [KeyCode::Tab]);
-    press(&mut app, "10.40.20.5".chars().map(KeyCode::Char));
-    press(&mut app, [KeyCode::Enter]);
+    fill_and_send(&mut app);
     let toast = toast(&mut app).await;
     server.verify().await;
     (app, toast)
@@ -114,6 +120,45 @@ async fn a_record_counts_as_created_only_once_it_is_listed_as_asked() {
             format!("The controller added {NAME} with a different {what}")
         );
     }
+}
+
+/// A record the controller already had is not one this create made, even
+/// when the answer to the create names none. The screen here has yet to
+/// hear of it, as when redaction shows it under another name.
+#[tokio::test]
+async fn a_record_that_was_there_before_is_refused_and_never_called_created() {
+    let server = MockServer::start().await;
+    let controller = controller(&server).await;
+    mount_refresh(&server).await;
+    let records = format!("/proxy/network/integration/v1/sites/{SITE}/dns/policies");
+    Mock::given(method("POST"))
+        .and(path(records.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let older = record(&json!({ "domain": "Vault.Studio.Example." }));
+    Mock::given(method("GET"))
+        .and(path(records))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(&[older])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    controller.refresh_dns_policies().await.expect("records");
+
+    let mut app = App::new(Some(controller), None, false, true);
+    open(&mut app, NetworksSubTab::Dns);
+    fill_and_send(&mut app);
+    let settled = tokio::time::timeout(Duration::from_secs(10), app.action_rx.recv()).await;
+    let settled = settled.expect("the form hears back").expect("an answer");
+    app.process_action(&settled).expect("action");
+    let form = drawn(&app);
+    assert!(form.contains("New DNS record"), "{form}");
+    assert!(
+        form.contains("Vault.Studio.Example. already answers with 10.40.20.5"),
+        "{form}"
+    );
+    server.verify().await;
 }
 
 /// Every type is read back from fields of its own, so each could differ

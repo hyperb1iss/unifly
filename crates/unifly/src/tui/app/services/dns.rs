@@ -1,18 +1,19 @@
 //! DNS records: the switch, the delete, and the create.
 
-use std::net::IpAddr;
 use std::sync::Arc;
 
 use tracing::warn;
 
-use unifly_api::model::{DnsPolicy, DnsPolicyType};
+use unifly_api::model::DnsPolicy;
 use unifly_api::{
     Command, CommandResult, Controller, CreateDnsPolicyRequest, EntityId, UpdateDnsPolicyRequest,
 };
 
 use super::{App, kept, unread};
 use crate::tui::action::{Action, Notification};
-use crate::tui::screens::networks::dns_record_name;
+use crate::tui::screens::networks::{
+    dns_record_name, repeated_dns_record, same_dns_answer, same_dns_text,
+};
 
 fn dns_record(controller: &Controller, id: &EntityId) -> Option<Arc<DnsPolicy>> {
     controller
@@ -106,8 +107,15 @@ impl App {
             return;
         };
         let name = self.shown_text(&request.name);
-        let request = request.clone();
         let deliveries = self.deliveries();
+        // The form has checked this against the records on screen, which a
+        // redacting session changes. It also means that a match found after
+        // the write was not on the list before it.
+        if let Some(taken) = repeated_dns_record(request, &controller.dns_policies_snapshot()) {
+            deliveries.send(Action::ServiceCreated(Err(self.shown_text(&taken))));
+            return;
+        }
+        let request = request.clone();
         tokio::spawn(async move {
             let command = Command::CreateDnsPolicy(request.clone());
             let answered = match controller.execute(command).await {
@@ -168,39 +176,22 @@ fn made(
     (listed.map(|record| record.id.clone()), toast)
 }
 
-/// A name is the same in any case and with or without the root's dot, and
-/// an address can be spelled in several ways.
-fn spelled(text: &str) -> String {
-    text.parse::<IpAddr>().map_or_else(
-        |_| text.trim_end_matches('.').to_ascii_lowercase(),
-        |address| address.to_string(),
-    )
-}
-
 /// What of `record` is not as `request` asked.
 fn differences(request: &CreateDnsPolicyRequest, record: &DnsPolicy) -> Vec<&'static str> {
-    let same = |asked: Option<&String>, held: Option<&String>| {
-        asked.is_none_or(|asked| held.is_some_and(|held| spelled(asked) == spelled(held)))
-    };
-    let answer = record.server_domain.as_ref().unwrap_or(&record.value);
-    let same_answer = if request.policy_type == DnsPolicyType::TxtRecord {
-        // Every letter of a text counts. Quotes around it are not part of it.
-        let asked = request.value.as_deref().unwrap_or_default();
-        asked.trim_matches('"') == answer.trim_matches('"')
-    } else {
-        same(request.value.as_ref(), Some(answer))
-    };
     [
         ("type", request.policy_type == record.policy_type),
-        ("name", same(request.domain.as_ref(), Some(&record.domain))),
-        ("answer", same_answer),
+        (
+            "name",
+            same_dns_text(request.domain.as_ref(), Some(&record.domain)),
+        ),
+        ("answer", same_dns_answer(request, record)),
         (
             "service",
-            same(request.service.as_ref(), record.service.as_ref()),
+            same_dns_text(request.service.as_ref(), record.service.as_ref()),
         ),
         (
             "transport",
-            same(request.protocol.as_ref(), record.protocol.as_ref()),
+            same_dns_text(request.protocol.as_ref(), record.protocol.as_ref()),
         ),
         ("port", kept(request.port, record.port)),
         ("priority", kept(request.priority, record.priority)),
