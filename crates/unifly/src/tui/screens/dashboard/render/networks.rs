@@ -1,11 +1,10 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use unifly_api::{Client, EntityId, Network};
+use unifly_api::Network;
 
 use crate::tui::screens::events::render::clip;
 use crate::tui::theme;
@@ -198,35 +197,6 @@ fn count_text(clients: Option<(usize, usize)>) -> String {
 }
 
 impl DashboardScreen {
-    /// The network `client` is on. Which of these a client carries, and
-    /// whether its ID is the one the network list uses, depends on the API
-    /// that reported it.
-    fn network_of(&self, client: &Client) -> Option<&Network> {
-        let find = |on: &dyn Fn(&Network) -> bool| {
-            let mut networks = self.networks.iter().map(|net| &**net);
-            networks.find(|net| on(net))
-        };
-        find(&|net| client.network_id.as_ref() == Some(&net.id))
-            .or_else(|| find(&|net| client.network_name.as_ref() == Some(&net.name)))
-            .or_else(|| find(&|net| client.vlan.is_some() && client.vlan == net.vlan_id))
-    }
-
-    /// Clients on each of `networks`, or `None` when there are clients and
-    /// none of them can be placed.
-    fn clients_on(&self, networks: &[&Arc<Network>]) -> Option<Vec<usize>> {
-        let mut counts: HashMap<&EntityId, usize> = HashMap::new();
-        for client in self.clients.iter() {
-            if let Some(net) = self.network_of(client) {
-                *counts.entry(&net.id).or_default() += 1;
-            }
-        }
-        if counts.is_empty() && !self.clients.is_empty() {
-            return None;
-        }
-        let count = |net: &&Arc<Network>| counts.get(&net.id).copied().unwrap_or(0);
-        Some(networks.iter().map(count).collect())
-    }
-
     /// Networks panel: one line per network under a header. What a
     /// network's IPv6 setup is belongs to the Networks screen; here a
     /// mark says only that it has one.
@@ -260,7 +230,10 @@ impl DashboardScreen {
             .iter()
             .map(|net| net.subnet.as_deref().unwrap_or("─"))
             .collect();
-        let counts = self.clients_on(shown);
+        let counts: Option<Vec<usize>> = self.on_networks.as_ref().map(|counts| {
+            let on = |net: &&Arc<Network>| counts.get(&net.id).copied().unwrap_or(0);
+            shown.iter().map(on).collect()
+        });
         let most = counts.iter().flatten().max().copied().unwrap_or(0);
         let clients: Vec<Option<(usize, usize)>> = (0..listed)
             .map(|index| Some((*counts.as_ref()?.get(index)?, most)))

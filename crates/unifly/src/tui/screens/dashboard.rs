@@ -13,7 +13,7 @@ use crossterm::event::{KeyEvent, MouseEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use unifly_api::{Client, Device, MacAddress, Network};
+use unifly_api::{Client, Device, EntityId, MacAddress, Network};
 
 use crate::tui::action::{Access, Action};
 use crate::tui::component::Component;
@@ -26,6 +26,7 @@ mod focus;
 mod helpers;
 mod layout;
 mod render;
+mod standing;
 mod state;
 mod subsystems;
 #[cfg(test)]
@@ -63,6 +64,10 @@ pub struct DashboardScreen {
     devices: Arc<Vec<Arc<Device>>>,
     clients: Arc<Vec<Arc<Client>>>,
     networks: Arc<Vec<Arc<Network>>>,
+    /// The clients with traffic, busiest first.
+    busiest: Vec<Arc<Client>>,
+    /// How many clients are on each network, where any can be placed.
+    on_networks: Option<HashMap<EntityId, usize>>,
     /// The newest events, for the Recent Events panel.
     events: Feed,
     health: subsystems::Health,
@@ -118,6 +123,8 @@ impl DashboardScreen {
             devices: Arc::new(Vec::new()),
             clients: Arc::new(Vec::new()),
             networks: Arc::new(Vec::new()),
+            busiest: Vec::new(),
+            on_networks: None,
             events: Feed::new(RECENT_EVENTS),
             health: subsystems::Health::default(),
             bandwidth_tx: Vec::new(),

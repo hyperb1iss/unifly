@@ -604,6 +604,48 @@ fn with_networks() -> DashboardScreen {
     screen
 }
 
+/// The ranking and the counts are kept between draws, so each has to
+/// follow whichever list changes, in whatever order they come.
+#[test]
+fn top_clients_and_network_counts_follow_the_lists_they_are_from() {
+    let on = |name: &str, traffic: u64, address: &str| {
+        let mut client = Arc::unwrap_or_clone(client(name, "00:00:00:00:10:02", traffic));
+        client.ip = Some(address.parse().expect("an address"));
+        Arc::new(client)
+    };
+    let clients = |list: Vec<_>| Action::ClientsUpdated(Arc::new(list));
+    let ranking = |screen: &DashboardScreen| {
+        let names = screen.busiest.iter().map(|client| client.name.clone());
+        names.map(Option::unwrap_or_default).collect::<Vec<_>>()
+    };
+    let on_studio = |screen: &DashboardScreen| {
+        let panel = networks_panel(screen, 80, 60);
+        let row = panel.iter().find(|row| row.contains("Studio"));
+        let count = row.and_then(|row| row.split_whitespace().nth(3));
+        count.expect("a count").to_owned()
+    };
+
+    let mut screen = connected();
+    // Only the subnet tells where these are.
+    screen.apply_action(&clients(vec![
+        on("nas", 10, "10.40.10.5"),
+        on("render", 900, "10.40.10.6"),
+        on("idle", 0, "10.40.10.7"),
+    ]));
+    assert_eq!(ranking(&screen), ["render", "nas"]);
+    let networks = vec![network("Studio", 10, false)];
+    screen.apply_action(&Action::NetworksUpdated(Arc::new(networks)));
+    assert_eq!(on_studio(&screen), "3");
+
+    screen.apply_action(&clients(vec![on("nas", 2_000, "10.40.10.5")]));
+    assert_eq!(ranking(&screen), ["nas"]);
+    assert_eq!(on_studio(&screen), "1");
+
+    // Clients of whom none is on a listed network leave it unknown.
+    screen.apply_action(&clients(vec![on("guest", 5, "192.0.2.9")]));
+    assert_eq!(on_studio(&screen), "\u{2500}");
+}
+
 /// The rows of the Networks panel, without its frame.
 fn networks_panel(screen: &DashboardScreen, width: u16, height: u16) -> Vec<String> {
     let rows = render_lines(width, height, |frame, area| screen.render(frame, area));

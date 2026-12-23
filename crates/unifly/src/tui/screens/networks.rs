@@ -44,6 +44,7 @@ pub(crate) use self::dns::{
     answer as dns_record_answer, owner_name as dns_record_name, repeated as repeated_dns_record,
     same_answer as same_dns_answer, same_text as same_dns_text,
 };
+pub(crate) use self::usage::network_of as network_of_client;
 pub(crate) use self::vpn::listing as vpn_listing;
 
 pub struct NetworksScreen {

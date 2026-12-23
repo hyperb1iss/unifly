@@ -8,6 +8,7 @@ use crate::tui::widgets::hyperchart::axis;
 use unifly_api::DeviceType;
 
 use super::attention::Alarms;
+use super::standing;
 use super::subsystems::Health;
 use super::{
     BANDWIDTH_SCALE_PERCENTILE, BANDWIDTH_SCALE_WINDOW_SAMPLES, BANDWIDTH_TICK_COUNT,
@@ -239,9 +240,12 @@ impl DashboardScreen {
             }
             Action::ClientsUpdated(clients) => {
                 self.clients = Arc::clone(clients);
+                self.busiest = standing::busiest(clients);
+                self.on_networks = standing::on_networks(&self.networks, clients);
             }
             Action::NetworksUpdated(networks) => {
                 self.networks = Arc::clone(networks);
+                self.on_networks = standing::on_networks(networks, &self.clients);
             }
             Action::EventReceived(event) => {
                 self.events.insert(Arc::clone(event));

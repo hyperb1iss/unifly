@@ -2,8 +2,6 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use unifly_api::Client;
-
 use crate::tui::action::Action;
 use crate::tui::screens::events::render::clip;
 use crate::tui::theme;
@@ -13,14 +11,8 @@ use crate::tui::widgets::click::{self, Click};
 use super::super::DashboardScreen;
 use super::super::focus::Panel;
 use super::super::helpers::client_name;
+use super::super::standing::traffic;
 use super::muted_line;
-
-fn traffic(client: &Client) -> u64 {
-    client
-        .tx_bytes
-        .unwrap_or(0)
-        .saturating_add(client.rx_bytes.unwrap_or(0))
-}
 
 impl DashboardScreen {
     /// Top Clients panel with proportional traffic bars.
@@ -33,14 +25,7 @@ impl DashboardScreen {
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
-        // A client with no counters is not a top client at zero bytes: it
-        // has no ranking at all.
-        let mut ranked: Vec<_> = self
-            .clients
-            .iter()
-            .filter(|client| traffic(client) > 0)
-            .collect();
-        if ranked.is_empty() {
+        if self.busiest.is_empty() {
             let why = if self.clients.is_empty() {
                 self.empty_text("No clients")
             } else {
@@ -49,8 +34,8 @@ impl DashboardScreen {
             frame.render_widget(Paragraph::new(muted_line(why)), inner);
             return;
         }
-        ranked.sort_by_key(|client| std::cmp::Reverse(traffic(client)));
-        ranked.truncate(usize::from(inner.height));
+        let shown = self.busiest.len().min(usize::from(inner.height));
+        let ranked = &self.busiest[..shown];
 
         let max_traffic = ranked.first().map_or(1, |client| traffic(client)).max(1);
         let values: Vec<String> = ranked

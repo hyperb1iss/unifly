@@ -40,7 +40,10 @@ fn pool_bounds(network: &Network) -> Option<(Ipv4Addr, Ipv4Addr)> {
 /// Integration API's, so after the ID come the name it reports, the VLAN,
 /// and the subnet that holds the address. A clue that fits two networks
 /// tells nothing.
-fn network_of<'a>(client: &Client, networks: &'a [Arc<Network>]) -> Option<&'a Arc<Network>> {
+pub(crate) fn network_of<'a>(
+    client: &Client,
+    networks: &'a [Arc<Network>],
+) -> Option<&'a Arc<Network>> {
     let find = |is_it: &dyn Fn(&Network) -> bool| {
         let mut fits = networks.iter().filter(|held| is_it(held));
         fits.next().filter(|_| fits.next().is_none())
