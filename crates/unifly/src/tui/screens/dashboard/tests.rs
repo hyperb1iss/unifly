@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use unifly_api::{Device, HealthSummary};
+use unifly_api::{Device, DeviceState, HealthSummary};
 
 use super::focus::tests::{client, device};
 use super::{BandwidthSample, DashboardScreen};
@@ -601,4 +601,60 @@ fn a_narrow_networks_panel_drops_columns_whole() {
             assert!(text.contains("10.40.50.0/24"), "{width}:\n{text}");
         }
     }
+}
+
+#[test]
+fn an_access_point_out_of_service_says_so_instead_of_showing_figures() {
+    let mut screen = connected();
+    let ap = |name: &str, mac: &str, state: DeviceState, clients: Option<u32>| {
+        let mut ap = Arc::unwrap_or_clone(access_point(name, mac, &[(5.0, 36)]));
+        ap.state = state;
+        ap.client_count = clients;
+        Arc::new(ap)
+    };
+    screen
+        .update(&Action::DevicesUpdated(Arc::new(vec![
+            ap(
+                "ap-dock",
+                "00:00:00:00:00:03",
+                DeviceState::Offline,
+                Some(0),
+            ),
+            ap(
+                "ap-loft",
+                "00:00:00:00:00:04",
+                DeviceState::Updating,
+                Some(9),
+            ),
+            ap("ap-new", "00:00:00:00:00:05", DeviceState::Online, None),
+            ap("ap-roof", "00:00:00:00:00:06", DeviceState::Online, Some(6)),
+        ])))
+        .expect("devices");
+
+    let rows = render_lines(80, 60, |frame, area| screen.render(frame, area));
+    let top = rows
+        .iter()
+        .position(|row| row.contains("WiFi / APs"))
+        .expect("the panel is drawn");
+    let listed: Vec<String> = rows[top + 2..top + 6]
+        .iter()
+        .map(|row| {
+            let cells = row.split('\u{2502}').nth(1).unwrap_or_default();
+            cells.split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "\u{25CF} ap-roof 6 \u{2500} 5G:36",
+            // A count nobody reported is not zero clients.
+            "\u{25CF} ap-new \u{2500} \u{2500} 5G:36",
+            "\u{25D0} ap-loft updating",
+            "\u{25CB} ap-dock offline",
+        ]
+    );
+
+    // Where the list is cut, the count says what kind of rows it hides.
+    let small = draw(&screen, 80, 22);
+    assert!(small.contains("+2 more, 2 not online"), "{small}");
 }
