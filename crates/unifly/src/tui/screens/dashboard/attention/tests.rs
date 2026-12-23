@@ -290,6 +290,42 @@ fn an_alarm_a_device_row_explains_is_not_repeated() {
 }
 
 #[test]
+fn a_device_row_hides_only_the_alarm_it_explains() {
+    let mut screen = healthy();
+    let mut fleet = fleet();
+    fleet[1] = with("sw-core", SW, "Switch", |switch| {
+        switch.state = DeviceState::Offline;
+        switch.firmware_updatable = true;
+    });
+    fleet[2] = with("ap-loft", AP, "AccessPoint", |ap| {
+        ap.firmware_updatable = true;
+    });
+    devices(&mut screen, fleet);
+    alarms(
+        &mut screen,
+        vec![
+            alarm("a", "Warning", "sw-core disconnected.", Some(SW)),
+            alarm("b", "Error", "sw-core was disconnected", Some(SW)),
+            alarm("c", "Critical", "Power supply 2 failed", Some(SW)),
+            alarm("d", "Info", "Firmware 7.1 is available", Some(AP)),
+            alarm("e", "Info", "ap-loft changed its channel", Some(AP)),
+            alarm("f", "Error", "Port 4 disconnected", Some(SW)),
+        ],
+    );
+
+    assert_eq!(
+        texts(&screen),
+        [
+            "sw-core is offline",
+            "Power supply 2 failed",
+            "Port 4 disconnected",
+            "ap-loft changed its channel",
+            "ap-loft has a firmware update",
+        ]
+    );
+}
+
+#[test]
 fn a_backlog_of_alarms_shares_a_row_that_opens_the_list() {
     let mut screen = healthy();
     let backlog = (0..40).map(|index| {
