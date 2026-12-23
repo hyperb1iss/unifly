@@ -136,9 +136,10 @@ impl DashboardScreen {
 
     #[allow(clippy::cast_precision_loss, clippy::as_conversions)]
     pub(super) fn sample_bandwidth_if_due(&mut self, now: Instant) -> Option<bool> {
-        if self.last_chart_sample_at.is_some_and(|last_sample_at| {
-            now.duration_since(last_sample_at) < LIVE_CHART_SAMPLE_INTERVAL
-        }) {
+        let due = self
+            .last_chart_sample_at
+            .map_or(now, |last| last + LIVE_CHART_SAMPLE_INTERVAL);
+        if now < due {
             return None;
         }
 
@@ -155,31 +156,12 @@ impl DashboardScreen {
             self.bandwidth_rx.clear();
         }
         let peak_changed = self.push_bandwidth_sample(tx_bps, rx_bps);
-        self.last_chart_sample_at = Some(now);
+        // Kept to a schedule. Counted from the tick that took it, a sample
+        // whose tick came a moment early waits for the next, and the
+        // chart's seconds stretch.
+        let on_time = now.duration_since(due) < LIVE_CHART_SAMPLE_INTERVAL;
+        self.last_chart_sample_at = Some(if on_time { due } else { now });
         Some(peak_changed)
-    }
-
-    /// Right edge of the chart's x-range at `now`: the last sample index plus
-    /// the fraction of the sample interval that has elapsed since it, so the
-    /// plot scrolls continuously between samples instead of stepping.
-    pub(super) fn chart_x_max(&self, now: Instant) -> f64 {
-        let fraction = self.last_chart_sample_at.map_or(0.0, |last| {
-            now.duration_since(last).as_secs_f64() / LIVE_CHART_SAMPLE_INTERVAL.as_secs_f64()
-        });
-        self.sample_counter.max(0.0) + fraction.clamp(0.0, 1.0)
-    }
-
-    /// Copy of a series with its last real value held flat out to `x_max`,
-    /// so the line reaches "now" without inventing a measurement.
-    pub(super) fn series_held_to(series: &[(f64, f64)], x_max: f64) -> Vec<(f64, f64)> {
-        let mut held = Vec::with_capacity(series.len() + 1);
-        held.extend_from_slice(series);
-        if let Some(&(last_x, last_value)) = series.last()
-            && x_max > last_x
-        {
-            held.push((x_max, last_value));
-        }
-        held
     }
 
     pub(super) fn apply_action(&mut self, action: &Action) -> Option<Action> {
@@ -206,17 +188,20 @@ impl DashboardScreen {
     fn take(&mut self, action: &Action) -> Option<Action> {
         match action {
             Action::Tick => {
-                // Sample regardless of focus so the history stays continuous;
-                // redraw on every tick while focused so the chart scrolls
-                // smoothly between the once-a-second samples.
+                // Sample regardless of focus so the history stays continuous.
+                // The chart moves with its samples and holds still between
+                // them: every picture of it is a new image to send.
                 let now = Instant::now();
+                let stalled = self.chart_stalled;
                 let sampled = self.sample_bandwidth_if_due(now);
                 if self.focused {
                     if sampled == Some(true) {
                         return Some(Action::ChartPeak);
                     }
-                    let live = !self.bandwidth_tx.is_empty() && !self.chart_stalled;
-                    if sampled.is_some() || live || self.age_label_changed() {
+                    if sampled.is_some()
+                        || self.chart_stalled != stalled
+                        || self.age_label_changed()
+                    {
                         return Some(Action::Invalidate);
                     }
                 }
@@ -390,32 +375,52 @@ mod tests {
     }
 
     #[test]
-    fn chart_x_max_advances_between_samples() {
+    fn samples_keep_to_one_a_second_between_ticks() {
         let mut screen = DashboardScreen::new();
         screen.apply_action(&Action::Connected);
-        let now = Instant::now();
-        screen.wan_rate.take_gateway(Some(((1, 1), now)));
-        assert_eq!(screen.sample_bandwidth_if_due(now), Some(true));
-        assert!((screen.chart_x_max(now) - 1.0).abs() < f64::EPSILON);
-        let half = now + LIVE_CHART_SAMPLE_INTERVAL / 2;
-        assert!((screen.chart_x_max(half) - 1.5).abs() < 0.01);
-        // never runs ahead of the next sample slot
-        let late = now + LIVE_CHART_SAMPLE_INTERVAL * 3;
-        assert!((screen.chart_x_max(late) - 2.0).abs() < f64::EPSILON);
-        // and a second sample is not taken before the interval elapses
-        assert_eq!(screen.sample_bandwidth_if_due(half), None);
+        let start = Instant::now();
+        // Ticks that come a millisecond short of every quarter second.
+        for tick in 0..=160 {
+            let now = start + Duration::from_millis(249) * tick;
+            screen.wan_rate.take_gateway(Some(((1, 1), now)));
+            screen.sample_bandwidth_if_due(now);
+        }
+
+        assert_eq!(screen.bandwidth_tx.len(), 40);
     }
 
     #[test]
-    fn series_held_to_extends_last_value_without_new_points() {
-        let series = [(1.0, 10.0), (2.0, 30.0)];
-        let held = DashboardScreen::series_held_to(&series, 2.6);
-        assert_eq!(held, vec![(1.0, 10.0), (2.0, 30.0), (2.6, 30.0)]);
-        assert_eq!(
-            DashboardScreen::series_held_to(&series, 2.0),
-            series.to_vec()
-        );
-        assert_eq!(DashboardScreen::series_held_to(&[], 5.0), Vec::new());
+    fn a_tick_between_samples_draws_nothing() {
+        let mut screen = DashboardScreen::new();
+        screen.apply_action(&Action::Connected);
+        screen.focused = true;
+        screen
+            .wan_rate
+            .take_gateway(Some(((10_000, 40_000), Instant::now())));
+        assert!(screen.apply_action(&Action::Tick).is_some());
+        screen.age_drawn.replace(screen.refresh_age_str());
+
+        assert!(screen.apply_action(&Action::Tick).is_none());
+    }
+
+    #[test]
+    fn a_rate_that_stops_is_drawn_as_stopped() {
+        let mut screen = DashboardScreen::new();
+        screen.apply_action(&Action::Connected);
+        screen.focused = true;
+        screen
+            .wan_rate
+            .take_gateway(Some(((10_000, 40_000), Instant::now())));
+        assert!(screen.apply_action(&Action::Tick).is_some());
+        screen.age_drawn.replace(screen.refresh_age_str());
+
+        screen.wan_rate = crate::tui::screens::dashboard::WanRate::default();
+        screen.last_chart_sample_at = None;
+
+        assert!(matches!(
+            screen.apply_action(&Action::Tick),
+            Some(Action::Invalidate)
+        ));
     }
 
     #[test]

@@ -100,6 +100,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   screen had stood still for a moment.
 - A TUI chart changes with its data. After a switch from `1h` to `24h` in Stats,
   the old curve could stay under the new labels for up to a second.
+- The dashboard's traffic chart covers the 60 seconds its axis says. Samples came
+  every 1.25 s, so it held about 75.
 - Light themes no longer flash dark between TUI screens, and chart grid lines
   follow the theme.
 - Closing the terminal window while the TUI runs no longer crashes it.
