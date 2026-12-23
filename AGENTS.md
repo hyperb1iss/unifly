@@ -451,6 +451,19 @@ an action and the App runs it:
   the port and fixed IP paths in `app/devices_clients.rs` report a change
   the controller accepted but does not show as an error or warning.
 
+**Palette and copy.** `Ctrl+k` opens `app/palette.rs`. Its index is built
+from the update actions the screens receive, never from the Controller's
+store, because a redacting session rewrites those updates and the store
+still holds real names. A screen offers values to `y` and `Y` through
+`Component::copyable()`, most useful first; mark a value the screen does
+not draw as such, and a `--demo` session will not offer it. Never offer a
+secret. The copy leaves as OSC 52 between two frames (`Tui::copy`).
+
+**Topology** lays its map out in whole cells (`screens/topology/layout.rs`)
+at one of four levels (`face.rs`). A level drops facts and never cuts one.
+A device without a reported uplink goes under "uplink unknown"; never
+place it under the gateway by guesswork.
+
 **Access** arrives once per connect as `Action::AccessUpdated(Access)`
 with three flags: `integration`, `session`, and `live_events`. Screens
 use them to explain an empty panel (waiting, nothing there, or not

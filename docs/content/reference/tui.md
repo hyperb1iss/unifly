@@ -50,7 +50,9 @@ Press `?` (or `F1`) on any screen for the keys that work there. The overlay list
 | `h` / `l` / `Left` / `Right`          | Step the screen's sub-tabs, filter, or period                     |
 | `Enter`                               | Open or toggle the detail of the selected row                     |
 | `Esc`                                 | Close, unfilter, or go back (order below)                         |
-| `/`                                   | Search (Devices, Clients, Events, WiFi)                           |
+| `Ctrl+k`                              | Jump to anything (see below)                                      |
+| `/`                                   | Search (Devices, Clients, Topology, Events, WiFi)                 |
+| `y` / `Y`                             | Copy the selection's address / its MAC or ID                      |
 | `Ctrl+r`                              | Refresh now, or retry the connection while disconnected           |
 | `n`                                   | Notification history                                              |
 | `?` / `F1`                            | Help overlay for the screen and mode on show                      |
@@ -65,9 +67,40 @@ Press `?` (or `F1`) on any screen for the keys that work there. The overlay list
 3. A kept search filter.
 4. The screen itself, going back once to the screen you came from.
 
+On Topology a kept search comes first: `Esc` clears it before it closes the client list or the selection.
+
 While a field has the keyboard (the search bar, the Networks form, a prompt, Setup, Settings), keys type into it and no shortcut fires, so `q` and digits are text. `?` is text there too, which is why `F1` also opens help. Pasted text goes to that field as one piece, and a newline in it never submits; a paste anywhere else is dropped, so it cannot run as a burst of shortcut keys. A `Ctrl` or `Alt` chord never acts as its plain letter.
 
 While a form is open (the Networks form, Setup, Settings), the status bar shows only `F1 help` and `^c quit`, and the help overlay lists only the keys that still work. `Ctrl+r` does nothing there, so a refresh cannot swap the record being edited. Held down anywhere else, `Ctrl+r` is one refresh, not a queue of them.
+
+### Jump to Anything
+
+`Ctrl+k` opens a palette over any screen that has no field open. Type part of a name, an IP, or a MAC, and `Enter` opens the match on its own screen with its detail showing. It finds screens and their sub-tabs, devices, clients, networks, SSIDs, firewall policies and zones, and ACL and NAT rules. Names also match by scattered letters (`apgal` finds `ap-gallery`). Addresses match as written, and a MAC matches with or without its separators.
+
+With nothing typed, the palette lists your last four jumps, the screens, and the commands that work everywhere, including **Change the theme**.
+
+| Key                 | Action         |
+| ------------------- | -------------- |
+| `Up` / `Down`       | Move           |
+| `Ctrl+p` / `Ctrl+n` | Move           |
+| `PgUp` / `PgDn`     | Move a page    |
+| `Enter`             | Open the match |
+| `Esc` / `Ctrl+k`    | Close          |
+
+### Copy to the Clipboard
+
+`y` copies what the selected row is reached by and `Y` copies its identifier. A toast shows the text that was copied.
+
+| Selected row                   | `y`    | `Y` |
+| ------------------------------ | ------ | --- |
+| Device or client               | IP     | MAC |
+| Network                        | Subnet | ID  |
+| Firewall policy, zone, or rule | Name   | ID  |
+| SSID                           | Name   | ID  |
+
+The copy goes through your terminal (OSC 52), so it lands on the machine you sit at, over SSH too. The terminal has to allow it. In tmux, set `set-clipboard on` or `allow-passthrough on`. The terminal never confirms a copy, so a refused one cannot be reported.
+
+In a `--demo` session the copied text is the stand-in on screen, and IDs are not offered.
 
 ### Status Bar and Toolbar
 
@@ -94,7 +127,7 @@ Tabs, list rows, key hints, dialogs, and dashboard panels take a click, so the T
 | **Form fields**      | In the Networks form a tap focuses a field and flips an on/off field. Settings and Setup fields take taps too                                                                                                                                                                            |
 | **WiFi AP focus**    | The `focus ap-atrium ✕` chip on the toolbar clears the focus                                                                                                                                                                                                                             |
 
-The wheel moves the selection in lists, and an open device or client detail follows it; over a device's Ports or Clients tab it moves that list instead. On Events it moves through the feed, pausing a live feed first when you scroll back. On Topology the wheel zooms on the pointer and a drag pans the map. In the Networks form it steps through the fields. In Settings it scrolls the form, and walks the theme picker when that is open, previewing each theme; a tap outside the picker cancels it.
+The wheel moves the selection in lists, and an open device or client detail follows it; over a device's Ports or Clients tab it moves that list instead. On Events it moves through the feed, pausing a live feed first when you scroll back. On Topology the wheel scrolls the map, `Ctrl` with the wheel zooms at the pointer, and a drag pans. In the Networks form it steps through the fields. In Settings it scrolls the form, and walks the theme picker when that is open, previewing each theme; a tap outside the picker cancels it.
 
 The TUI captures the mouse, so hold `Shift` while dragging to select text with the terminal.
 
@@ -259,21 +292,30 @@ Every `E` and `L` is checked against the list read back from the controller. A s
 
 ### Topology
 
-The screen draws the uplink tree the controller reports: the gateway at the top, every switch and access point under the device it uplinks through, and the parent's port number on each wired link. Dashed lines are uplinks the controller reports as wireless (mesh); a link whose medium is unknown is drawn as a plain line. A device with no reported uplink hangs off the gateway on a dim dotted line, so missing uplink data shows up as such instead of being guessed. Boxes are sized to their names, and when a parent's children would not fit across the screen they wrap onto extra rows hanging off a trunk.
+The map draws the uplink tree the controller reports: the gateway at the top and every switch and access point under the device it connects through, with the parent's port and the link speed on each wired link. Mesh links are dashed and say `mesh`. A device with no reported uplink is listed under **uplink unknown** instead of being placed by guesswork.
 
-The map opens fitted: the largest zoom that shows the whole tree, following the terminal size. The fit never goes below 80%, the smallest zoom that keeps names whole, so a tree too tall for that starts at the gateway and runs off the bottom. The title shows the zoom, which way more of the tree lies when it does not all fit (`80% fit · more ↓`), and the selected device. The map's bottom border carries the legend (down, busy, wired, mesh, uplink unknown), as many entries as fit.
+There are four zoom levels: close-up, cards, compact, and names. Each step out drops whole facts, so a name or an address is never cut. The map opens at the closest level that shows the whole site and follows the terminal size until you zoom. The title names the level.
 
-| Key                      | Action                                         |
-| ------------------------ | ---------------------------------------------- |
-| `h` `j` `k` `l` / arrows | Pan the map                                    |
-| `PgUp` / `PgDn`          | Pan a screen up / down                         |
-| `g` / `G`                | Top / bottom of the tree                       |
-| `+` / `-`                | Zoom in / out, holding the center              |
-| `f`                      | Fit the whole tree                             |
-| `r`                      | Reset to 100%                                  |
-| `[` / `]`                | Previous / next device, bringing it into view  |
-| `Enter`                  | Open the selected device on the Devices screen |
-| `Esc`                    | Clear the selection                            |
+Every device shows its state. Offline and updating devices are spelled out. Client count, model, IP, and traffic show as the level allows, and a value the controller did not report is left out or drawn as `─`.
+
+Selecting a device draws its path up to the gateway in a heavy line and opens a panel with its facts. With nothing selected the panel sums up the site.
+
+| Key                                | Action                                                       |
+| ---------------------------------- | ------------------------------------------------------------ |
+| `h` `j` `k` `l` / arrows           | Move to the device in that direction                         |
+| `g` / `G`                          | First / last device                                          |
+| `[` / `]`                          | Previous / next device                                       |
+| `!`                                | Next device in trouble                                       |
+| `Enter`                            | Select a device, then open it on the Devices screen          |
+| `c`                                | List the device's clients in the panel; click one to open it |
+| `+` / `-`                          | Zoom in / out                                                |
+| `f`                                | Fit the whole site                                           |
+| `H` `J` `K` `L` / `Shift` + arrows | Pan                                                          |
+| `PgUp` / `PgDn`                    | Scroll                                                       |
+| `/`                                | Search by name, model, IP, or MAC                            |
+| `Esc`                              | Clear the search, then close the client list, then deselect  |
+
+Search moves the cursor to the first match and dims the rest. When no device matches it looks for a client and selects the device that client is on.
 
 ### Events
 
@@ -367,7 +409,7 @@ The access point list comes with the devices. SSIDs come from the Integration AP
 
 Every list screen orders its rows the way the CLI does: devices by name, clients by display name, networks by name, and firewall policies grouped by source zone, then destination zone, in the order they apply. The cursor stays on the same device, client, or policy when data refreshes or the order changes, so an action key always targets the row you see highlighted.
 
-`/` opens a search bar on the Devices, Clients, Events, and WiFi screens that filters the list as you type. `Enter` closes the bar and keeps the filter, which stays on show above the list; `/` reopens the bar on that filter to refine it, and `Esc` clears it. `Up`, `Down`, and the page keys still move the filtered list while the bar is open. The other screens (and the Alarms view and the WiFi Roaming sub-tab) have nothing to filter, so `/` there only says where search works, and their status bar and help overlay leave it out.
+`/` opens a search bar on the Devices, Clients, Events, and WiFi screens that filters the list as you type. On Topology it marks the matches on the map instead. `Enter` closes the bar and keeps the filter, which stays on show above the list; `/` reopens the bar on that filter to refine it, and `Esc` clears it. `Up`, `Down`, and the page keys still move the filtered list while the bar is open. The other screens (and the Alarms view and the WiFi Roaming sub-tab) have nothing to filter, so `/` there only says where search works, and their status bar and help overlay leave it out.
 
 Columns size themselves to their content, and wider terminals reveal more of them:
 
