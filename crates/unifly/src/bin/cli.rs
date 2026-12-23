@@ -25,6 +25,18 @@ fn main() {
         color: matches.value_source("color") == Some(ValueSource::DefaultValue),
     };
 
+    // Asked for by flag, the demo fleet is no surprise. From an environment
+    // someone else set, its data passes for the real network's.
+    if matches.value_source("demo_fleet") == Some(ValueSource::EnvVariable)
+        && cli.global.demo_fleet
+        && !cli.global.quiet
+    {
+        let _ = writeln!(
+            std::io::stderr(),
+            "note: UNIFI_DEMO_FLEET is set, so this is synthetic data, not your network"
+        );
+    }
+
     let runtime = match build_runtime(worker_threads_for(&cli.command)) {
         Ok(runtime) => runtime,
         Err(err) => {

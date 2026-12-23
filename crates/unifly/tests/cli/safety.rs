@@ -288,3 +288,23 @@ async fn a_second_label_on_a_nat_rule_is_refused_not_dropped() {
     assert_eq!(refused(&server, &flags).0, Some(2));
     assert_read_only(&server).await;
 }
+
+#[test]
+fn a_demo_fleet_nobody_asked_for_says_so() {
+    let run = |args: &[&str], variable: bool| {
+        let mut command = super::unifly_cmd();
+        command.args(args).args(["devices", "list", "-o", "json"]);
+        if variable {
+            command.env("UNIFI_DEMO_FLEET", "1");
+        }
+        let output = command.output().expect("unifly runs");
+        assert!(output.status.success());
+        if !args.contains(&"--quiet") {
+            serde_json::from_slice::<Value>(&output.stdout).expect("stdout stays JSON");
+        }
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+    assert!(run(&[], true).contains("synthetic data, not your network"));
+    assert_eq!(run(&["--quiet"], true), "");
+    assert_eq!(run(&["--demo-fleet"], false), "");
+}
