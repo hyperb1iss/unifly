@@ -283,7 +283,7 @@ unifly tui --demo-fleet      # Explore a synthetic studio network, no controller
 
 Cloud profiles can launch the TUI for a single connector-backed console. Fleet
 aggregation, Site Manager host switching, and the screens that need a
-controller session (Events, Stats, WiFi observability, NAT) are still outside
+controller session (Events, Stats, WiFi observability, VPN, NAT) are still outside
 the TUI surface there, and each of those screens says so.
 
 <p align="center">
@@ -295,7 +295,7 @@ the TUI surface there, and each of those screens says so.
 | **Dashboard**  | Needs attention lists every problem on the site, worst first, and opens it. Around it: WAN traffic, gateway, health, access points, networks, top clients, and events. WAN speed test        |
 | **Devices**    | Model, firmware with update markers, clients, CPU/MEM. Filter and sort. Restart, locate, upgrade, adopt, provision, remove. Detail tabs with a switch port map, PoE control, and port rename |
 | **Clients**    | Network, uplink AP or switch port, link quality, traffic. Filter and sort. Diagnose why a client drops. Block, kick, fixed IP, guest authorization, forget                                   |
-| **Networks**   | VLAN list with a detail panel. Create, edit, and delete, with a dependency check before a delete                                                                                             |
+| **Networks**   | VLANs with clients and address pool use. Create, edit, and delete, with a dependency check before a delete. Tabs for local DNS, VPN status, and guest vouchers                               |
 | **Firewall**   | Policies grouped by zone pair in evaluation order, plus zones, ACL, and NAT. Detail panels, enable/disable, logging, delete, and pick-up-and-move reordering                                 |
 | **Topology**   | The site as a tree of connections, with mesh links, trouble marked in place, search, zoom, and a panel for the selected device                                                               |
 | **Events**     | Live stream with an events-by-hour heatmap, 10K buffer, pause, category filter, search, event detail, older history, and an alarms view with archive                                         |
@@ -310,20 +310,27 @@ Anything disruptive asks first and says what it costs. Every command shows a pro
 
 ### ✦ Gallery
 
-Every capture below is the built-in `--demo-fleet` network at 183x47 in Ghostty.
+Every capture below is the built-in `--demo-fleet` network at 185x52 in Ghostty.
 
 **Devices**: model, firmware with update markers, client counts, and live CPU/MEM, plus the switch port map in the detail panel
 
 <p align="center">
-  <img src="docs/images/tui-devices.png" alt="unifly TUI Devices screen with model, IP, firmware, client count, CPU, memory, traffic, and uptime columns" width="440">
+  <img src="docs/images/tui-devices.png" alt="unifly TUI Devices screen: a table with model, IP, firmware, clients, CPU, memory, traffic, uptime, uplink, and MAC columns" width="440">
   <img src="docs/images/tui-devices-ports.png" alt="unifly TUI device detail for sw-core on the Ports tab, showing a colored port map and per-port link speed" width="440">
 </p>
 
-**Clients and Networks**: every client with its network and uplink, and each VLAN with its gateway, subnet, and IPv6 mode
+**Clients and Diagnose**: every client with its network, uplink, and link quality, and the evidence for why one keeps dropping
 
 <p align="center">
-  <img src="docs/images/tui-clients.png" alt="unifly TUI Clients screen with type, IP, MAC, network, uplink, signal, traffic, and duration columns" width="440">
-  <img src="docs/images/tui-networks.png" alt="unifly TUI Networks screen listing six VLANs with gateway, subnet, DHCP, and IPv6 mode" width="440">
+  <img src="docs/images/tui-clients.png" alt="unifly TUI Clients screen: a table with type, IP, link quality, traffic, network, uplink, and MAC columns" width="440">
+  <img src="docs/images/tui-diagnose.png" alt="unifly TUI client diagnosis: a verdict, the evidence for it, and a timeline of roams and disconnects" width="440">
+</p>
+
+**Networks**: each VLAN with its clients and address pool, and tabs for local DNS records, VPNs, and guest vouchers
+
+<p align="center">
+  <img src="docs/images/tui-networks.png" alt="unifly TUI Networks screen listing six VLANs with client counts, subnet, DHCP pool use, and IPv6 mode" width="440">
+  <img src="docs/images/tui-vpn.png" alt="unifly TUI VPN tab: a WireGuard server with its remote users, a site-to-site tunnel, and two VPN clients, with a detail panel for the tunnel" width="440">
 </p>
 
 **Wi-Fi observability**: AP health across every band, per-client experience, and the neighbors your APs can hear
@@ -334,11 +341,11 @@ Every capture below is the built-in `--demo-fleet` network at 183x47 in Ghostty.
   <img src="docs/images/tui-wifi-neighbors.png" alt="unifly TUI Wi-Fi Neighbors tab listing nearby networks with channel, signal, band, and security" width="290">
 </p>
 
-**Firewall and Topology**: policies grouped by zone pair in the order they apply, and the uplink tree from the gateway out
+**Firewall and Topology**: policies grouped by zone pair in the order they apply, and the site as a tree of connections with trouble marked in place
 
 <p align="center">
   <img src="docs/images/tui-firewall.png" alt="unifly TUI Firewall policies grouped by source and destination zone in evaluation order" width="440">
-  <img src="docs/images/tui-topology.png" alt="unifly TUI Topology screen showing the gateway, core switch, edge switches, and APs with uplink ports and a mesh link" width="440">
+  <img src="docs/images/tui-topology.png" alt="unifly TUI Topology screen: the gateway, core switch, edge switches, and access points with uplink ports and a mesh link" width="440">
 </p>
 
 **Events**: the live stream with an events-by-hour heatmap
@@ -356,10 +363,11 @@ Every capture below is the built-in `--demo-fleet` network at 183x47 in Ghostty.
   <img src="docs/images/tui-stats-30d.png" alt="unifly TUI Stats screen, 30 day window" width="440">
 </p>
 
-**Help overlay**: every keybinding at a glance
+**Jump and help**: `Ctrl+k` finds anything on the site by name, IP, or MAC, and `?` lists the keys that work where you are
 
 <p align="center">
-  <img src="docs/images/tui-help.png" alt="unifly TUI help overlay listing navigation and global keybindings over the dashboard" width="900">
+  <img src="docs/images/tui-jump.png" alt="unifly TUI jump palette over the dashboard with matches for a typed name" width="440">
+  <img src="docs/images/tui-help.png" alt="unifly TUI help overlay listing navigation and global keybindings over the dashboard" width="440">
 </p>
 
 Full keybinding reference and screen details in the [TUI documentation](https://hyperb1iss.github.io/unifly/reference/tui).
