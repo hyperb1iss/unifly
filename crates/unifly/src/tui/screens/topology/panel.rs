@@ -8,7 +8,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use unifly_api::{Client, Device, DeviceState, DeviceType};
+use unifly_api::{Client, ClientType, Device, DeviceState, DeviceType};
 
 use super::face::{cell_width, fit_cells, speed_label, state_style, traffic};
 use super::site::{LinkKind, client_matches, client_name, full_name, kind_label, trouble};
@@ -70,26 +70,25 @@ fn flow(facts: Vec<Fact>, width: usize, rows: usize) -> Vec<Line<'static>> {
 }
 
 /// How a client is connected: its signal, or the port it is plugged into.
+/// Neither is always reported, and then its type says what is known.
 fn client_link(client: &Client) -> Span<'static> {
-    let quiet = Style::default().fg(theme::text_muted());
-    if let Some(wireless) = &client.wireless {
-        return wireless.signal_dbm.map_or_else(
-            || Span::styled("WiFi", quiet),
-            |dbm| {
-                let color = match dbm {
-                    -49.. => theme::success(),
-                    -69.. => theme::accent_secondary(),
-                    -79.. => theme::warning(),
-                    _ => theme::error(),
-                };
-                Span::styled(format!("{dbm} dBm"), Style::default().fg(color))
-            },
-        );
+    let signal = client.wireless.as_ref().and_then(|wifi| wifi.signal_dbm);
+    if let Some(dbm) = signal {
+        let color = match dbm {
+            -49.. => theme::success(),
+            -69.. => theme::accent_secondary(),
+            -79.. => theme::warning(),
+            _ => theme::error(),
+        };
+        return Span::styled(format!("{dbm} dBm"), Style::default().fg(color));
     }
-    let link = client
-        .switch_port
-        .map_or_else(|| "wired".to_owned(), |port| format!("port {port}"));
-    Span::styled(link, quiet)
+    let link = match (client.client_type, client.switch_port) {
+        (ClientType::Wireless, _) => "WiFi".to_owned(),
+        (_, Some(port)) => format!("port {port}"),
+        (ClientType::Wired, None) => "wired".to_owned(),
+        _ => "\u{2500}".to_owned(),
+    };
+    Span::styled(link, Style::default().fg(theme::text_muted()))
 }
 
 impl TopologyScreen {
@@ -388,8 +387,8 @@ impl TopologyScreen {
             Some(_) if site.devices[index].device_type == DeviceType::Gateway => {
                 "every client reaches the gateway through another device"
             }
-            Some(_) => "the client list does not say which clients are on this device",
-            None => "clients have not been reported yet",
+            None if !site.has_clients() => "clients have not been reported yet",
+            _ => "the client list does not say which clients are on this device",
         }
     }
 }
