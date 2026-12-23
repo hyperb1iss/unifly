@@ -566,33 +566,51 @@ fn experience_lines(detail: &serde_json::Value) -> Vec<Line<'static>> {
     ];
 
     lines.extend(uplink_line(detail));
+    lines.extend(neighbor_lines(detail));
+    lines
+}
 
+/// The access points the client hears best, its own aside.
+fn neighbor_lines(detail: &serde_json::Value) -> Vec<Line<'static>> {
     let neighbors: Vec<_> = detail
         .get("nearest_neighbors")
         .and_then(|value| value.as_array())
         .into_iter()
         .flatten()
         .take(5)
+        .map(|neighbor| {
+            let label = json_string(neighbor, &["display_name", "ssid", "essid", "bssid"])
+                .unwrap_or_else(|| "unnamed".to_string());
+            // Either the number alone or a list of readings, each saying
+            // which kind it is.
+            let signal = json_i32(neighbor, &["signal"])
+                .or_else(|| json_i32(neighbor.get("signal")?.get(0)?, &["signal"]));
+            (label, json_u64(neighbor, &["channel"]), signal)
+        })
         .collect();
-    if !neighbors.is_empty() {
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            " Nearest neighbors",
-            theme::table_header(),
-        )));
+    if neighbors.is_empty() {
+        return Vec::new();
     }
-    for neighbor in neighbors {
-        let label = json_string(neighbor, &["ssid", "display_name", "bssid"])
-            .unwrap_or_else(|| "neighbor".to_string());
-        let channel = json_u64(neighbor, &["channel"])
-            .map_or_else(|| "─".to_string(), |value| value.to_string());
-        lines.push(Line::from(vec![
-            Span::styled(format!("  {label}"), secondary()),
-            Span::styled(
-                format!("  ch {channel}  {}", dbm(json_i32(neighbor, &["signal"]))),
-                muted(),
-            ),
-        ]));
+
+    let name_width = neighbors
+        .iter()
+        .map(|(label, ..)| Span::raw(label.as_str()).width())
+        .max()
+        .unwrap_or_default();
+    let mut lines = vec![
+        Line::from(""),
+        Line::from(Span::styled(" Nearest neighbors", theme::table_header())),
+    ];
+    for (label, channel, signal) in neighbors {
+        let gap = " ".repeat(name_width - Span::raw(label.as_str()).width());
+        let channel = channel.map_or_else(String::new, |channel| format!("ch {channel}"));
+        let mut spans = vec![Span::styled(format!("  {label}{gap}  "), secondary())];
+        spans.extend(signal.map_or_else(
+            || vec![Span::styled("─       ", muted())],
+            |dbm| signal_bars::signal_reading(dbm).spans,
+        ));
+        spans.push(Span::styled(format!("  {channel}"), muted()));
+        lines.push(Line::from(spans).style(secondary()));
     }
     lines
 }

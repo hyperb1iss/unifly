@@ -869,6 +869,43 @@ fn detail_loaded(ip: &str, signal: i32) -> Action {
     }
 }
 
+#[test]
+fn the_client_detail_reads_either_shape_of_a_neighbors_signal() {
+    let mut screen = client_detail_screen();
+    screen.apply_action(&Action::WifiClientDetailLoaded {
+        ip: FIRST_IP.to_owned(),
+        data: Arc::new(json!({
+            "signal": -47,
+            "wlan_band": "5g",
+            "nearest_neighbors": [
+                { "display_name": "ap-courtyard", "channel": 36,
+                  "signal": [{ "signal": -67, "signal_type": "AP_AP" }] },
+                { "ssid": "Cafe", "signal": -71 },
+                { "bssid": "aa:bb:cc:00:00:03", "channel": 1 }
+            ]
+        })),
+    });
+
+    let shown = rendered(&screen);
+    let column = |name: &str| {
+        let line = shown.lines().find(|line| line.contains(name));
+        line.unwrap_or_else(|| panic!("{name} is missing:\n{shown}"))
+    };
+    assert!(column("ap-courtyard").contains("-67  ch 36"), "{shown}");
+    let place = |line: &str, value: &str| {
+        let (before, _) = line
+            .split_once(value)
+            .unwrap_or_else(|| panic!("{value} is missing: {line}"));
+        before.chars().count()
+    };
+    assert_eq!(
+        place(column("ap-courtyard"), "-67"),
+        place(column("Cafe"), "-71"),
+        "the readings line up:\n{shown}"
+    );
+    assert!(!column("Cafe").contains("ch "), "no channel, no label");
+}
+
 /// Let the client cursor count as resting.
 fn settle(screen: &mut WifiScreen) {
     screen.client_cursor_moved_at = Instant::now().checked_sub(CURSOR_SETTLE);
