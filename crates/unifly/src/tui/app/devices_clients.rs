@@ -440,8 +440,11 @@ mod tests {
             .store()
             .clients_snapshot()
             .iter()
+            // A remote VPN user's address is in none of the site's networks.
             .find(|client| {
-                !client.use_fixedip && matches!(client.ip, Some(std::net::IpAddr::V4(_)))
+                !client.use_fixedip
+                    && client.client_type != ClientType::Vpn
+                    && matches!(client.ip, Some(std::net::IpAddr::V4(_)))
             })
             .cloned()
             .expect("a client on DHCP");
