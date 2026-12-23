@@ -8,11 +8,8 @@ use crate::session::models::SessionResponse;
 
 fn check_error_envelope(value: &serde_json::Value) -> Result<(), Error> {
     if let Some(meta) = value.get("meta") {
-        let meta: crate::session::models::Meta =
-            serde_json::from_value(meta.clone()).map_err(|error| Error::Deserialization {
-                message: error.to_string(),
-                body: value.to_string(),
-            })?;
+        let meta: crate::session::models::Meta = serde_json::from_value(meta.clone())
+            .map_err(|error| Error::undecodable(&error, value.to_string().as_bytes()))?;
         if meta.rc != "ok" {
             return Err(Error::SessionApi {
                 message: meta.msg.unwrap_or_else(|| format!("rc={}", meta.rc)),
@@ -35,10 +32,7 @@ impl SessionClient {
             let bytes = self.checked_raw_body(response).await?;
             let value = super::decode_raw_json(&bytes)?;
             check_error_envelope(&value)?;
-            serde_json::from_value(value).map_err(|error| Error::Deserialization {
-                message: error.to_string(),
-                body: String::from_utf8_lossy(&bytes).into_owned(),
-            })
+            serde_json::from_value(value).map_err(|error| Error::undecodable(&error, &bytes))
         })
         .await
     }

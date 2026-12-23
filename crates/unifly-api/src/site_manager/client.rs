@@ -13,7 +13,6 @@ use super::types::{
     SdWanStatus, WhoAmI,
 };
 use crate::Error;
-use crate::error::body_preview;
 
 #[derive(serde::Deserialize)]
 struct FleetEnvelope {
@@ -241,13 +240,7 @@ impl SiteManagerClient {
                 .text()
                 .await
                 .map_err(|error| Error::from_transport(error, self.timeout))?;
-            serde_json::from_str(&body).map_err(|error| {
-                let preview = body_preview(body.as_bytes());
-                Error::Deserialization {
-                    message: format!("{error} (body preview: {preview:?})"),
-                    body,
-                }
-            })
+            serde_json::from_str(&body).map_err(|error| Error::undecodable(&error, body.as_bytes()))
         } else {
             Err(self.parse_error(status, response).await)
         }
@@ -328,10 +321,8 @@ fn decode_item<T>(item: &Value) -> Result<T, Error>
 where
     T: DeserializeOwned,
 {
-    serde_json::from_value(item.clone()).map_err(|error| Error::Deserialization {
-        message: error.to_string(),
-        body: item.to_string(),
-    })
+    serde_json::from_value(item.clone())
+        .map_err(|error| Error::undecodable(&error, item.to_string().as_bytes()))
 }
 
 fn retry_after_secs(response: &reqwest::Response) -> Option<u64> {

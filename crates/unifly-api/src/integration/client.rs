@@ -15,7 +15,6 @@ use url::Url;
 
 use super::types;
 use crate::Error;
-use crate::error::body_preview;
 
 mod clients;
 mod devices;
@@ -291,13 +290,7 @@ impl IntegrationClient {
                 .text()
                 .await
                 .map_err(|error| Error::from_transport(error, self.timeout))?;
-            serde_json::from_str(&body).map_err(|e| {
-                let preview = body_preview(body.as_bytes());
-                Error::Deserialization {
-                    message: format!("{e} (body preview: {preview:?})"),
-                    body,
-                }
-            })
+            serde_json::from_str(&body).map_err(|error| Error::undecodable(&error, body.as_bytes()))
         } else {
             Err(self.parse_error(status, resp).await)
         }

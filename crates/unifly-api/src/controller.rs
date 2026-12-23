@@ -29,7 +29,7 @@ pub(crate) mod ports;
 mod query;
 mod refresh;
 mod runtime;
-mod session_queries;
+pub(crate) mod session_queries;
 mod subscriptions;
 mod support;
 

@@ -2,6 +2,10 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+mod decode;
+
+pub(crate) use decode::{body_preview, decode_reason};
+
 /// Top-level error type for the `unifly-api` crate.
 ///
 /// Covers every failure mode across all API surfaces:
@@ -84,7 +88,8 @@ pub enum Error {
     WebSocketClosed { code: u16, reason: String },
 
     // ── Data ────────────────────────────────────────────────────────
-    /// JSON deserialization failed, with the raw body for debugging.
+    /// JSON deserialization failed. The message holds no values from the
+    /// answer; `body` is the raw answer, secrets included, so do not log it.
     #[error("Deserialization error: {message}")]
     Deserialization { message: String, body: String },
 
@@ -92,12 +97,6 @@ pub enum Error {
     /// Operation not supported on this controller platform.
     #[error("Unsupported operation: {0}")]
     UnsupportedOperation(&'static str),
-}
-
-/// First ~200 bytes of a response body for error messages, never panicking
-/// on a multi-byte character boundary.
-pub(crate) fn body_preview(body: &[u8]) -> std::borrow::Cow<'_, str> {
-    String::from_utf8_lossy(&body[..body.len().min(200)])
 }
 
 impl Error {

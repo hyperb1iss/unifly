@@ -110,10 +110,8 @@ impl Bucket {
 }
 
 pub(super) fn decode<T: DeserializeOwned>(value: &Value) -> Result<T, Error> {
-    serde_json::from_value(value.clone()).map_err(|error| Error::Deserialization {
-        message: error.to_string(),
-        body: value.to_string(),
-    })
+    serde_json::from_value(value.clone())
+        .map_err(|error| Error::undecodable(&error, value.to_string().as_bytes()))
 }
 
 pub(super) fn invalid(message: impl Into<String>) -> Error {

@@ -4,7 +4,6 @@ use url::Url;
 
 use super::IntegrationClient;
 use crate::Error;
-use crate::error::body_preview;
 
 impl IntegrationClient {
     /// Raw requests retain the Integration client's API-key authentication and
@@ -37,12 +36,6 @@ impl IntegrationClient {
         if body.trim().is_empty() {
             return Ok(Value::Null);
         }
-        serde_json::from_str(&body).map_err(|error| Error::Deserialization {
-            message: format!(
-                "{error} (body preview: {:?})",
-                body_preview(body.as_bytes())
-            ),
-            body,
-        })
+        serde_json::from_str(&body).map_err(|error| Error::undecodable(&error, body.as_bytes()))
     }
 }

@@ -14,7 +14,7 @@ use tracing::{debug, info, trace, warn};
 use url::Url;
 
 use crate::auth::ControllerPlatform;
-use crate::error::{Error, body_preview};
+use crate::error::{Error, body_preview, decode_reason};
 use crate::session::models::SessionResponse;
 use crate::session::totp::{TotpProvider, is_totp_code};
 use crate::transport::TransportConfig;
@@ -121,10 +121,7 @@ pub struct SessionClient {
 
 /// Decode the body of a raw route as JSON.
 fn decode_raw_json(body: &[u8]) -> Result<serde_json::Value, Error> {
-    serde_json::from_slice(body).map_err(|e| Error::Deserialization {
-        message: format!("{e}"),
-        body: String::from_utf8_lossy(body).into_owned(),
-    })
+    serde_json::from_slice(body).map_err(|error| Error::undecodable(&error, body))
 }
 
 impl SessionClient {
@@ -928,13 +925,7 @@ impl SessionClient {
         }
 
         let envelope: SessionResponse<serde_json::Value> =
-            serde_json::from_slice(&body).map_err(|e| {
-                let preview = body_preview(&body);
-                Error::Deserialization {
-                    message: format!("{e} (body preview: {preview:?})"),
-                    body: String::from_utf8_lossy(&body).into_owned(),
-                }
-            })?;
+            serde_json::from_slice(&body).map_err(|error| Error::undecodable(&error, &body))?;
 
         if envelope.meta.rc != "ok" {
             return Err(Error::SessionApi {
@@ -957,19 +948,18 @@ impl SessionClient {
             match serde_json::from_value::<T>(value) {
                 Ok(item) => items.push(item),
                 Err(error) => {
-                    warn!(index, %error, "skipping session record that failed to decode");
-                    if first_error.is_none() {
-                        first_error = Some(error);
-                    }
+                    let reason = decode_reason(&error);
+                    warn!(index, %reason, "skipping session record that failed to decode");
+                    first_error.get_or_insert(reason);
                 }
             }
         }
 
         if items.is_empty()
-            && let Some(error) = first_error
+            && let Some(reason) = first_error
         {
             return Err(Error::Deserialization {
-                message: format!("{error} (all {total} records failed to decode)"),
+                message: format!("{reason} (all {total} records failed to decode)"),
                 body: String::from_utf8_lossy(&body).into_owned(),
             });
         }
