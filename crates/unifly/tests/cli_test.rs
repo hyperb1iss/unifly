@@ -128,6 +128,17 @@ fn combined_output(output: &std::process::Output) -> String {
     format!("{stdout}{stderr}")
 }
 
+/// Whether `text` names `path`. An error box wraps a long one between two
+/// `│`, and where the temporary directory is decides how long it is.
+#[cfg(not(windows))]
+fn names_file(text: &str, path: &std::path::Path) -> bool {
+    let unwrapped: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '│')
+        .collect();
+    unwrapped.contains(&path.display().to_string())
+}
+
 // ── Basic invocation ────────────────────────────────────────────────
 
 #[test]
@@ -652,7 +663,7 @@ fn test_writers_leave_a_config_that_fails_to_load_untouched() {
 
         assert!(!output.status.success(), "{args:?} succeeded:\n{text}");
         assert!(
-            text.contains(&path.display().to_string()) && text.contains("thirty"),
+            names_file(&text, &path) && text.contains("thirty"),
             "{args:?} should name the file and the bad value:\n{text}"
         );
         assert_eq!(
@@ -679,7 +690,7 @@ fn test_connecting_commands_report_a_config_that_fails_to_load() {
 
         assert!(!output.status.success(), "{args:?} succeeded:\n{text}");
         assert!(
-            text.contains(&path.display().to_string())
+            names_file(&text, &path)
                 && text.contains("thirty")
                 && !text.contains("Configuration file not found"),
             "{args:?} should report the load error:\n{text}"
@@ -706,9 +717,7 @@ fn test_tui_reports_a_config_that_fails_to_load() {
 
     assert!(!output.status.success(), "{text}");
     assert!(
-        text.contains(&path.display().to_string())
-            && text.contains("thirty")
-            && text.contains("unifi::config_error"),
+        names_file(&text, &path) && text.contains("thirty") && text.contains("unifi::config_error"),
         "tui should report the load error as the CLI does:\n{text}"
     );
     assert!(!text.contains("home-secret-api-key"), "{text}");
@@ -827,7 +836,7 @@ fn test_a_failed_save_exits_1() {
 
     assert_eq!(output.status.code(), Some(1), "{text}");
     assert!(
-        text.contains("could not save") && text.contains(&path.display().to_string()),
+        text.contains("could not save") && names_file(&text, &path),
         "{text}"
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), TWO_PROFILE_CONFIG);
@@ -888,7 +897,7 @@ fn test_setup_wizards_stop_on_a_config_that_fails_to_load() {
 
         assert!(!output.status.success(), "{args:?} succeeded:\n{text}");
         assert!(
-            text.contains(&path.display().to_string()) && !text.contains("prompt failed"),
+            names_file(&text, &path) && !text.contains("prompt failed"),
             "{args:?} should stop on the config before prompting:\n{text}"
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
