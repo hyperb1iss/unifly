@@ -268,10 +268,7 @@ impl WifiScreen {
     fn health_banner(&self) -> Line<'static> {
         let (message, color) = self.health_summary();
         let style = match color {
-            Some(color) => Style::default()
-                .fg(color)
-                .bg(theme::bg_highlight())
-                .add_modifier(Modifier::BOLD),
+            Some(color) => Style::default().fg(color).add_modifier(Modifier::BOLD),
             None => Style::default().fg(theme::text_muted()),
         };
         Line::from(Span::styled(format!(" {message} "), style))

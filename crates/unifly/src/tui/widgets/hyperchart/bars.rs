@@ -158,7 +158,7 @@ impl Widget for HyperBars<'_> {
             })
             .collect();
 
-        // Column widths: leading gap (2) + optional rank (3) + label + space (1) + bar + space (1) + value.
+        // Column widths: leading gap (2) + optional rank (3) + label + space (1) + bar + space (1) + value + trailing gap (1).
         // The value column grows to its widest value, so a large one keeps
         // its unit instead of losing it to the border.
         let nominal_width: usize = match self.value_format {
@@ -171,7 +171,7 @@ impl Widget for HyperBars<'_> {
             .map(|value| Span::raw(value.as_str()).width())
             .fold(nominal_width, usize::max);
         let rank_width: usize = if self.show_rank { 3 } else { 0 };
-        let gutter = 2 + rank_width + self.label_width + 1 + 1 + value_width;
+        let gutter = 2 + rank_width + self.label_width + 1 + 1 + value_width + 1;
         let bar_budget = usize::from(inner.width).saturating_sub(gutter);
 
         let mut lines: Vec<Line> = Vec::with_capacity(max_rows);

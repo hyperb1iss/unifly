@@ -1995,3 +1995,23 @@ fn client_index_deduplicates_associations_and_replaces_each_snapshot() {
     screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![])));
     assert!(screen.ap_clients(&second).is_empty());
 }
+
+#[test]
+fn the_first_visit_starts_on_the_healthiest_access_point() {
+    let mut screen = WifiScreen::new();
+    screen.apply_action(&Action::DevicesUpdated(Arc::new(vec![
+        access_point("01", "ap-a"),
+        access_point("02", "ap-b"),
+    ])));
+    screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![wireless_client(
+        1, AP_B, 90,
+    )])));
+    screen.set_focused(true);
+    assert_eq!(screen.ap_table_state.selected(), Some(0));
+
+    // Coming back finds the cursor where it was left.
+    let _ = screen.handle_key_input(key(KeyCode::Char('j')));
+    screen.set_focused(false);
+    screen.set_focused(true);
+    assert_eq!(screen.ap_table_state.selected(), Some(1));
+}

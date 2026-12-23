@@ -365,7 +365,7 @@ fn render_radios_tab(frame: &mut Frame, area: Rect, device: &Device) {
             .channel_width_mhz
             .map_or_else(dash, |v| format!("{v} MHz"));
         let standard = radio.wlan_standard.as_deref().unwrap_or(grid::DASH);
-        let (util, util_color) = graded(radio.channel_utilization_pct, 0, 30.0, 60.0);
+        let (util, util_color) = graded(radio.channel_utilization_pct, 0, 40.0, 70.0);
         let (retries, retries_color) = graded(radio.tx_retries_pct, 1, 5.0, 15.0);
 
         lines.push(Line::from(vec![

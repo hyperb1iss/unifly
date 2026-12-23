@@ -7,7 +7,7 @@ use unifly_api::model::{Bandwidth, WifiBroadcast};
 use unifly_api::session_models::RogueAp;
 use unifly_api::{Client, ClientType, Device, DeviceType, EntityId, MacAddress};
 
-use super::{FocusedAp, OverviewPanel, RoamTarget, WifiScreen};
+use super::{FocusedAp, OverviewPanel, RoamTarget, Visit, WifiScreen};
 use crate::cli::commands::util::order;
 use crate::tui::action::{Action, WifiBand, WifiSortField, WifiSubTab};
 use crate::tui::table::{TableScroll, reselect};
@@ -24,6 +24,7 @@ impl WifiScreen {
     pub fn new() -> Self {
         Self {
             focused: false,
+            visit: Visit::Unseen,
             action_tx: None,
             access: None,
             devices: Arc::new(Vec::new()),
@@ -84,6 +85,11 @@ impl WifiScreen {
         let fresh = Self::new();
         *self = Self {
             focused: self.focused,
+            visit: if self.focused {
+                Visit::Seen
+            } else {
+                Visit::Unseen
+            },
             action_tx: self.action_tx.take(),
             sub_tab: self.sub_tab,
             ap_sort: self.ap_sort,
@@ -486,6 +492,20 @@ impl WifiScreen {
         self.client_table_state.select(client);
         self.ssid_table_state.select(ssid);
         self.neighbor_table_state.select(neighbor);
+    }
+
+    /// Put every table's cursor on its first row.
+    pub(super) fn select_top_rows(&mut self) {
+        for state in [
+            &mut self.ap_table_state,
+            &mut self.client_table_state,
+            &mut self.ssid_table_state,
+            &mut self.neighbor_table_state,
+            &mut self.roam_table_state,
+        ] {
+            state.select(None);
+        }
+        self.sync_selections();
     }
 
     /// Clamp every table's cursor to its rows.

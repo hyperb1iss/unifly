@@ -80,8 +80,16 @@ struct Failure {
     error: String,
 }
 
+/// Whether the user has had this screen in front of them yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Visit {
+    Unseen,
+    Seen,
+}
+
 pub struct WifiScreen {
     focused: bool,
+    visit: Visit,
     action_tx: Option<UnboundedSender<Action>>,
     /// What the controller can reach; `None` until it has connected.
     access: Option<Access>,
@@ -181,6 +189,12 @@ impl Component for WifiScreen {
     }
 
     fn set_focused(&mut self, focused: bool) {
+        // Rows sort by health once clients arrive, so a cursor set before
+        // anyone saw the list can sit partway down it.
+        if focused && self.visit == Visit::Unseen {
+            self.visit = Visit::Seen;
+            self.select_top_rows();
+        }
         self.focused = focused;
         if focused {
             self.mark_refresh_due();
