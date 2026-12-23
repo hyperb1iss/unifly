@@ -264,6 +264,50 @@ fn a_prefix_and_a_dhcp_range_are_ones_the_controller_takes() {
 
 /// A new network with no gateway address is created VLAN-only, which
 /// has neither setting. Saving it anyway would drop what was asked for.
+/// A session that redacts addresses shows no public range. What it leaves
+/// blank stays as it is, and must not keep the rest from being saved.
+#[test]
+fn a_range_that_is_not_shown_blocks_only_edits_that_need_it() {
+    let masked = |enabled: bool| {
+        edit(&json!({
+            "subnet": "198.51.100.0/28", "gateway_ip": "198.51.100.2",
+            "dhcp": {
+                "enabled": enabled, "range_start": null, "range_stop": null,
+                "lease_time_secs": 3600, "dns_servers": [], "gateway": null
+            }
+        }))
+    };
+    let mut form = masked(true);
+    fill(&mut form, Field::Dns, "10.0.0.2");
+    assert_eq!(
+        request(&form)["dhcp"],
+        json!({"dns_servers": ["10.0.0.2"]}),
+        "the range is not sent"
+    );
+    fill(&mut form, Field::Dns, "10.0.0");
+    assert_eq!(refusal(&form).field, Some(Field::Dns));
+
+    let mut form = masked(true);
+    fill(&mut form, Field::Gateway, "198.51.100.2/27");
+    assert_eq!(request(&form)["dhcp"], json!(null));
+
+    // Half a range says nothing without the other half, and a server that
+    // is turned on needs both.
+    fill(&mut form, Field::RangeStart, "198.51.100.5");
+    assert_eq!(refusal(&form).field, Some(Field::RangeStop));
+    let mut form = masked(false);
+    flip(&mut form, Field::Dhcp);
+    assert_eq!(refusal(&form).field, Some(Field::RangeStart));
+}
+
+/// A range that shows is checked against a gateway that moves away from it.
+#[test]
+fn a_new_gateway_has_to_leave_the_shown_range_in_its_subnet() {
+    let mut form = edit(&json!({}));
+    fill(&mut form, Field::Gateway, "10.0.31.1/24");
+    assert_eq!(refusal(&form).field, Some(Field::RangeStart));
+}
+
 #[test]
 fn a_new_vlan_only_network_cannot_be_isolated_or_cut_off() {
     let draft = || {
