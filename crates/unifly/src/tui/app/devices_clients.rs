@@ -1,14 +1,14 @@
 //! App-side work for the Devices and Clients screens: commands that need
 //! a real MAC from the store, port profiles, and port writes.
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
 use color_eyre::eyre::Result;
 use tracing::warn;
 
 use unifly_api::model::{PoeMode, PortProfile};
-use unifly_api::{Client, Command, CoreError, EntityId, PortProfileUpdate};
+use unifly_api::{Client, Command, Controller, CoreError, EntityId, PortProfileUpdate};
 
 use super::App;
 use crate::sanitizer::Sanitizer;
@@ -298,6 +298,21 @@ impl App {
         });
     }
 
+    /// The address the client's screens show as `shown`: the prompt opens
+    /// on the one it holds, which a redacting session replaces.
+    fn real_client_ipv4(&self, id: &EntityId, shown: Ipv4Addr) -> Ipv4Addr {
+        let store = self.controller.as_ref().map(Controller::store);
+        let client = store.and_then(|store| store.client_by_id(id));
+        let (Some(sanitizer), Some(client)) = (&self.sanitizer, client) else {
+            return shown;
+        };
+        let held = client.fixed_ip.map(IpAddr::V4).into_iter().chain(client.ip);
+        match sanitizer.real_ip(IpAddr::V4(shown), held) {
+            IpAddr::V4(real) => real,
+            IpAddr::V6(_) => shown,
+        }
+    }
+
     /// Reserve `ip` for the client. The controller's own network records
     /// pick the network whose subnet holds the address, as `unifly clients
     /// set-ip` does, and the toast reports what the refreshed record shows.
@@ -311,6 +326,7 @@ impl App {
             self.report_gone(&name);
             return;
         };
+        let ip = self.real_client_ipv4(id, ip);
         let command = Command::SetClientFixedIp {
             mac: mac.clone(),
             ip,
@@ -497,6 +513,59 @@ mod tests {
             matches!(&confirm, Action::ShowConfirm(confirm) if confirm.prompt.starts_with("Remove the fixed IP of ")),
             "{confirm:?}"
         );
+    }
+
+    /// The prompt opens on the address the client holds, which a redacting
+    /// session only knows by its stand-in.
+    #[tokio::test]
+    async fn a_redacted_address_is_reserved_as_the_real_one() {
+        let demo = demo_fleet().await;
+        let store = Arc::clone(demo.store());
+        let network = store.networks_snapshot()[0].clone();
+        demo.execute(Command::UpdateNetwork {
+            id: network.id.clone(),
+            update: unifly_api::UpdateNetworkRequest {
+                subnet: Some("8.8.4.1/28".into()),
+                dhcp_enabled: Some(false),
+                ..unifly_api::UpdateNetworkRequest::default()
+            },
+        })
+        .await
+        .expect("a public subnet");
+        let client = store
+            .clients_snapshot()
+            .iter()
+            .find(|client| client.client_type == ClientType::Wired)
+            .cloned()
+            .expect("a wired client");
+        let real = Ipv4Addr::new(8, 8, 4, 5);
+        demo.execute(Command::SetClientFixedIp {
+            mac: client.mac.clone(),
+            ip: real,
+            network_id: None,
+        })
+        .await
+        .expect("reserve");
+        demo.full_refresh().await.expect("refresh");
+        let sanitizer = Arc::new(Sanitizer::new(&crate::config::DemoConfig::default()));
+        let held = store.client_by_id(&client.id).expect("still connected");
+        let shown = sanitizer.sanitize_client(&held).fixed_ip.expect("reserved");
+        assert_ne!(shown, real);
+        let mut app = App::new(Some(demo), Some(sanitizer), false, true);
+
+        app.process_action(&Action::RequestSetFixedIp {
+            client: client.id.clone(),
+            ip: shown,
+        })
+        .expect("set");
+        let finished = next_action(&mut app).await;
+        assert!(
+            matches!(&finished, Action::OpFinished { notification, .. }
+                if notification.level == NotificationLevel::Success),
+            "{finished:?}"
+        );
+        let held = store.client_by_id(&client.id).expect("still connected");
+        assert_eq!(held.fixed_ip, Some(real));
     }
 
     #[tokio::test]

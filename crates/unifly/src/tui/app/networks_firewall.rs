@@ -1,11 +1,13 @@
 //! App-side work for the Networks and Firewall screens: saving, creating,
 //! and deleting a network, and moving a firewall policy.
 
+use std::net::IpAddr;
+
 use color_eyre::eyre::Result;
 use serde_json::Value;
 use tracing::warn;
 
-use unifly_api::{Command, ConnectionState, Controller, EntityId};
+use unifly_api::{Command, ConnectionState, Controller, EntityId, UpdateNetworkRequest};
 
 use super::App;
 use crate::tui::action::{Action, ConfirmRequest, Notice, Notification};
@@ -89,7 +91,7 @@ impl App {
                     action,
                     Command::UpdateNetwork {
                         id: id.clone(),
-                        update: (**update).clone(),
+                        update: self.with_real_addresses(id, (**update).clone()),
                     },
                     format!("Saved {}", self.shown_name(&name)),
                 )?;
@@ -136,6 +138,42 @@ impl App {
             .as_ref()
             .and_then(|controller| controller.store().network_by_id(id))
             .map_or_else(|| id.to_string(), |network| network.name.clone())
+    }
+
+    /// `update` as the controller must get it. A redacting form opens on
+    /// stand-ins, and a field edited in part still holds them, so each one
+    /// goes back to the address of the network it stands for.
+    fn with_real_addresses(
+        &self,
+        id: &EntityId,
+        mut update: UpdateNetworkRequest,
+    ) -> UpdateNetworkRequest {
+        let store = self.controller.as_ref().map(Controller::store);
+        let network = store.and_then(|store| store.network_by_id(id));
+        let (Some(sanitizer), Some(network)) = (&self.sanitizer, network) else {
+            return update;
+        };
+        let servers = network.dhcp.iter().flat_map(|dhcp| &dhcp.dns_servers);
+        let held: Vec<IpAddr> = network
+            .gateway_ip
+            .map(IpAddr::V4)
+            .into_iter()
+            .chain(servers.copied())
+            .collect();
+        let subnet = update.subnet.iter_mut();
+        let servers = update
+            .dhcp
+            .iter_mut()
+            .flat_map(|dhcp| &mut dhcp.dns_servers);
+        for text in subnet.chain(servers.flatten()) {
+            // A subnet is the gateway's address and a prefix length.
+            let shown = text.split('/').next().unwrap_or_default().to_owned();
+            if let Ok(ip) = shown.parse() {
+                let real = sanitizer.real_ip(ip, held.iter().copied());
+                *text = text.replacen(&shown, &real.to_string(), 1);
+            }
+        }
+        update
     }
 
     /// Send a network create or update for the open form. The form locks

@@ -193,11 +193,8 @@ fn resolve_client_ip(
     let Ok(shown_ip) = shown.parse::<std::net::IpAddr>() else {
         return shown.to_owned();
     };
-    clients
-        .iter()
-        .find(|client| sanitizer.sanitize_ip_opt(&client.ip) == Some(shown_ip))
-        .and_then(|client| client.ip)
-        .map_or_else(|| shown.to_owned(), |ip| ip.to_string())
+    let held = clients.iter().filter_map(|client| client.ip);
+    sanitizer.real_ip(shown_ip, held).to_string()
 }
 
 #[cfg(test)]
