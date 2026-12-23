@@ -34,9 +34,25 @@ pub(crate) fn station_rate(station: &SessionClientEntry) -> Option<Bandwidth> {
     })
 }
 
+/// What `station` has moved since it connected. A wired station is counted
+/// by its switch, in fields of its own.
+pub(crate) fn station_totals(station: &SessionClientEntry) -> (Option<u64>, Option<u64>) {
+    let count = |own: Option<i64>, wired: Option<i64>| {
+        wired
+            .filter(|_| station.is_wired == Some(true))
+            .or(own)
+            .and_then(|bytes| u64::try_from(bytes).ok())
+    };
+    (
+        count(station.tx_bytes, station.wired_tx_bytes),
+        count(station.rx_bytes, station.wired_rx_bytes),
+    )
+}
+
 impl From<SessionClientEntry> for Client {
     fn from(c: SessionClientEntry) -> Self {
         let bandwidth = station_rate(&c);
+        let (tx_bytes, rx_bytes) = station_totals(&c);
         let is_wired = c.is_wired.unwrap_or(false);
         let client_type = if is_wired {
             ClientType::Wired
@@ -70,8 +86,8 @@ impl From<SessionClientEntry> for Client {
                 authorized: c.authorized.unwrap_or(false),
                 method: None,
                 expires_at: None,
-                tx_bytes: c.tx_bytes.and_then(|b| b.try_into().ok()),
-                rx_bytes: c.rx_bytes.and_then(|b| b.try_into().ok()),
+                tx_bytes,
+                rx_bytes,
                 elapsed_minutes: None,
             })
         } else {
@@ -116,8 +132,8 @@ impl From<SessionClientEntry> for Client {
             wireless,
             guest_auth,
             is_guest,
-            tx_bytes: c.tx_bytes.and_then(|b| b.try_into().ok()),
-            rx_bytes: c.rx_bytes.and_then(|b| b.try_into().ok()),
+            tx_bytes,
+            rx_bytes,
             bandwidth,
             os_name: None,
             device_class: None,
@@ -306,6 +322,23 @@ mod tests {
             rate(serde_json::json!({ "tx_bytes": 9, "rx_bytes": 9 })),
             None
         );
+    }
+
+    #[test]
+    fn a_wired_stations_totals_are_the_ones_its_switch_counts() {
+        let totals = |fields: serde_json::Value| {
+            let client = station(&fields);
+            (client.tx_bytes, client.rx_bytes)
+        };
+        let both = serde_json::json!({
+            "tx_bytes": 1, "rx_bytes": 2, "wired-tx_bytes": 700, "wired-rx_bytes": 0
+        });
+        assert_eq!(totals(both.clone()), (Some(1), Some(2)));
+        let mut wired = both;
+        wired["is_wired"] = true.into();
+        assert_eq!(totals(wired), (Some(700), Some(0)));
+        let plain = serde_json::json!({ "is_wired": true, "tx_bytes": 9 });
+        assert_eq!(totals(plain), (Some(9), None));
     }
 
     #[test]

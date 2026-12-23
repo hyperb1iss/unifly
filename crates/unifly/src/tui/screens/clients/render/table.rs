@@ -136,6 +136,9 @@ fn render_filter_bar(screen: &ClientsScreen, frame: &mut Frame, area: Rect) {
 /// controller's access, ranked for a narrow bar. The block hint says
 /// which way `b` goes.
 pub(super) fn command_hints(screen: &ClientsScreen, client: &Client) -> Vec<(u8, Hint)> {
+    if client.hardware_mac().is_none() {
+        return Vec::new();
+    }
     let block = if client.blocked { "unblock" } else { "block" };
     let mut hints = vec![
         (0, Hint::button("D", "diagnose", click::char_key('D'))),
@@ -548,6 +551,17 @@ mod tests {
         }
         let copied: Vec<_> = screen.copyable().iter().map(|copy| copy.what).collect();
         assert_eq!(copied, ["IP"]);
+
+        // The controller blocks, forgets, and keeps history by address.
+        let bar = hints(&screen);
+        for (key, name) in [('D', "diagnose"), ('b', "block"), ('F', "forget")] {
+            assert!(!bar.contains(name), "{name} is offered: {bar}");
+            let Some(Action::Notify(said)) = screen.handle_key_input(KeyCode::Char(key).into())
+            else {
+                panic!("{key} was not refused");
+            };
+            assert!(said.message.contains("has no MAC address"), "{said:?}");
+        }
 
         screen.apply_action(&Action::SearchInput("9b2f".into()));
         assert!(

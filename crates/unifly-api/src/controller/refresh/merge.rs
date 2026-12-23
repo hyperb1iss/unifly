@@ -4,7 +4,7 @@ use std::net::IpAddr;
 use crate::model::{Client, Device, EntityId, MacAddress};
 use crate::session::models::{SessionClientEntry, SessionDevice, SessionUserEntry};
 
-use crate::convert::{parse_ipv6_list, parse_wan_ipv6, station_rate};
+use crate::convert::{parse_ipv6_list, parse_wan_ipv6, station_rate, station_totals};
 
 pub(super) fn merge_session_clients(
     clients: &mut [Client],
@@ -124,16 +124,9 @@ fn merge_station_fields(
     session_client: &SessionClientEntry,
     uplink: Option<&MacAddress>,
 ) {
-    if client.tx_bytes.is_none() {
-        client.tx_bytes = session_client
-            .tx_bytes
-            .and_then(|bytes| u64::try_from(bytes).ok());
-    }
-    if client.rx_bytes.is_none() {
-        client.rx_bytes = session_client
-            .rx_bytes
-            .and_then(|bytes| u64::try_from(bytes).ok());
-    }
+    let (tx_bytes, rx_bytes) = station_totals(session_client);
+    client.tx_bytes = client.tx_bytes.or(tx_bytes);
+    client.rx_bytes = client.rx_bytes.or(rx_bytes);
     if client.bandwidth.is_none() {
         client.bandwidth = station_rate(session_client);
     }

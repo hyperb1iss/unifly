@@ -342,6 +342,15 @@ async fn block_unblock_and_kick_go_to_the_station_manager_by_mac() {
         })
         .await
         .unwrap();
+    // A VPN client is keyed by its record's ID, which names no station.
+    let vpn = MacAddress::new("9b2f6c1e-7a3d-4c5b-8e9f-0a1b2c3d4e5f");
+    for command in [
+        Command::BlockClient { mac: vpn.clone() },
+        Command::ForgetClient { mac: vpn },
+    ] {
+        let refused = controller.execute(command).await.unwrap_err().to_string();
+        assert!(refused.contains("has no MAC address"), "{refused}");
+    }
 
     assert_eq!(
         bodies(&server, "POST", "/cmd/stamgr").await,

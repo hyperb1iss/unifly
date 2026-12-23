@@ -550,7 +550,11 @@ impl Sanitizer {
             wi.ssid = wi.ssid.as_ref().map(|s| self.sanitize_ssid(s));
         }
         if self.redact_macs {
-            c.mac = self.sanitize_mac(&c.mac);
+            // A client without an address keeps the stand-in for one, or a
+            // masked one would pass for real.
+            if let Some(mac) = client.hardware_mac() {
+                c.mac = self.sanitize_mac(mac);
+            }
             c.uplink_device_mac = self.sanitize_mac_opt(&c.uplink_device_mac);
             if let Some(ref mut wi) = c.wireless {
                 wi.bssid = self.sanitize_mac_opt(&wi.bssid);
@@ -1293,6 +1297,10 @@ mod tests {
         assert_eq!(shown.fixed_ip.map(IpAddr::V4), shown.ip);
         assert_eq!(shown.network_name, Some(s.sanitize_name("Uplink 8.8.4.1")));
         assert_no_address("a client", &shown);
+
+        // Its record's ID stands in for the address a VPN client lacks.
+        host.mac = MacAddress::new("9b2f6c1e-7a3d-4c5b-8e9f-0a1b2c3d4e5f");
+        assert_eq!(s.sanitize_client(&host).hardware_mac(), None);
     }
 
     #[test]

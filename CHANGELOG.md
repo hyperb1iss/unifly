@@ -66,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Every TUI dialog shares one look, help and notifications scroll, and toasts
   sit at the bottom right, clear of the selected row. Details open beside the
   list on wide terminals and under it on narrow ones. Numbers line up.
+- Long TUI lists draw only the rows on screen, so they stay quick with
+  thousands of clients or events.
 - The agent guide answers most questions from one page. `unifly skill` maps
   questions to commands and lists JSON field names and exit codes.
 - `--help` describes every argument and groups the global options.
@@ -85,8 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Client diagnosis counts two disconnects a second apart as two, and says `at
   least` or `none in what could be read` when part of the history is missing.
 - The TUI shows a dash or `unknown` for what the controller did not say, such
-  as a client's signal, a client count or a VPN tunnel's state, instead of
-  0 or `down`.
+  as a client's signal, a client count or a port's state, instead of 0 or
+  `down`.
 - `devices locate` uses the Session API with an API key on UniFi OS. The
   Integration action it used is not in the controller's published API.
 - A `--from-file` that cannot be read is named in the error.
@@ -98,6 +100,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   which were ignored.
 - `events watch --types` refuses an unknown category instead of showing
   nothing.
+- Wired clients show the traffic their switch counts, and clients and SSIDs show
+  live rates.
+- 6 GHz clients are no longer listed as 2.4 GHz.
+- A VPN client shows no MAC address instead of one made from its ID, and block
+  and forget refuse it instead of sending that ID.
 - Piping `topology`, `devices ports-export` or `completions` into `head` no
   longer panics.
 - Updating a VPN from a file without `enabled` no longer turns it on.
@@ -133,11 +140,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and name the field.
 - A VPN update keeps the secrets its file leaves out. Leaving out a WireGuard
   peer's preshared key used to remove it.
-- `--demo` masks addresses it used to miss: a network's gateway, DHCP and DNS
-  servers, a client's fixed IP, a VPN server's subnet, and serial numbers.
-  Editing a network there no longer sends a stand-in address to the
-  controller.
-- Copying a voucher's code no longer writes it to the notification history.
+- `--demo` masks what it used to miss: public addresses in a network's gateway,
+  DHCP and DNS settings, a client's fixed IP and a VPN server's subnet, and
+  device serial numbers.
 - Errors about an answer unifly cannot read name its fields without their
   values. They used to quote the start of the answer, which could hold a VPN
   key or a voucher code.
