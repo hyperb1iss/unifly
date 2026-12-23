@@ -36,7 +36,13 @@ impl WifiScreen {
             height: area.height.min(1),
             ..area
         };
-        let title = self.title().draw(title_row, &mut self.hits.borrow_mut());
+        // The toolbar runs across the same columns, one row down.
+        let strip = self.tab_strip();
+        let room = toolbar::right_room(title_row.width, strip.width());
+        let (chips, untold) = self.chips(room);
+        let title = self
+            .title(untold)
+            .draw(title_row, &mut self.hits.borrow_mut());
         let block = Block::default()
             .title(title)
             .borders(Borders::ALL)
@@ -63,8 +69,8 @@ impl WifiScreen {
         toolbar::render_chips(
             frame,
             toolbar_row,
-            self.tab_strip(),
-            self.chips(),
+            strip,
+            chips,
             &mut self.hits.borrow_mut(),
         );
         frame.render_widget(Paragraph::new(self.health_banner()), banner_row);
@@ -150,11 +156,15 @@ impl WifiScreen {
         panel(frame, place.detail);
     }
 
-    /// The screen title, with the search narrowing the active table. A
-    /// click on the query clears it.
-    fn title(&self) -> ClickLine<'static, Click> {
+    /// The screen title, with the note the toolbar had no room for and the
+    /// search narrowing the active table. A click on the query clears it.
+    fn title(&self, untold: Option<&'static str>) -> ClickLine<'static, Click> {
         let mut title = ClickLine::default();
         title.push_gap(Span::styled(" WiFi ", theme::title_style()));
+        if let Some(note) = untold {
+            let style = Style::default().fg(theme::warning());
+            title.push_gap(Span::styled(format!("{note} "), style));
+        }
         if let Some(query) = self.active_query().filter(|query| !query.is_empty()) {
             let clear = Click::Action(Action::CloseSearch);
             title.push(
@@ -181,26 +191,39 @@ impl WifiScreen {
         sub_tabs::sub_tab_strip(&labels, active)
     }
 
-    /// What describes the active table, for the right of the toolbar,
-    /// least important first: on a narrow row the first are left out.
-    /// What narrows the table sits at the edge and goes last.
-    fn chips(&self) -> Vec<ClickLine<'static, Click>> {
-        let narrowing = self.focus_shown();
+    /// What describes the active table, for the `room` columns on the
+    /// right of the toolbar, least important first: on a narrow row the
+    /// first are left out. What narrows the table sits at the edge and
+    /// goes last. A note on stale data that would be left out is returned
+    /// beside them, for the title to give.
+    fn chips(&self, room: usize) -> (Vec<ClickLine<'static, Click>>, Option<&'static str>) {
+        let narrowing = match self.sub_tab {
+            WifiSubTab::Roaming => self
+                .roam_target
+                .as_ref()
+                .map(|target| toolbar::chip(None, "client", target.label.clone())),
+            _ => self.focus_chip().filter(|_| self.focus_shown()),
+        };
         let mut chips = Vec::new();
-        if !narrowing {
+        if !self.focus_shown() {
             chips.extend(self.focus_chip());
         }
         chips.extend(self.band_chip());
-        chips.extend(self.stale_chip());
-        if self.sub_tab == WifiSubTab::Roaming
-            && let Some(target) = &self.roam_target
-        {
-            chips.push(toolbar::chip(None, "client", target.label.clone()));
+        let mut untold = None;
+        if let Some(note) = self.stale_note() {
+            let mut chip = ClickLine::default();
+            chip.push_gap(Span::styled(note, Style::default().fg(theme::warning())));
+            let beside = narrowing
+                .as_ref()
+                .map_or(0, |chip| chip.width() + toolbar::CHIP_GAP);
+            if chip.width() + beside <= room {
+                chips.push(chip);
+            } else {
+                untold = Some(note);
+            }
         }
-        if narrowing {
-            chips.extend(self.focus_chip());
-        }
-        chips
+        chips.extend(narrowing);
+        (chips, untold)
     }
 
     /// The AP the Clients and Neighbors tables are narrowed to. It shows
@@ -244,8 +267,8 @@ impl WifiScreen {
 
     /// The note that what is on screen outlived a failed refresh, or is
     /// missing for want of one, so it is not read as fresh.
-    fn stale_chip(&self) -> Option<ClickLine<'static, Click>> {
-        let note = match self.sub_tab {
+    fn stale_note(&self) -> Option<&'static str> {
+        match self.sub_tab {
             WifiSubTab::Neighbors => (self.neighbors_error.is_some()
                 && self.neighbors_loaded_at.is_some())
             .then_some("refresh failed"),
@@ -260,10 +283,7 @@ impl WifiScreen {
                 Links::Kept => Some("client refresh failed"),
                 Links::Unread => Some("no client signals yet"),
             },
-        }?;
-        let mut chip = ClickLine::default();
-        chip.push_gap(Span::styled(note, Style::default().fg(theme::warning())));
-        Some(chip)
+        }
     }
 
     /// One line on the state of the site's access points. It claims

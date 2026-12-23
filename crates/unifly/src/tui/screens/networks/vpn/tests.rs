@@ -113,6 +113,11 @@ fn a_failed_read_says_why_and_never_hides_what_was_read() {
         text.contains("Crew VPN") && text.contains("last read failed"),
         "{text}"
     );
+    for width in 40..=140 {
+        let text = render_lines(width, 30, |frame, area| screen.render(frame, area)).join("\n");
+        let said = text.matches("last read failed").count();
+        assert_eq!(said, 1, "{width} columns:\n{text}");
+    }
 }
 
 /// A count of one tunnel up and none down speaks for the site's only

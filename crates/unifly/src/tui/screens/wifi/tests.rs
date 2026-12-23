@@ -801,6 +801,32 @@ fn scores_kept_from_an_earlier_refresh_are_marked() {
     }
 }
 
+/// Old rows with nothing to say they are old read as fresh ones, so the
+/// note outlives every other chip as the screen gets narrower.
+#[test]
+fn a_failed_refresh_is_said_at_every_width() {
+    let mut screen = site();
+    let kept = with(&wireless_client(1, AP_A, 80), |client| {
+        client.link_last_observed_at = Some("2026-01-02T03:04:05Z".parse().expect("a time"));
+    });
+    screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![kept])));
+    let ap = screen.all_aps().next().expect("an AP").id.clone();
+    for focused in [None, Some(ap)] {
+        screen.apply_action(&Action::WifiFocusAp(focused));
+        if let Some(focused) = &mut screen.focused_ap {
+            focused.label = "ap-in-the-upstairs-hallway".to_owned();
+        }
+        for tab in [WifiSubTab::Overview, WifiSubTab::Clients] {
+            screen.apply_action(&Action::WifiSubTab(tab));
+            for width in 40..=140 {
+                let shown = rendered_at(&screen, width, 30);
+                let said = shown.matches("client refresh failed").count();
+                assert_eq!(said, 1, "{width} columns:\n{shown}");
+            }
+        }
+    }
+}
+
 #[test]
 fn an_aps_clients_line_up_whatever_their_names_are() {
     let named = |id, name: &str| {

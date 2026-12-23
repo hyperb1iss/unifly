@@ -57,20 +57,6 @@ impl NetworksScreen {
 
     pub(super) fn render_screen(&self, frame: &mut Frame, area: Rect) {
         self.hits.borrow_mut().clear();
-        let block = Block::default()
-            .title(self.title())
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(if self.focused {
-                theme::border_focused()
-            } else {
-                theme::border_default()
-            });
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
-        let [bar, body] =
-            Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(inner);
-
         let labels = NetworksSubTab::ALL.map(|tab| {
             let name = match tab {
                 NetworksSubTab::Networks => "Networks",
@@ -87,13 +73,30 @@ impl NetworksScreen {
             .iter()
             .position(|tab| *tab == self.sub_tab)
             .unwrap_or(0);
-        toolbar::render(
-            frame,
-            bar,
-            sub_tabs::sub_tab_strip(&labels.each_ref().map(String::as_str), active),
-            self.staleness(),
-            &mut self.hits.borrow_mut(),
-        );
+        let labels = labels.each_ref().map(String::as_str);
+        let strip = sub_tabs::sub_tab_strip(&labels, active);
+        let mut stale = self.staleness();
+        let mut title = self.title(None);
+        let room = toolbar::right_room(area.width.saturating_sub(2), strip.width());
+        if stale.width() > room {
+            stale = ClickLine::default();
+            title = self.title(Some("last read failed"));
+        }
+
+        let block = Block::default()
+            .title(title)
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(if self.focused {
+                theme::border_focused()
+            } else {
+                theme::border_default()
+            });
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        let [bar, body] =
+            Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(inner);
+        toolbar::render(frame, bar, strip, stale, &mut self.hits.borrow_mut());
 
         if self.active().len() == 0 {
             render_empty(frame, body, &self.empty_reason());
@@ -164,9 +167,14 @@ impl NetworksScreen {
         }
     }
 
-    /// The screen title, with the search narrowing the list on show.
-    fn title(&self) -> Line<'static> {
+    /// The screen title, with the note the toolbar had no room for and the
+    /// search narrowing the list on show.
+    fn title(&self, untold: Option<&'static str>) -> Line<'static> {
         let mut spans = vec![Span::styled(" Networks ", theme::title_style())];
+        if let Some(note) = untold {
+            let style = Style::default().fg(theme::warning());
+            spans.push(Span::styled(format!("{note} "), style));
+        }
         let query = self.active().query();
         if !query.is_empty() {
             spans.push(Span::styled(
