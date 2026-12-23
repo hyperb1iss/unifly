@@ -7,11 +7,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
-use unifly_api::{ConnectionState, Controller, Event};
+use unifly_api::{ConnectionState, Controller, Event, HealthSummary};
 
 use crate::sanitizer::Sanitizer;
 use crate::tui::action::Action;
@@ -58,6 +58,27 @@ fn connection_action(state: &ConnectionState) -> Option<Action> {
         }
         ConnectionState::Failed => Some(Action::Disconnected("could not reconnect".into())),
         ConnectionState::Connecting => None,
+    }
+}
+
+/// Pass on `health`, if any, then whether the last read of it failed. A
+/// report clears the failure on screen, and the two come over channels of
+/// their own, so the flag is read again after every report.
+fn send_health(
+    deliveries: &Deliveries,
+    health: Option<Arc<Vec<HealthSummary>>>,
+    failed: &mut watch::Receiver<bool>,
+    sanitizer: Option<&Sanitizer>,
+) {
+    if let Some(health) = health {
+        let health = match sanitizer {
+            Some(sanitizer) => sanitizer.sanitize_health_vec(&health),
+            None => health,
+        };
+        deliveries.send(Action::HealthUpdated(health));
+    }
+    if *failed.borrow_and_update() {
+        deliveries.send(Action::HealthFailed);
     }
 }
 
@@ -224,18 +245,15 @@ pub async fn spawn_data_bridge(
         deliveries.send(Action::EventReceived(evt));
     }
 
-    // Push initial health snapshot
-    let health_snap = site_health.borrow_and_update().clone();
-    if !health_snap.is_empty() {
-        let health_snap = match &sanitizer {
-            Some(s) => s.sanitize_health_vec(&health_snap),
-            None => health_snap,
-        };
-        deliveries.send(Action::HealthUpdated(health_snap));
-    }
-    if *health_failed.borrow_and_update() {
-        deliveries.send(Action::HealthFailed);
-    }
+    // Push initial health snapshot. An empty one has not been read yet.
+    let health = site_health.borrow_and_update().clone();
+    let health = (!health.is_empty()).then_some(health);
+    send_health(
+        &deliveries,
+        health,
+        &mut health_failed,
+        sanitizer.as_deref(),
+    );
 
     // Stream loop — forward every change until cancelled
     loop {
@@ -292,17 +310,11 @@ pub async fn spawn_data_bridge(
                 deliveries.send(Action::EventReceived(event));
             }
             Ok(()) = site_health.changed() => {
-                let h = site_health.borrow_and_update().clone();
-                let h = match &sanitizer {
-                    Some(s) => s.sanitize_health_vec(&h),
-                    None => h,
-                };
-                deliveries.send(Action::HealthUpdated(h));
+                let health = Some(site_health.borrow_and_update().clone());
+                send_health(&deliveries, health, &mut health_failed, sanitizer.as_deref());
             }
             Ok(()) = health_failed.changed() => {
-                if *health_failed.borrow_and_update() {
-                    deliveries.send(Action::HealthFailed);
-                }
+                send_health(&deliveries, None, &mut health_failed, None);
             }
             Ok(()) = conn_state.changed() => {
                 let state = conn_state.borrow_and_update().clone();
@@ -370,6 +382,32 @@ mod tests {
         ));
         // The bridge reports its own connect attempts.
         assert!(connection_action(&ConnectionState::Connecting).is_none());
+    }
+
+    /// A read that failed right after one that worked can be seen first.
+    /// The report that follows is the older of the two and must not leave
+    /// the screens saying all clear.
+    #[test]
+    fn an_older_health_report_never_clears_a_newer_failure() {
+        let (deliveries, mut rx) = deliveries();
+        let mut last = || {
+            let sent = std::iter::from_fn(|| rx.try_recv().ok());
+            sent.last().map(|action| action.inner().clone())
+        };
+        let (failed, mut reads_failed) = watch::channel(false);
+        let report = || Some(Arc::new(Vec::new()));
+
+        failed.send_replace(true);
+        send_health(&deliveries, None, &mut reads_failed, None);
+        assert!(matches!(last(), Some(Action::HealthFailed)));
+        send_health(&deliveries, report(), &mut reads_failed, None);
+        assert!(matches!(last(), Some(Action::HealthFailed)));
+
+        failed.send_replace(false);
+        send_health(&deliveries, None, &mut reads_failed, None);
+        assert!(last().is_none());
+        send_health(&deliveries, report(), &mut reads_failed, None);
+        assert!(matches!(last(), Some(Action::HealthUpdated(_))));
     }
 
     #[tokio::test]
