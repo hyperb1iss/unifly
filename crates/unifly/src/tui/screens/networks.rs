@@ -37,7 +37,8 @@ use self::list::List;
 use self::usage::Usage;
 use self::vpn::VpnTab;
 
-pub(crate) use self::dns::owner_name as dns_record_name;
+pub(crate) use self::dns::{answer as dns_record_answer, owner_name as dns_record_name};
+pub(crate) use self::vpn::listing as vpn_listing;
 
 pub struct NetworksScreen {
     focused: bool,

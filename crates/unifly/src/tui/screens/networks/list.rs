@@ -65,13 +65,6 @@ impl<T: Listed> List<T> {
         }
     }
 
-    /// Put the cursor on an entry and open its detail.
-    pub(super) fn show(&mut self, id: &EntityId) {
-        if self.reveal(id) {
-            self.detail_open = true;
-        }
-    }
-
     /// Put the cursor on an entry, clearing a search that hides it.
     /// Returns whether the list has it.
     fn reveal(&mut self, id: &EntityId) -> bool {
@@ -141,6 +134,8 @@ pub(super) trait Cursor {
     fn search(&mut self, query: &str);
     fn detail_open(&self) -> bool;
     fn set_detail(&mut self, open: bool);
+    /// Put the cursor on an entry and open its detail.
+    fn show(&mut self, id: &EntityId);
 
     fn step(&mut self, delta: isize) {
         if self.len() > 0 {
@@ -198,5 +193,11 @@ impl<T: Listed> Cursor for List<T> {
 
     fn set_detail(&mut self, open: bool) {
         self.detail_open = open;
+    }
+
+    fn show(&mut self, id: &EntityId) {
+        if self.reveal(id) {
+            self.detail_open = true;
+        }
     }
 }

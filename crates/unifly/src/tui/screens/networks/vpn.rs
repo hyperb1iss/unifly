@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::KeyCode;
-use unifly_api::{Client, HealthSummary, VpnInventory};
+use unifly_api::{Client, EntityId, HealthSummary, VpnInventory};
 
 use crate::tui::action::{Action, ConfirmRequest, NetworksSubTab, Notification, ServiceWrite};
 use crate::tui::copy::Copyable;
@@ -99,6 +99,27 @@ impl VpnTab {
                 .replace(rows::build(inventory, clients, self.health));
         }
     }
+}
+
+/// One of the site's VPNs as another part of the app lists it.
+pub(crate) struct Listing {
+    pub(crate) id: EntityId,
+    pub(crate) name: String,
+    pub(crate) kind: &'static str,
+    pub(crate) address: Option<String>,
+}
+
+/// The VPNs the tab has rows for, under the same IDs.
+pub(crate) fn listing(inventory: &VpnInventory) -> Vec<Listing> {
+    rows::build(inventory, &[], Health::default())
+        .iter()
+        .map(|row| Listing {
+            id: row.id.clone(),
+            name: row.name.clone(),
+            kind: row.kind.label(),
+            address: row.address.clone(),
+        })
+        .collect()
 }
 
 /// Where the row's other end is, or its name when that is not known, and

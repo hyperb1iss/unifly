@@ -52,6 +52,7 @@ impl App {
     pub(super) fn handle_services_action(&mut self, action: &Action) -> Result<bool> {
         match action {
             Action::DnsPoliciesUpdated(_) | Action::VouchersUpdated(_) | Action::VpnFetched(_) => {
+                self.index_update(action);
                 self.forward_to_screen(ScreenId::Networks, action)?;
             }
             // The VPNs are not in the store, so a refresh the user asked

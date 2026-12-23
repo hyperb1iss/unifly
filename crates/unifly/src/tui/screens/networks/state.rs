@@ -112,10 +112,8 @@ impl NetworksScreen {
             Action::ServiceWrite(ServiceWrite::RestartVpn { .. }) => self.vpn.watch_restart(),
             Action::DevicesUpdated(devices) => self.devices = Arc::clone(devices),
             Action::AccessUpdated(access) => self.access = Some(*access),
-            Action::ShowNetwork(id) => {
-                self.sub_tab = NetworksSubTab::Networks;
-                self.networks.show(id);
-            }
+            Action::ShowNetwork(id) => self.show(NetworksSubTab::Networks, id),
+            Action::ShowService(sub_tab, id) => self.show(*sub_tab, id),
             Action::NetworksSubTab(sub_tab) => self.sub_tab = *sub_tab,
             Action::SearchInput(query) => self.active_mut().search(query),
             Action::CloseSearch => self.active_mut().search(""),
@@ -144,6 +142,11 @@ impl NetworksScreen {
             }
             _ => {}
         }
+    }
+
+    fn show(&mut self, sub_tab: NetworksSubTab, id: &EntityId) {
+        self.sub_tab = sub_tab;
+        self.active_mut().show(id);
     }
 
     fn measure_usage(&mut self) {

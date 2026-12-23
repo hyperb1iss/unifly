@@ -31,7 +31,7 @@ pub(crate) fn owner_name(record: &DnsPolicy) -> String {
 }
 
 /// What a record answers with, as one line.
-fn answer(record: &DnsPolicy) -> String {
+pub(crate) fn answer(record: &DnsPolicy) -> String {
     match (&record.server_domain, record.port) {
         (Some(server), Some(port)) => format!("{server}:{port}"),
         (Some(server), None) => server.clone(),

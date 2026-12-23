@@ -486,6 +486,9 @@ pub enum Action {
     OpenThemePicker,
     /// Select this network on the Networks screen, with its detail open.
     ShowNetwork(EntityId),
+    /// Open a DNS record, VPN, or voucher on its sub-tab of the Networks
+    /// screen.
+    ShowService(NetworksSubTab, EntityId),
     /// Select this SSID on the WiFi screen, with its detail open.
     ShowSsid(EntityId),
     /// Select this row of a Firewall sub-tab, with its detail open.

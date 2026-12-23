@@ -6,7 +6,9 @@ use unifly_api::{Controller, DemoFleetOptions, EntityId};
 
 use super::{Palette, Query, Target};
 use crate::sanitizer::Sanitizer;
-use crate::tui::action::{Action, ConfirmRequest, FirewallSubTab, WifiSubTab};
+use crate::tui::action::{
+    Access, Action, ConfirmRequest, FirewallSubTab, NetworksSubTab, WifiSubTab,
+};
 use crate::tui::app::App;
 use crate::tui::screen::ScreenId;
 use crate::tui::screens::devices::fixtures;
@@ -109,6 +111,10 @@ async fn fleet_app(sanitizer: Option<Arc<Sanitizer>>) -> (App, Controller) {
         Action::FirewallPoliciesUpdated(controller.firewall_policies_snapshot()),
         Action::AclRulesUpdated(controller.acl_rules_snapshot()),
         Action::NatPoliciesUpdated(controller.nat_policies_snapshot()),
+        Action::DnsPoliciesUpdated(controller.dns_policies_snapshot()),
+        Action::VpnFetched(Ok(Arc::new(
+            controller.vpn_inventory().await.expect("VPNs"),
+        ))),
     ] {
         app.process_action(&update).expect("update");
     }
@@ -186,6 +192,8 @@ fn names_addresses_and_kinds_all_find_their_entry() {
         ("vlan 40", "IoT"),
         ("network stu", "Studio"),
         ("firezone", "Firewall \u{203A} Zones"),
+        ("wireguard", "Networks \u{203A} VPN"),
+        ("hotspot", "Networks \u{203A} Vouchers"),
         ("alarms", "Events \u{203A} Alarms"),
         ("reload", "Refresh now"),
         ("dev", "Devices"),
@@ -323,6 +331,8 @@ async fn every_kind_of_entry_opens_on_its_own_screen() {
         ("client", ScreenId::Clients),
         ("network", ScreenId::Networks),
         ("SSID", ScreenId::Wifi),
+        ("DNS record", ScreenId::Networks),
+        ("VPN", ScreenId::Networks),
         ("policy", ScreenId::Firewall),
         ("zone", ScreenId::Firewall),
         ("ACL rule", ScreenId::Firewall),
@@ -357,6 +367,11 @@ async fn sub_tabs_open_from_any_screen() {
             "Zones",
         ),
         (Target::WifiTab(WifiSubTab::Ssids), ScreenId::Wifi, "SSIDs"),
+        (
+            Target::NetworksTab(NetworksSubTab::Dns),
+            ScreenId::Networks,
+            "Answers with",
+        ),
         (Target::Alarms, ScreenId::Events, "Alarms"),
     ] {
         app.jump_to(target).expect("jump");
@@ -366,6 +381,36 @@ async fn sub_tabs_open_from_any_screen() {
     // Jumping to the alarms again stays on them.
     app.jump_to(Target::Alarms).expect("jump");
     assert!(seen(&mut app, "Alarms"));
+}
+
+/// No update carries the VPNs, so without a read of its own the palette
+/// would miss them until someone had opened their tab.
+#[tokio::test]
+async fn opening_it_reads_the_vpns_once() {
+    let controller = Controller::demo(DemoFleetOptions::default());
+    controller.connect().await.expect("demo");
+    let mut app = App::new(Some(controller), None, false, true);
+    app.process_action(&Action::AccessUpdated(Access {
+        integration: true,
+        session: true,
+        live_events: true,
+    }))
+    .expect("access");
+    let asks = |app: &mut App| {
+        app.process_action(&Action::TogglePalette).expect("palette");
+        std::iter::from_fn(|| app.action_rx.try_recv().ok())
+            .any(|action| matches!(action, Action::RequestVpn))
+    };
+    assert!(asks(&mut app));
+
+    app.process_action(&Action::RequestVpn).expect("read");
+    let read = app.action_rx.recv().await.expect("an answer");
+    app.process_action(&read).expect("answer");
+    app.handle_paste("soundstage b");
+    assert_eq!(selected(&app), "Soundstage B", "it fills in while open");
+
+    app.palette = None;
+    assert!(!asks(&mut app), "they are known now");
 }
 
 #[tokio::test]

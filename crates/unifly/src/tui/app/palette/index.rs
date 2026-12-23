@@ -8,15 +8,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use unifly_api::model::{
-    AclAction, AclRule, FirewallAction, FirewallPolicy, FirewallZone, NatPolicy, NatType,
-    WifiBroadcast,
+    AclAction, AclRule, DnsPolicy, FirewallAction, FirewallPolicy, FirewallZone, NatPolicy,
+    NatType, WifiBroadcast,
 };
-use unifly_api::{Client, Device, EntityId, Network};
+use unifly_api::{Client, Device, EntityId, Network, VpnInventory};
 
 use super::score::{Field, Query};
 use crate::cli::commands::util::order;
-use crate::tui::action::{Action, FirewallSubTab, WifiSubTab};
+use crate::tui::action::{Action, FirewallSubTab, NetworksSubTab, WifiSubTab};
 use crate::tui::screen::ScreenId;
+use crate::tui::screens::networks::{dns_record_answer, dns_record_name, vpn_listing};
 
 /// Something the App itself does, on every screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +61,7 @@ impl Command {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::tui::app) enum Target {
     Screen(ScreenId),
+    NetworksTab(NetworksSubTab),
     FirewallTab(FirewallSubTab),
     WifiTab(WifiSubTab),
     Alarms,
@@ -68,6 +70,8 @@ pub(in crate::tui::app) enum Target {
     Client(EntityId),
     Network(EntityId),
     Ssid(EntityId),
+    /// A row of one of the Networks screen's other tabs.
+    Service(NetworksSubTab, EntityId),
     /// A row of one of the Firewall screen's tables.
     Rule(FirewallSubTab, EntityId),
 }
@@ -76,12 +80,19 @@ impl Target {
     /// The entry's kind, as the list tags it.
     pub(super) fn tag(&self) -> &'static str {
         match self {
-            Self::Screen(_) | Self::FirewallTab(_) | Self::WifiTab(_) | Self::Alarms => "screen",
+            Self::Screen(_)
+            | Self::NetworksTab(_)
+            | Self::FirewallTab(_)
+            | Self::WifiTab(_)
+            | Self::Alarms => "screen",
             Self::Command(_) => "command",
             Self::Device(_) => "device",
             Self::Client(_) => "client",
-            Self::Network(_) => "network",
+            Self::Network(_) | Self::Service(NetworksSubTab::Networks, _) => "network",
             Self::Ssid(_) => "SSID",
+            Self::Service(NetworksSubTab::Dns, _) => "DNS record",
+            Self::Service(NetworksSubTab::Vpn, _) => "VPN",
+            Self::Service(NetworksSubTab::Vouchers, _) => "voucher",
             Self::Rule(FirewallSubTab::Policies, _) => "policy",
             Self::Rule(FirewallSubTab::Zones, _) => "zone",
             Self::Rule(FirewallSubTab::AclRules, _) => "ACL rule",
@@ -94,10 +105,14 @@ impl Target {
     fn lead(&self) -> i32 {
         match self {
             Self::Screen(_) => 30,
-            Self::FirewallTab(_) | Self::WifiTab(_) | Self::Alarms | Self::Command(_) => 20,
+            Self::NetworksTab(_)
+            | Self::FirewallTab(_)
+            | Self::WifiTab(_)
+            | Self::Alarms
+            | Self::Command(_) => 20,
             Self::Device(_) => 15,
             Self::Network(_) | Self::Ssid(_) => 10,
-            Self::Client(_) | Self::Rule(..) => 0,
+            Self::Client(_) | Self::Rule(..) | Self::Service(..) => 0,
         }
     }
 }
@@ -155,6 +170,9 @@ pub(in crate::tui::app) struct Inventory {
     zones: Arc<Vec<Arc<FirewallZone>>>,
     acl_rules: Arc<Vec<Arc<AclRule>>>,
     nat_rules: Arc<Vec<Arc<NatPolicy>>>,
+    dns: Arc<Vec<Arc<DnsPolicy>>>,
+    /// Unknown until the VPNs are read.
+    vpns: Option<Arc<VpnInventory>>,
 }
 
 impl Inventory {
@@ -169,9 +187,15 @@ impl Inventory {
             Action::FirewallZonesUpdated(zones) => self.zones = Arc::clone(zones),
             Action::AclRulesUpdated(rules) => self.acl_rules = Arc::clone(rules),
             Action::NatPoliciesUpdated(rules) => self.nat_rules = Arc::clone(rules),
+            Action::DnsPoliciesUpdated(records) => self.dns = Arc::clone(records),
+            Action::VpnFetched(Ok(vpns)) => self.vpns = Some(Arc::clone(vpns)),
             _ => return false,
         }
         true
+    }
+
+    pub(in crate::tui::app) fn has_vpns(&self) -> bool {
+        self.vpns.is_some()
     }
 
     /// Whether nothing of the site has arrived yet.
@@ -183,6 +207,21 @@ impl Inventory {
     /// well, the one listed first here is shown first.
     pub(super) fn entries(&self) -> Vec<Entry> {
         let mut entries: Vec<Entry> = ScreenId::ALL.into_iter().map(screen).collect();
+        entries.extend(
+            [
+                (NetworksSubTab::Dns, "DNS", "local records names"),
+                (
+                    NetworksSubTab::Vpn,
+                    "VPN",
+                    "wireguard openvpn ipsec tunnel remote",
+                ),
+                (NetworksSubTab::Vouchers, "Vouchers", "hotspot guest codes"),
+            ]
+            .map(|(tab, name, aliases)| Entry {
+                aliases: Some(Field::plain(aliases)),
+                ..sub_tab(Target::NetworksTab(tab), ScreenId::Networks, name)
+            }),
+        );
         entries.extend(FirewallSubTab::ALL.into_iter().map(|tab| {
             let name = match tab {
                 FirewallSubTab::Policies => "Policies",
@@ -221,8 +260,36 @@ impl Inventory {
                 .iter()
                 .map(|held| client(held)),
         );
+        self.push_services(&mut entries);
         self.push_rules(&mut entries);
         entries
+    }
+
+    fn push_services(&self, entries: &mut Vec<Entry>) {
+        let text = |text: String| match text.parse() {
+            Ok(address) => Field::address(address),
+            Err(_) => Field::plain(text),
+        };
+        entries.extend(order::dns_policies(&self.dns).iter().map(|record| {
+            Entry::new(
+                Target::Service(NetworksSubTab::Dns, record.id.clone()),
+                Field::name(dns_record_name(record)),
+                vec![
+                    text(dns_record_answer(record)),
+                    Field::plain(record.policy_type.to_string()),
+                ],
+            )
+        }));
+        let vpns = self.vpns.as_deref().map(vpn_listing).unwrap_or_default();
+        entries.extend(vpns.into_iter().map(|vpn| {
+            let mut facts: Vec<Field> = vpn.address.map(text).into_iter().collect();
+            facts.push(Field::plain(vpn.kind));
+            Entry::new(
+                Target::Service(NetworksSubTab::Vpn, vpn.id),
+                Field::name(vpn.name),
+                facts,
+            )
+        }));
     }
 
     fn push_rules(&self, entries: &mut Vec<Entry>) {

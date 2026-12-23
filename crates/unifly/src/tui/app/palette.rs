@@ -210,10 +210,15 @@ impl Palette {
 impl App {
     /// Open the palette over the active screen, or close it.
     pub(super) fn toggle_palette(&mut self) {
-        self.palette = match self.palette {
-            Some(_) => None,
-            None => Some(Palette::new(&self.inventory, &self.recent_jumps)),
-        };
+        if self.palette.take().is_some() {
+            return;
+        }
+        // No update brings the VPNs, so they are read once someone may be
+        // looking for one.
+        if self.access.session && !self.inventory.has_vpns() {
+            let _ = self.action_tx.send(Action::RequestVpn);
+        }
+        self.palette = Some(Palette::new(&self.inventory, &self.recent_jumps));
     }
 
     /// Keep an update's list for the palette, and show it in an open one.
@@ -296,7 +301,9 @@ impl App {
             Target::Alarms => return self.process_action(&Action::ShowAlarms(None)),
             Target::FirewallTab(tab) => (ScreenId::Firewall, Action::FirewallSubTab(tab)),
             Target::WifiTab(tab) => (ScreenId::Wifi, Action::WifiSubTab(tab)),
+            Target::NetworksTab(tab) => (ScreenId::Networks, Action::NetworksSubTab(tab)),
             Target::Network(id) => (ScreenId::Networks, Action::ShowNetwork(id)),
+            Target::Service(tab, id) => (ScreenId::Networks, Action::ShowService(tab, id)),
             Target::Ssid(id) => (ScreenId::Wifi, Action::ShowSsid(id)),
             Target::Rule(tab, id) => (ScreenId::Firewall, Action::ShowFirewallRule(tab, id)),
         };
