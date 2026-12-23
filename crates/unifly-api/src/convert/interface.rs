@@ -115,6 +115,15 @@ pub(crate) fn enrich_radios_from_stats(radios: &mut [Radio], stats_interfaces: &
     }
 }
 
+/// A session flag for a link, which a controller can leave out.
+fn session_port_state(up: Option<bool>) -> PortState {
+    match up {
+        Some(true) => PortState::Up,
+        Some(false) => PortState::Down,
+        None => PortState::Unknown,
+    }
+}
+
 /// Convert session `port_table` entries into [`Port`] values, skipping any
 /// entry without a `port_idx` (the controller's 1-based port number).
 pub(crate) fn parse_session_ports(ports: &[SessionPortEntry]) -> Vec<Port> {
@@ -122,11 +131,10 @@ pub(crate) fn parse_session_ports(ports: &[SessionPortEntry]) -> Vec<Port> {
         .iter()
         .filter_map(|p| {
             let idx = p.port_idx?;
-            let up = p.up.unwrap_or(false);
             Some(Port {
                 index: idx,
                 name: p.name.clone(),
-                state: if up { PortState::Up } else { PortState::Down },
+                state: session_port_state(p.up),
                 speed_mbps: p.speed,
                 max_speed_mbps: None,
                 connector: p.media.as_deref().and_then(|m| match m {
@@ -146,11 +154,7 @@ pub(crate) fn parse_session_ports(ports: &[SessionPortEntry]) -> Vec<Port> {
                             .to_owned()
                         }),
                         enabled: p.poe_enable.unwrap_or(false),
-                        state: if p.poe_good.unwrap_or(false) {
-                            PortState::Up
-                        } else {
-                            PortState::Down
-                        },
+                        state: session_port_state(p.poe_good),
                     })
                 } else {
                     None
@@ -192,4 +196,29 @@ pub(crate) fn parse_session_radios(
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_session_ports;
+    use crate::model::device::PortState;
+    use crate::session::models::SessionPortEntry;
+
+    #[test]
+    fn a_port_that_reports_no_state_is_not_called_down() {
+        let ports: Vec<SessionPortEntry> = serde_json::from_value(serde_json::json!([
+            { "port_idx": 1, "up": true, "port_poe": true, "poe_good": true },
+            { "port_idx": 2, "up": false, "port_poe": true, "poe_good": false },
+            { "port_idx": 3, "port_poe": true },
+        ]))
+        .expect("port table");
+        let states: Vec<_> = parse_session_ports(&ports)
+            .into_iter()
+            .map(|port| (port.state, port.poe.expect("PoE port").state))
+            .collect();
+        assert_eq!(
+            states,
+            [PortState::Up, PortState::Down, PortState::Unknown].map(|state| (state, state))
+        );
+    }
 }
