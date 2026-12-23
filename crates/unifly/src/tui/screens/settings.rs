@@ -79,6 +79,8 @@ pub(super) enum SettingsField {
 /// A row of the form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FormEntry {
+    /// A blank row, where the terminal has room for one.
+    Gap,
     Section(&'static str),
     Field(SettingsField),
     /// A read-only row: its label and what it says.
@@ -234,7 +236,7 @@ impl Component for SettingsScreen {
         ];
         // A redacting session reveals nothing.
         if !self.private {
-            keys.push(("Ctrl+T", "Show or hide a secret"));
+            keys.push(("^t", "Show or hide a secret"));
         }
         keys.extend([
             ("n", "New profile (on Profile)"),

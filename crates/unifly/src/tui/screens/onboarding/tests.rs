@@ -441,7 +441,7 @@ fn a_secret_is_shown_only_while_revealed() {
 
     let hidden = frame(&screen, 80, 24).join("\n");
     assert!(!hidden.contains("s3cret-key"), "{hidden}");
-    assert!(hidden.contains("Ctrl+T show"), "{hidden}");
+    assert!(hidden.contains("^t show"), "{hidden}");
 
     ctrl(&mut screen, 't');
     let shown = frame(&screen, 80, 24).join("\n");
@@ -1128,7 +1128,7 @@ fn a_redacting_session_sees_no_values_on_any_step() {
         press(&mut screen, KeyCode::Down);
     }
     let keys = frames.last().expect("a frame");
-    assert!(!keys.contains("Ctrl+T"), "no reveal is offered:\n{keys}");
+    assert!(!keys.contains("^t"), "no reveal is offered:\n{keys}");
     assert!(keys.contains("set in the profile"), "{keys}");
 
     press(&mut screen, KeyCode::Enter);
@@ -1224,4 +1224,19 @@ fn every_help_entry_fits_the_help_overlay() {
             "{description:?} is too wide"
         );
     }
+}
+
+/// The steps share the title's row, and give way to it on a panel too
+/// narrow for both.
+#[test]
+fn the_steps_sit_on_the_border_beside_the_title() {
+    let screen = wizard();
+    let title_row = |width| {
+        frame(&screen, width, 24)
+            .into_iter()
+            .find(|row| row.contains("UniFi Setup"))
+            .expect("the panel names itself")
+    };
+    assert!(title_row(80).contains("Auth \u{203A} URL \u{203A} Keys \u{203A} Test \u{203A} Site"));
+    assert!(!title_row(44).contains("Auth"));
 }

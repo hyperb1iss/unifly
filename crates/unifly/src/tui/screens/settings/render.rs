@@ -1,7 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
@@ -35,6 +35,24 @@ fn panel_rect(area: Rect, form_rows: usize) -> Rect {
     )
 }
 
+/// `entries` with a blank row above each section, when the whole form
+/// still fits `area` that way. A shorter terminal keeps the rows for the
+/// form itself.
+fn spaced(entries: Vec<FormEntry>, area: Rect) -> Vec<FormEntry> {
+    let is_section = |entry: &FormEntry| matches!(entry, FormEntry::Section(_));
+    let rows = entries.len() + entries.iter().filter(|entry| is_section(entry)).count();
+    if rows + usize::from(MESSAGE_ROWS + 6) > usize::from(area.height) {
+        return entries;
+    }
+    entries
+        .into_iter()
+        .flat_map(|entry| {
+            let gap = is_section(&entry).then_some(FormEntry::Gap);
+            gap.into_iter().chain([entry])
+        })
+        .collect()
+}
+
 fn hint_line(hints: &[Hint]) -> ClickLine<'static, Click> {
     let mut line = ClickLine::default();
     line.push_hints(hints, theme::key_hint_key(), theme::key_hint());
@@ -51,7 +69,7 @@ impl SettingsScreen {
             area,
         );
 
-        let entries = self.form_layout();
+        let entries = spaced(self.form_layout(), area);
         let inner = self.render_panel(frame, panel_rect(area, entries.len()));
         if inner.is_empty() {
             return;
@@ -103,10 +121,10 @@ impl SettingsScreen {
 
     /// Draw the panel and its title, which names the profile being edited.
     fn render_panel(&self, frame: &mut Frame, panel: Rect) -> Rect {
-        let title_style = Style::default()
-            .fg(theme::accent_secondary())
-            .add_modifier(Modifier::BOLD);
-        let mut title = vec![Span::raw(" "), Span::styled("Settings", title_style)];
+        let mut title = vec![
+            Span::raw(" "),
+            Span::styled("Settings", theme::title_style()),
+        ];
         if !self.private {
             title.push(Span::styled(
                 format!(" \u{00B7} {}", self.profile_name),
@@ -117,7 +135,6 @@ impl SettingsScreen {
 
         let block = Block::default()
             .title(Line::from(title))
-            .title_alignment(Alignment::Center)
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(theme::accent_primary()))
@@ -182,6 +199,7 @@ impl SettingsScreen {
                 ..rows
             };
             match entry {
+                FormEntry::Gap => {}
                 FormEntry::Section(label) => render_section(frame, row, label),
                 FormEntry::Info(label, value) => render_info_row(frame, row, label, value),
                 FormEntry::Field(field) => {
@@ -502,7 +520,7 @@ impl SettingsScreen {
             }
             SettingsField::ApiKey | SettingsField::Password if !self.private => {
                 vec![Hint::button(
-                    "Ctrl+T",
+                    "^t",
                     "show",
                     KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
                 )]

@@ -190,7 +190,7 @@ impl Component for OnboardingScreen {
         ];
         // A redacting session reveals nothing.
         if !self.private {
-            keys.push(("Ctrl+T", "Show or hide a secret"));
+            keys.push(("^t", "Show or hide a secret"));
         }
         keys.extend([("r", "Retry a failed test"), ("t", "Turn TLS checks off")]);
         keys

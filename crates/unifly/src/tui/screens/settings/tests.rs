@@ -217,6 +217,23 @@ fn field_layout_follows_the_auth_mode() {
     }
 }
 
+/// Sections stand apart where there are rows to spare, and a terminal
+/// with none keeps every field on screen at once instead.
+#[test]
+fn sections_are_spaced_only_when_the_whole_form_still_fits() {
+    let screen = test_screen();
+    let above_connection = |height| {
+        let rows = frame(&screen, 80, height);
+        let section = rows
+            .iter()
+            .position(|row| row.contains("Connection \u{2500}"))
+            .expect("the section is drawn");
+        rows[section - 1].trim_matches(['\u{2502}', ' ']).to_owned()
+    };
+    assert_eq!(above_connection(40), "");
+    assert!(above_connection(24).contains("Profile"));
+}
+
 /// Every field of every auth mode can be reached and seen at 80x24, the
 /// smallest terminal the dashboard supports, and at a size far below it.
 #[test]

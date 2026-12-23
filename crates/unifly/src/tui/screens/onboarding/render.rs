@@ -66,7 +66,7 @@ impl OnboardingScreen {
             area,
         );
 
-        let inner = render_panel(frame, area);
+        let inner = self.render_panel(frame, area);
         if inner.is_empty() {
             return;
         }
@@ -74,7 +74,6 @@ impl OnboardingScreen {
         let message = self.message_lines(inner);
         let roomy = inner.height >= 14;
         let layout = Layout::vertical([
-            Constraint::Length(1),
             Constraint::Length(u16::from(roomy)),
             Constraint::Min(0),
             Constraint::Length(u16::try_from(message.len()).unwrap_or(0)),
@@ -82,14 +81,13 @@ impl OnboardingScreen {
         ])
         .split(inner);
 
-        self.render_step_indicator(frame, layout[0]);
         frame.render_widget(
             Paragraph::new(message).alignment(Alignment::Center),
-            inset(layout[3], 2),
+            inset(layout[2], 2),
         );
-        self.render_key_hints(frame, layout[4]);
+        self.render_key_hints(frame, layout[3]);
 
-        let content = layout[2];
+        let content = layout[1];
         match self.step {
             WizardStep::Welcome => self.render_welcome(frame, content),
             WizardStep::AuthMode => self.render_auth_mode(frame, content),
@@ -128,10 +126,12 @@ impl OnboardingScreen {
         )
     }
 
-    fn render_step_indicator(&self, frame: &mut Frame, area: Rect) {
+    /// Every step in order, with the ones done and the one on screen
+    /// marked by color.
+    fn step_trail(&self) -> Line<'static> {
         let steps = ["Auth", "URL", "Keys", "Test", "Site"];
         let current = self.step.index();
-        let mut spans = Vec::new();
+        let mut spans = vec![Span::raw(" ")];
         for (index, label) in steps.iter().enumerate() {
             let position = index + 1;
             let style = match position.cmp(&current) {
@@ -149,10 +149,36 @@ impl OnboardingScreen {
             }
             spans.push(Span::styled(*label, style));
         }
-        frame.render_widget(
-            Paragraph::new(Line::from(spans)).alignment(Alignment::Center),
-            area,
+        spans.push(Span::raw(" "));
+        Line::from(spans)
+    }
+
+    /// Draw the panel, with the steps on its top border where the title
+    /// leaves them room.
+    fn render_panel(&self, frame: &mut Frame, area: Rect) -> Rect {
+        let width = PANEL_COLUMNS.min(area.width.saturating_sub(4));
+        let height = PANEL_ROWS.min(area.height.saturating_sub(2));
+        let panel = Rect::new(
+            area.x + (area.width - width) / 2,
+            area.y + (area.height - height) / 2,
+            width,
+            height,
         );
+        let title = Line::from(Span::styled(" UniFi Setup ", theme::title_style()));
+        let steps = self.step_trail();
+        let steps_fit = title.width() + steps.width() + 4 <= usize::from(width);
+        let mut block = Block::default()
+            .title(title)
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(theme::accent_primary()))
+            .style(Style::default().bg(theme::bg_base()));
+        if steps_fit {
+            block = block.title(steps.right_aligned());
+        }
+        let inner = block.inner(panel);
+        frame.render_widget(block, panel);
+        inner
     }
 
     /// Draw a step heading on the first row of `area` and return what is
@@ -205,7 +231,6 @@ impl OnboardingScreen {
                     .into(),
             ));
         }
-        paragraphs.push((Tone::Detail, "Press Enter to begin.".into()));
 
         let borrowed: Vec<(Tone, &str)> = paragraphs
             .iter()
@@ -545,7 +570,7 @@ impl OnboardingScreen {
             ],
             WizardStep::Welcome => vec![
                 Hint::button("Enter", "begin", KeyCode::Enter),
-                Hint::info("Ctrl+C", "quit"),
+                Hint::info("^c", "quit"),
             ],
             WizardStep::AuthMode => vec![select, next, back],
             WizardStep::Site if self.picks_site() => vec![
@@ -596,7 +621,7 @@ impl OnboardingScreen {
             }
             Some(WizardField::Text(field)) if field.is_secret() && !self.private => {
                 hints.push(Hint::button(
-                    "Ctrl+T",
+                    "^t",
                     "show",
                     KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
                 ));
@@ -642,29 +667,4 @@ fn choice_line(label: &str, selected: bool) -> Line<'static> {
         Span::styled(marker, marker_style),
         Span::styled(label.to_owned(), label_style),
     ])
-}
-
-fn render_panel(frame: &mut Frame, area: Rect) -> Rect {
-    let width = PANEL_COLUMNS.min(area.width.saturating_sub(4));
-    let height = PANEL_ROWS.min(area.height.saturating_sub(2));
-    let panel = Rect::new(
-        area.x + (area.width - width) / 2,
-        area.y + (area.height - height) / 2,
-        width,
-        height,
-    );
-    let block = Block::default()
-        .title(Line::from(vec![
-            Span::raw(" "),
-            Span::styled("UniFi Setup", heading_style()),
-            Span::raw(" "),
-        ]))
-        .title_alignment(Alignment::Center)
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::accent_primary()))
-        .style(Style::default().bg(theme::bg_base()));
-    let inner = block.inner(panel);
-    frame.render_widget(block, panel);
-    inner
 }
