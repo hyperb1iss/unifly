@@ -1,8 +1,10 @@
+use crate::command::requests::UpdateWireGuardPeerRequest;
 use crate::command::{Command, CommandResult};
 use crate::controller::session_queries::common::redact_sensitive_value;
 use crate::controller::session_queries::unredacted::ensure_unredacted;
 use crate::core_error::CoreError;
 use crate::model::EntityId;
+use crate::session::SessionClient;
 use serde::Serialize;
 use serde_json::json;
 
@@ -30,6 +32,35 @@ fn created_record_result(records: &[serde_json::Value]) -> CommandResult {
     records.first().map_or(CommandResult::Ok, |record| {
         CommandResult::Json(redact_sensitive_value(record))
     })
+}
+
+/// Update a peer, carrying over the keys the update leaves out: the
+/// endpoint takes whole records, and a read shows no key to send back.
+async fn update_peer(
+    session: &SessionClient,
+    server_id: &str,
+    peer_id: &str,
+    update: UpdateWireGuardPeerRequest,
+) -> Result<CommandResult, CoreError> {
+    let mut body = serialize_body(update, "WireGuard peer")?;
+    let peers = session.list_wireguard_peers(server_id).await?;
+    let live = peers
+        .iter()
+        .find(|peer| peer.get("_id").and_then(serde_json::Value::as_str) == Some(peer_id))
+        .ok_or_else(|| CoreError::NotFound {
+            entity_type: "WireGuard peer".into(),
+            identifier: peer_id.into(),
+        })?;
+    for key in ["preshared_key", "private_key"] {
+        if let Some(held) = live.get(key).filter(|_| body.get(key).is_none()) {
+            body[key] = held.clone();
+        }
+    }
+    body["_id"] = json!(peer_id);
+    session
+        .update_wireguard_peers(server_id, &json!([body]))
+        .await?;
+    Ok(CommandResult::Ok)
 }
 
 pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandResult, CoreError> {
@@ -97,16 +128,13 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             update,
         } => {
             let session = require_session(session)?;
-            let mut body = serialize_body(update, "WireGuard peer")?;
-            body.as_object_mut()
-                .ok_or_else(|| CoreError::ValidationFailed {
-                    message: "invalid WireGuard peer payload: expected an object".into(),
-                })?
-                .insert("_id".into(), json!(require_legacy_id(&peer_id)?));
-            session
-                .update_wireguard_peers(require_legacy_id(&server_id)?, &json!([body]))
-                .await?;
-            Ok(CommandResult::Ok)
+            update_peer(
+                session,
+                require_legacy_id(&server_id)?,
+                require_legacy_id(&peer_id)?,
+                update,
+            )
+            .await
         }
         Command::DeleteSiteToSiteVpn { id }
         | Command::DeleteRemoteAccessVpnServer { id }

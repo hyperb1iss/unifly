@@ -137,3 +137,54 @@ async fn a_client_connection_restarts_by_its_network_id() {
         .expect("restarted");
     controller.disconnect().await;
 }
+
+#[tokio::test]
+async fn a_peer_update_keeps_the_keys_it_leaves_out() {
+    let live = json!({
+        "_id": "peer1", "name": "Laptop", "interface_ip": "192.168.42.2",
+        "public_key": "pubkey", "allowed_ips": ["192.168.42.2/32"], "preshared_key": "live-psk",
+    });
+    for (left_in, sent) in [
+        (None, "live-psk"),
+        (Some("rotated-psk"), "rotated-psk"),
+        (Some(""), ""),
+    ] {
+        let server = MockServer::start().await;
+        let controller = connected(&server).await;
+        answer(
+            &server,
+            "v2/api/site/default/wireguard/server1/users",
+            json!([live]),
+        )
+        .await;
+        let mut expected = live.clone();
+        expected["name"] = "Travel laptop".into();
+        expected["preshared_key"] = sent.into();
+        Mock::given(method("PUT"))
+            .and(path(
+                "/proxy/network/v2/api/site/default/wireguard/server1/users/batch",
+            ))
+            .and(body_json(json!([expected])))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let mut update = json!({
+            "name": "Travel laptop", "interface_ip": "192.168.42.2",
+            "public_key": "pubkey", "allowed_ips": ["192.168.42.2/32"],
+        });
+        if let Some(key) = left_in {
+            update["preshared_key"] = key.into();
+        }
+        controller
+            .execute(Command::UpdateWireGuardPeer {
+                server_id: EntityId::from("server1"),
+                peer_id: EntityId::from("peer1"),
+                update: serde_json::from_value(update).unwrap(),
+            })
+            .await
+            .expect("updated");
+        controller.disconnect().await;
+    }
+}

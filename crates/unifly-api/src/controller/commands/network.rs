@@ -1,4 +1,5 @@
 use crate::command::Command;
+use crate::controller::session_queries::unredacted::ensure_real_secret;
 use crate::core_error::CoreError;
 
 use super::{
@@ -96,6 +97,7 @@ pub(super) async fn route(
         }
         Command::CreateWifiBroadcast(req) => {
             let (ic, sid) = require_integration(integration, site_id, "CreateWifiBroadcast")?;
+            ensure_real_secret("passphrase", req.passphrase.as_deref())?;
             let body = build_create_wifi_broadcast_payload(&req)?;
             let created = ic.create_wifi_broadcast(&sid, &body).await?;
             Ok(crate::command::CommandResult::WifiBroadcast(created.into()))
@@ -103,6 +105,7 @@ pub(super) async fn route(
         Command::UpdateWifiBroadcast { id, update } => {
             let (ic, sid) = require_integration(integration, site_id, "UpdateWifiBroadcast")?;
             let uuid = require_uuid(&id)?;
+            ensure_real_secret("passphrase", update.passphrase.as_deref())?;
             let existing = ic.get_wifi_broadcast(&sid, &uuid).await?;
             // One passphrase written beside per-network keys is ambiguous:
             // the controller could reject it, ignore it, or drop the keys.

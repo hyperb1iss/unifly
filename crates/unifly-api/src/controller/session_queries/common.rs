@@ -28,7 +28,7 @@ pub(crate) fn redact_sensitive_value(value: &serde_json::Value) -> serde_json::V
 /// `x_` prefix (`x_ca_key`, `x_wireguard_private_key`). The rest are named
 /// for what they hold, in snake or camel case, and an uploaded VPN client
 /// configuration carries its private key inline.
-fn should_redact_field(key: &str) -> bool {
+pub(super) fn should_redact_field(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
     if key.starts_with("x_") {
         return true;

@@ -92,6 +92,33 @@ async fn a_masked_setting_is_never_written_back() {
 }
 
 #[tokio::test]
+async fn a_masked_passphrase_never_reaches_an_ssid() {
+    let server = mock_api_key_controller().await;
+    let update = payload(&json!({ "passphrase": "***REDACTED***" }));
+    let update = update.path().to_str().expect("utf-8 path");
+    for args in [
+        vec!["wifi", "update", RECORD, "-F", update],
+        vec![
+            "wifi",
+            "create",
+            "--name",
+            "lab",
+            "--security",
+            "wpa2-personal",
+            "--passphrase",
+            "***REDACTED***",
+            "--network",
+            RECORD,
+        ],
+    ] {
+        let (_, stderr) = refused(&server, &args);
+        assert!(stderr.contains("passphrase"), "{args:?}: {stderr}");
+        assert!(stderr.contains("placeholder"), "{args:?}: {stderr}");
+    }
+    assert_read_only(&server).await;
+}
+
+#[tokio::test]
 async fn a_request_file_with_a_misspelled_key_is_refused_by_name() {
     let server = mock_api_key_controller().await;
     let file = payload(&json!({ "name": "lab", "typo_key": 30 }));

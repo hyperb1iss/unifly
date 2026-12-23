@@ -224,7 +224,24 @@ pub struct CreateWireGuardPeerRequest {
     pub extra: BTreeMap<String, Value>,
 }
 
-pub type UpdateWireGuardPeerRequest = CreateWireGuardPeerRequest;
+/// A peer as it should be after the update. A key left out keeps the one
+/// the controller holds; an empty `preshared_key` removes it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateWireGuardPeerRequest {
+    pub name: String,
+    pub interface_ip: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interface_ipv6: Option<String>,
+    pub public_key: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_ips: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preshared_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_key: Option<String>,
+    #[serde(default, flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
 
 #[cfg(test)]
 mod tests {
