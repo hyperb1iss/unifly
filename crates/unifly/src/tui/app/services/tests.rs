@@ -334,3 +334,89 @@ async fn a_redacted_vpn_tab_shows_no_public_end_or_name() {
         assert!(!text.contains(hidden), "{hidden} in\n{text}");
     }
 }
+
+#[tokio::test]
+async fn new_vouchers_are_listed_and_one_can_be_deleted() {
+    let demo = demo().await;
+    let mut app = App::new(Some(demo.clone()), None, false, true);
+    open(&mut app, NetworksSubTab::Vouchers);
+    app.process_action(&Action::VouchersUpdated(demo.vouchers_snapshot()))
+        .expect("vouchers");
+    let before = demo.vouchers_snapshot().len();
+
+    press(&mut app, [KeyCode::Char('c'), KeyCode::Backspace]);
+    type_text(&mut app, "3");
+    press(&mut app, [KeyCode::Tab]);
+    type_text(&mut app, "Wrap party");
+    press(&mut app, [KeyCode::Enter]);
+    assert!(drawn(&app).contains("Saving"), "{}", drawn(&app));
+    let notification = toast(&mut app).await;
+    assert_eq!(notification.message, "Created 3 vouchers");
+    assert_eq!(demo.vouchers_snapshot().len(), before + 3);
+
+    // The cursor waits on the first of them, so `D` is about that one.
+    app.process_action(&Action::VouchersUpdated(demo.vouchers_snapshot()))
+        .expect("vouchers");
+    press(&mut app, [KeyCode::Char('D'), KeyCode::Char('y')]);
+    let notification = toast(&mut app).await;
+    assert_eq!(notification.level, NotificationLevel::Success);
+    let left = demo.vouchers_snapshot();
+    let party = left
+        .iter()
+        .filter(|voucher| voucher.name.as_deref() == Some("Wrap party"));
+    assert_eq!(party.count(), 2, "{}", notification.message);
+}
+
+/// The controller takes the delete and keeps the voucher. Its code would
+/// go on letting people in, so the toast must not say it is gone.
+#[tokio::test]
+async fn a_voucher_that_outlives_its_delete_is_an_error() {
+    let server = MockServer::start().await;
+    let controller = controller(&server).await;
+    mount_refresh(&server).await;
+    let id = Uuid::from_u128(0x0c0d);
+    let held = json!({
+        "id": id, "code": "4861409510", "name": "Press day", "expired": false,
+        "createdAt": "2026-05-01T09:00:00Z", "timeLimitMinutes": 60, "authorizedGuestCount": 0,
+    });
+    let list = format!("/proxy/network/integration/v1/sites/{SITE}/hotspot/vouchers");
+    Mock::given(method("GET"))
+        .and(path(list.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(std::slice::from_ref(&held))))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{list}/{id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"vouchersDeleted": 0})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    controller.refresh_vouchers().await.expect("first read");
+    let mut app = App::new(Some(controller), None, false, true);
+
+    write(&mut app, ServiceWrite::DeleteVoucher(EntityId::Uuid(id)));
+    let notification = toast(&mut app).await;
+    assert_eq!(notification.level, NotificationLevel::Error);
+    assert_eq!(
+        notification.message,
+        "The controller accepted the delete, but voucher 4861409510 is still there"
+    );
+    server.verify().await;
+}
+
+/// The store holds the real code, and a toast is on the same shared screen
+/// as the list.
+#[tokio::test]
+async fn a_redacting_session_never_names_a_voucher_by_its_code() {
+    let demo = demo().await;
+    let sanitizer = Arc::new(Sanitizer::new(&DemoConfig::default()));
+    let held = demo.vouchers_snapshot().first().cloned().expect("voucher");
+    let stand_in = sanitizer.sanitize_voucher(&held).code;
+    let mut app = App::new(Some(demo), Some(sanitizer), false, true);
+    write(&mut app, ServiceWrite::DeleteVoucher(held.id.clone()));
+    let progress = app.notices.messages().join(" ");
+    let notification = toast(&mut app).await;
+    assert_eq!(notification.message, format!("Deleted voucher {stand_in}"));
+    assert!(!progress.contains(&held.code), "{progress}");
+}

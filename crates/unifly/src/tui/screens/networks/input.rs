@@ -39,6 +39,7 @@ impl NetworksScreen {
                     NetworksSubTab::Networks => self.handle_network_key(code),
                     NetworksSubTab::Dns => self.handle_dns_key(code),
                     NetworksSubTab::Vpn => self.handle_vpn_key(code),
+                    NetworksSubTab::Vouchers => self.handle_voucher_key(code),
                 };
             }
         }
@@ -176,6 +177,7 @@ impl NetworksScreen {
             Keyed::Submit => match form {
                 OpenForm::Network(_) => self.submit_network(),
                 OpenForm::Dns(_) => self.submit_dns(),
+                OpenForm::Vouchers(_) => self.submit_vouchers(),
             },
         }
     }

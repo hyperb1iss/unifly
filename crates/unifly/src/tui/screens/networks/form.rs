@@ -8,6 +8,7 @@ use crate::tui::widgets::line_input::{Edit, LineInput};
 
 use super::dns::form::DnsForm;
 use super::edit::NetworkForm;
+use super::vouchers::form::VoucherForm;
 
 /// What a field holds.
 pub(super) enum FieldValue<'a> {
@@ -56,6 +57,10 @@ pub(super) trait Form {
     /// Why the draft cannot be saved, and the field to fix. A failure the
     /// controller reports belongs to no field.
     fn problem(&self) -> Option<(Option<usize>, &str)>;
+    /// The controller has the draft now.
+    fn sent(&mut self);
+    /// Keep the draft open with the controller's reason.
+    fn refused(&mut self, message: String);
     /// Flip the focused switch, or step the focused choice.
     fn step_value(&mut self, delta: isize);
     fn type_key(&mut self, key: KeyEvent);
@@ -104,6 +109,7 @@ pub(super) trait Form {
 pub(super) enum OpenForm {
     Network(Box<NetworkForm>),
     Dns(DnsForm),
+    Vouchers(VoucherForm),
 }
 
 impl OpenForm {
@@ -111,6 +117,7 @@ impl OpenForm {
         match self {
             Self::Network(form) => form.as_ref(),
             Self::Dns(form) => form,
+            Self::Vouchers(form) => form,
         }
     }
 
@@ -118,6 +125,7 @@ impl OpenForm {
         match self {
             Self::Network(form) => form.as_mut(),
             Self::Dns(form) => form,
+            Self::Vouchers(form) => form,
         }
     }
 
@@ -157,7 +165,7 @@ impl OpenForm {
 pub(super) struct Draft<F> {
     inputs: Vec<(F, LineInput)>,
     focus: usize,
-    pub(super) saving: bool,
+    saving: bool,
     problem: Option<(Option<F>, String)>,
 }
 
@@ -197,17 +205,6 @@ impl<F: Copy + PartialEq> Draft<F> {
     /// What a text field holds, without the space around it.
     pub(super) fn text(&self, field: F) -> &str {
         self.input(field).map_or("", |input| input.text().trim())
-    }
-
-    pub(super) fn sent(&mut self) {
-        self.saving = true;
-        self.problem = None;
-    }
-
-    /// Keep the draft open with the controller's reason.
-    pub(super) fn refused(&mut self, message: String) {
-        self.saving = false;
-        self.problem = Some((None, message));
     }
 
     pub(super) fn clear_problem(&mut self) {
@@ -305,6 +302,18 @@ impl<S: ServiceForm> Form for S {
         let (field, message) = self.draft().problem.as_ref()?;
         let index = field.and_then(|field| self.fields().iter().position(|other| *other == field));
         Some((index, message))
+    }
+
+    fn sent(&mut self) {
+        let draft = self.draft_mut();
+        draft.saving = true;
+        draft.problem = None;
+    }
+
+    fn refused(&mut self, message: String) {
+        let draft = self.draft_mut();
+        draft.saving = false;
+        draft.problem = Some((None, message));
     }
 
     fn step_value(&mut self, delta: isize) {

@@ -5,7 +5,6 @@ use std::sync::Arc;
 use unifly_api::{EntityId, Network};
 
 use super::NetworksScreen;
-use super::edit::FormError;
 use super::form::OpenForm;
 use super::list::{Cursor, List, Listed};
 use super::usage;
@@ -51,6 +50,7 @@ impl NetworksScreen {
             networks: List::default(),
             dns: List::default(),
             vpn: VpnTab::default(),
+            vouchers: List::default(),
             zones: Arc::default(),
             clients: Arc::default(),
             devices: Arc::default(),
@@ -71,6 +71,7 @@ impl NetworksScreen {
             NetworksSubTab::Networks => &self.networks,
             NetworksSubTab::Dns => &self.dns,
             NetworksSubTab::Vpn => &self.vpn.list,
+            NetworksSubTab::Vouchers => &self.vouchers,
         }
     }
 
@@ -79,6 +80,7 @@ impl NetworksScreen {
             NetworksSubTab::Networks => &mut self.networks,
             NetworksSubTab::Dns => &mut self.dns,
             NetworksSubTab::Vpn => &mut self.vpn.list,
+            NetworksSubTab::Vouchers => &mut self.vouchers,
         }
     }
 
@@ -95,6 +97,7 @@ impl NetworksScreen {
                 }
             }
             Action::DnsPoliciesUpdated(records) => self.dns.replace(order::dns_policies(records)),
+            Action::VouchersUpdated(vouchers) => self.vouchers.replace(order::vouchers(vouchers)),
             Action::FirewallZonesUpdated(zones) => self.zones = Arc::clone(zones),
             Action::ClientsUpdated(clients) => {
                 self.clients = Arc::clone(clients);
@@ -126,34 +129,19 @@ impl NetworksScreen {
                     ..Self::new()
                 };
             }
-            Action::NetworkSave(..) | Action::NetworkCreate(_) => {
-                if let Some(OpenForm::Network(form)) = self.form.as_mut() {
-                    form.saving = true;
-                    form.error = None;
+            Action::NetworkSave(..)
+            | Action::NetworkCreate(_)
+            | Action::ServiceWrite(ServiceWrite::CreateDns(_) | ServiceWrite::CreateVouchers(_)) => {
+                if let Some(form) = self.form.as_mut() {
+                    form.get_mut().sent();
                 }
             }
             Action::NetworkEditResult(result) => {
-                let Some(OpenForm::Network(form)) = self.form.as_mut() else {
-                    return;
-                };
-                match result {
-                    _ if !form.saving => {}
-                    Ok(()) => self.form = None,
-                    Err(message) => {
-                        form.saving = false;
-                        form.error = Some(FormError {
-                            field: None,
-                            message: message.clone(),
-                        });
-                    }
-                }
+                self.settle_form(result.as_ref().map(|()| None).map_err(String::as_str));
             }
-            Action::ServiceWrite(ServiceWrite::CreateDns(_)) => {
-                if let Some(OpenForm::Dns(form)) = self.form.as_mut() {
-                    form.draft.sent();
-                }
+            Action::ServiceCreated(result) => {
+                self.settle_form(result.as_ref().map(Option::as_ref).map_err(String::as_str));
             }
-            Action::ServiceCreated(result) => self.settle_create(result),
             _ => {}
         }
     }
@@ -162,23 +150,20 @@ impl NetworksScreen {
         self.usage = Some(usage::measure(self.networks.all(), &self.clients));
     }
 
-    /// A create form's request is back: the form closes over the new
-    /// entry, or stays open with the reason nothing was made.
-    fn settle_create(&mut self, result: &Result<Option<EntityId>, String>) {
-        let Some(OpenForm::Dns(form)) = self.form.as_mut() else {
+    /// What the open form sent is back: the form closes over the entry it
+    /// made, or stays open with the reason nothing changed.
+    fn settle_form(&mut self, result: Result<Option<&EntityId>, &str>) {
+        let Some(open) = self.form.as_mut().filter(|open| open.get().is_saving()) else {
             return;
         };
-        if !form.draft.saving {
-            return;
-        }
-        match result {
-            Err(message) => form.draft.refused(message.clone()),
-            Ok(created) => {
-                self.form = None;
-                if let Some(id) = created {
-                    self.dns.select_when_listed(id.clone());
-                }
-            }
+        let created = match result {
+            Ok(created) => created.cloned(),
+            Err(message) => return open.get_mut().refused(message.to_owned()),
+        };
+        match (self.form.take(), created) {
+            (Some(OpenForm::Dns(_)), Some(id)) => self.dns.select_when_listed(id),
+            (Some(OpenForm::Vouchers(_)), Some(id)) => self.vouchers.select_when_listed(id),
+            _ => {}
         }
     }
 }

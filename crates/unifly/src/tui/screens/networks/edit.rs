@@ -652,6 +652,19 @@ impl Form for NetworkForm {
         Some((field, &error.message))
     }
 
+    fn sent(&mut self) {
+        self.saving = true;
+        self.error = None;
+    }
+
+    fn refused(&mut self, message: String) {
+        self.saving = false;
+        self.error = Some(FormError {
+            field: None,
+            message,
+        });
+    }
+
     fn step_value(&mut self, _delta: isize) {
         self.toggle();
     }

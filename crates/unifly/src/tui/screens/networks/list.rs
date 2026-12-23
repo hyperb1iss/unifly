@@ -47,36 +47,44 @@ impl<T: Listed> List<T> {
     pub(super) fn replace(&mut self, entries: Vec<Arc<T>>) {
         self.all = entries;
         self.refilter();
-        let found = self
-            .wanted
-            .as_ref()
-            .and_then(|id| self.shown.iter().position(|entry| entry.id() == id));
-        if let Some(index) = found {
-            self.wanted = None;
-            self.state.select(Some(index));
-        }
+        self.find_wanted();
     }
 
     /// Put the cursor on an entry that was just created, now or when the
     /// refresh that brings it arrives.
     pub(super) fn select_when_listed(&mut self, id: EntityId) {
-        match self.shown.iter().position(|entry| entry.id() == &id) {
-            Some(index) => self.state.select(Some(index)),
-            None => self.wanted = Some(id),
+        self.wanted = Some(id);
+        self.find_wanted();
+    }
+
+    fn find_wanted(&mut self) {
+        if let Some(id) = self.wanted.take()
+            && !self.reveal(&id)
+        {
+            self.wanted = Some(id);
         }
     }
 
-    /// Put the cursor on an entry and open its detail. A search that hides
-    /// the entry is cleared.
+    /// Put the cursor on an entry and open its detail.
     pub(super) fn show(&mut self, id: &EntityId) {
+        if self.reveal(id) {
+            self.detail_open = true;
+        }
+    }
+
+    /// Put the cursor on an entry, clearing a search that hides it.
+    /// Returns whether the list has it.
+    fn reveal(&mut self, id: &EntityId) -> bool {
+        if !self.all.iter().any(|entry| entry.id() == id) {
+            return false;
+        }
         if !self.shown.iter().any(|entry| entry.id() == id) {
             self.query.clear();
             self.refilter();
         }
-        if let Some(index) = self.shown.iter().position(|entry| entry.id() == id) {
-            self.state.select(Some(index));
-            self.detail_open = true;
-        }
+        let index = self.shown.iter().position(|entry| entry.id() == id);
+        self.state.select(index);
+        true
     }
 
     fn refilter(&mut self) {

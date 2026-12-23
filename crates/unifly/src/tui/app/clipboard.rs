@@ -189,6 +189,7 @@ mod tests {
             Action::ClientsUpdated(controller.clients_snapshot()),
             Action::NetworksUpdated(controller.networks_snapshot()),
             Action::DnsPoliciesUpdated(controller.dns_policies_snapshot()),
+            Action::VouchersUpdated(controller.vouchers_snapshot()),
             Action::WifiBroadcastsUpdated(controller.wifi_broadcasts_snapshot()),
             Action::FirewallZonesUpdated(controller.firewall_zones_snapshot()),
             Action::FirewallPoliciesUpdated(controller.firewall_policies_snapshot()),
@@ -207,6 +208,7 @@ mod tests {
         for (tab, wanted) in [
             (NetworksSubTab::Networks, ["subnet", "ID"]),
             (NetworksSubTab::Dns, ["name", "answer"]),
+            (NetworksSubTab::Vouchers, ["code", "ID"]),
         ] {
             let open = Some(Action::NetworksSubTab(tab));
             assert_eq!(offers(ScreenId::Networks, open), wanted, "{tab:?}");

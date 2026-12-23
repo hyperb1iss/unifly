@@ -11,6 +11,7 @@ mod render;
 mod state;
 mod subnet;
 mod usage;
+mod vouchers;
 mod vpn;
 
 use std::cell::RefCell;
@@ -23,7 +24,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use tokio::sync::mpsc::UnboundedSender;
 
-use unifly_api::model::{DnsPolicy, FirewallZone};
+use unifly_api::model::{DnsPolicy, FirewallZone, Voucher};
 use unifly_api::{Client, Device, EntityId, Network};
 
 use crate::tui::action::{Access, Action, NetworksSubTab};
@@ -46,6 +47,7 @@ pub struct NetworksScreen {
     networks: List<Network>,
     dns: List<DnsPolicy>,
     vpn: VpnTab,
+    vouchers: List<Voucher>,
     /// Firewall zones, for a network's zone name.
     zones: Arc<Vec<Arc<FirewallZone>>>,
     /// Clients and devices, for what is at an address.
@@ -125,6 +127,10 @@ impl Component for NetworksScreen {
             }),
             NetworksSubTab::Dns => self.dns.selected().map(|record| dns::copyable(record)),
             NetworksSubTab::Vpn => self.vpn.list.selected().map(|row| vpn::copyable(row)),
+            NetworksSubTab::Vouchers => self
+                .vouchers
+                .selected()
+                .map(|voucher| vouchers::copyable(voucher)),
         }
         .unwrap_or_default()
     }
@@ -151,6 +157,7 @@ impl Component for NetworksScreen {
                 ("D", "Delete the record"),
             ],
             NetworksSubTab::Vpn => &[("R", "Restart a connection")],
+            NetworksSubTab::Vouchers => &[("c", "Create vouchers"), ("D", "Delete the voucher")],
         };
         keys.extend(own);
         keys

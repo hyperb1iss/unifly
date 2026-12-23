@@ -79,6 +79,7 @@ impl NetworksScreen {
                 // no count to give.
                 NetworksSubTab::Vpn if !self.vpn.is_loaded() => return "VPN".to_owned(),
                 NetworksSubTab::Vpn => "VPN",
+                NetworksSubTab::Vouchers => "Vouchers",
             };
             format!("{name} ({})", self.list(tab).count_label())
         });
@@ -121,6 +122,10 @@ impl NetworksScreen {
                 .list
                 .detailed()
                 .map(|row| Self::vpn_detail(row, width)),
+            NetworksSubTab::Vouchers => self
+                .vouchers
+                .detailed()
+                .map(|voucher| Self::voucher_detail(voucher, width)),
         };
         let list = self.active();
         let rows = u16::try_from(list.len() + 1).unwrap_or(u16::MAX);
@@ -133,6 +138,7 @@ impl NetworksScreen {
             NetworksSubTab::Networks => self.render_network_table(frame, table),
             NetworksSubTab::Dns => self.render_dns_table(frame, table),
             NetworksSubTab::Vpn => self.render_vpn_table(frame, table),
+            NetworksSubTab::Vouchers => self.render_voucher_table(frame, table),
         }
         if let Some((title, lines)) = detail(place.detail.width.saturating_sub(2)) {
             render_panel(frame, place.detail, &title, lines);
@@ -171,6 +177,7 @@ impl NetworksScreen {
                 NetworksSubTab::Networks => "No network matches",
                 NetworksSubTab::Dns => "No DNS record matches",
                 NetworksSubTab::Vpn => "No VPN matches",
+                NetworksSubTab::Vouchers => "No voucher matches",
             };
             return format!("{what} \"{}\" (/ then Esc clears the search)", list.query());
         }
@@ -178,6 +185,7 @@ impl NetworksScreen {
             NetworksSubTab::Networks => self.networks_empty_reason().to_owned(),
             NetworksSubTab::Dns => self.dns_empty_reason().to_owned(),
             NetworksSubTab::Vpn => self.vpn_empty_reason(),
+            NetworksSubTab::Vouchers => self.vouchers_empty_reason().to_owned(),
         }
     }
 
@@ -197,6 +205,7 @@ impl NetworksScreen {
             NetworksSubTab::Networks => self.network_hints(),
             NetworksSubTab::Dns => self.dns_hints(),
             NetworksSubTab::Vpn => self.vpn_hints(),
+            NetworksSubTab::Vouchers => self.voucher_hints(),
         });
         if list.detail_open() {
             hints.push((0, Hint::button("Esc", "close", KeyCode::Esc)));

@@ -9,7 +9,7 @@ use regex::Regex;
 
 use unifly_api::model::{
     AclRule, Alarm, DnsPolicy, FirewallPolicy, FirewallZone, IpSpec, Ipv6Scope, NatPolicy,
-    TrafficFilter, WifiBroadcast,
+    TrafficFilter, Voucher, WifiBroadcast,
 };
 use unifly_api::session::models::RogueAp;
 use unifly_api::{Client, Device, Event, HealthSummary, MacAddress, Network, VpnInventory};
@@ -707,6 +707,21 @@ impl Sanitizer {
         r
     }
 
+    /// A code lets anyone who reads it onto the hotspot, so a redacting
+    /// session never shows one, whatever else it is set to hide. Its
+    /// stand-in comes from the voucher's ID: there are few enough codes to
+    /// find the one a stand-in was made from.
+    pub fn sanitize_voucher(&self, voucher: &Voucher) -> Voucher {
+        let mut v = voucher.clone();
+        let stand_in = simple_hash(&format!("voucher {}", v.id)) % 10_000_000_000;
+        v.code = format!("{stand_in:010}");
+        v.name = v
+            .name
+            .as_deref()
+            .map(|name| self.sanitize_text(&self.sanitize_name(name)));
+        v
+    }
+
     /// The far end of a VPN: an address like any other, or a host name.
     /// Public DNS turns a name into the address it stands for, so it goes
     /// with them. Documentation names say nothing and stay.
@@ -954,6 +969,14 @@ impl Sanitizer {
         Arc::new(
             v.iter()
                 .map(|r| Arc::new(self.sanitize_dns_policy(r)))
+                .collect(),
+        )
+    }
+
+    pub fn sanitize_vouchers(&self, v: &[Arc<Voucher>]) -> Arc<Vec<Arc<Voucher>>> {
+        Arc::new(
+            v.iter()
+                .map(|voucher| Arc::new(self.sanitize_voucher(voucher)))
                 .collect(),
         )
     }
@@ -1743,6 +1766,33 @@ mod tests {
         }
         let host = record("ARecord", "nas.example", "10.0.10.5");
         assert_eq!(host.value, "10.0.10.5", "a LAN address gives nothing away");
+    }
+
+    /// Whatever else is redacted: a code on a shared screen is a way in.
+    #[test]
+    fn a_voucher_never_shows_its_code() {
+        let s = Sanitizer::new(&DemoConfig {
+            redact_names: Vec::new(),
+            ..test_config()
+        });
+        let voucher = |id: &str| {
+            s.sanitize_voucher(
+                &serde_json::from_value(serde_json::json!({
+                    "id": id, "code": "4861409510", "name": "Guests", "created_at": null,
+                    "activated_at": null, "expires_at": null, "expired": false,
+                    "time_limit_minutes": 60, "data_usage_limit_mb": null,
+                    "authorized_guest_limit": null, "authorized_guest_count": 0,
+                    "rx_rate_limit_kbps": null, "tx_rate_limit_kbps": null,
+                }))
+                .expect("voucher fixture"),
+            )
+            .code
+        };
+        let shown = voucher("v1");
+        assert_ne!(shown, "4861409510");
+        assert_eq!(shown.len(), 10, "{shown}");
+        assert_eq!(shown, voucher("v1"), "a refresh keeps the stand-in");
+        assert_ne!(shown, voucher("v2"), "it is not made from the code");
     }
 
     #[test]

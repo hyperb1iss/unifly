@@ -7,9 +7,10 @@ use std::sync::Arc;
 use color_eyre::eyre::Result;
 use tracing::warn;
 
-use unifly_api::model::DnsPolicy;
+use unifly_api::model::{DnsPolicy, Voucher};
 use unifly_api::{
-    Command, CommandResult, Controller, CreateDnsPolicyRequest, EntityId, UpdateDnsPolicyRequest,
+    Command, CommandResult, Controller, CreateDnsPolicyRequest, CreateVouchersRequest, EntityId,
+    UpdateDnsPolicyRequest,
 };
 
 use super::App;
@@ -26,6 +27,19 @@ fn dns_record(controller: &Controller, id: &EntityId) -> Option<Arc<DnsPolicy>> 
         .cloned()
 }
 
+fn voucher(controller: &Controller, id: &EntityId) -> Option<Arc<Voucher>> {
+    controller
+        .vouchers_snapshot()
+        .iter()
+        .find(|voucher| &voucher.id == id)
+        .cloned()
+}
+
+fn vouchers(count: u32) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} voucher{plural}")
+}
+
 /// What to say when a write went through and reading its result did not.
 fn unread(what: &str, error: &unifly_api::CoreError) -> Notification {
     warn!(%error, "refresh after a service write failed");
@@ -37,7 +51,7 @@ fn unread(what: &str, error: &unifly_api::CoreError) -> Notification {
 impl App {
     pub(super) fn handle_services_action(&mut self, action: &Action) -> Result<bool> {
         match action {
-            Action::DnsPoliciesUpdated(_) | Action::VpnFetched(_) => {
+            Action::DnsPoliciesUpdated(_) | Action::VouchersUpdated(_) | Action::VpnFetched(_) => {
                 self.forward_to_screen(ScreenId::Networks, action)?;
             }
             // The VPNs are not in the store, so a refresh the user asked
@@ -55,6 +69,11 @@ impl App {
                     self.forward_to_screen(ScreenId::Networks, action)?;
                     self.create_dns_record(request);
                 }
+                ServiceWrite::CreateVouchers(request) => {
+                    self.forward_to_screen(ScreenId::Networks, action)?;
+                    self.create_vouchers(request);
+                }
+                ServiceWrite::DeleteVoucher(id) => self.delete_voucher(id),
                 ServiceWrite::RestartVpn { id, name } => {
                     // The screen reads the state often until it settles.
                     self.forward_to_screen(ScreenId::Networks, action)?;
@@ -177,6 +196,81 @@ impl App {
             };
             let _ = tx.send(Action::ServiceCreated(Ok(created)));
             let _ = tx.send(Action::Notify(toast));
+        });
+    }
+
+    /// Send the open form's vouchers. The form hears how it went like the
+    /// one for a DNS record does.
+    fn create_vouchers(&mut self, request: &CreateVouchersRequest) {
+        let Some(controller) = self.create_target() else {
+            return;
+        };
+        let asked = request.count;
+        let command = Command::CreateVouchers(request.clone());
+        let tx = self.action_tx.clone();
+        tokio::spawn(async move {
+            let created = match controller.execute(command).await {
+                Ok(CommandResult::Vouchers(created)) => created,
+                Ok(_) => Vec::new(),
+                Err(error) => {
+                    warn!(%error, "creating vouchers failed");
+                    let _ = tx.send(Action::ServiceCreated(Err(error.to_string())));
+                    return;
+                }
+            };
+            let toast = if let Err(error) = controller.refresh_vouchers().await {
+                unread(&format!("{} created", vouchers(asked)), &error)
+            } else {
+                let listed = created
+                    .iter()
+                    .filter(|made| voucher(&controller, &made.id).is_some())
+                    .count();
+                if u32::try_from(listed) == Ok(asked) {
+                    Notification::success(format!("Created {}", vouchers(asked)))
+                } else {
+                    Notification::warning(format!(
+                        "The controller accepted {}, but lists {listed} of them",
+                        vouchers(asked)
+                    ))
+                }
+            };
+            // They are listed newest first, then by code, so this is the
+            // topmost of them.
+            let first = created.into_iter().min_by(|a, b| a.code.cmp(&b.code));
+            let _ = tx.send(Action::ServiceCreated(Ok(first.map(|made| made.id))));
+            let _ = tx.send(Action::Notify(toast));
+        });
+    }
+
+    fn delete_voucher(&mut self, id: &EntityId) {
+        let Some(controller) = self.controller.clone() else {
+            self.show_notification(Notification::error("Not connected"));
+            return;
+        };
+        let Some(held) = voucher(&controller, id) else {
+            self.report_gone("That voucher");
+            return;
+        };
+        let code = self.sanitizer.as_ref().map_or_else(
+            || held.code.clone(),
+            |sanitizer| sanitizer.sanitize_voucher(&held).code,
+        );
+        let id = id.clone();
+        self.spawn_op(&format!("Deleting voucher {code}\u{2026}"), async move {
+            let command = Command::DeleteVoucher { id: id.clone() };
+            if let Err(error) = controller.execute(command).await {
+                warn!(%error, "deleting a voucher failed");
+                return Notification::error(error.to_string());
+            }
+            if let Err(error) = controller.refresh_vouchers().await {
+                return unread(&format!("Deleting voucher {code} was sent"), &error);
+            }
+            if voucher(&controller, &id).is_some() {
+                return Notification::error(format!(
+                    "The controller accepted the delete, but voucher {code} is still there"
+                ));
+            }
+            Notification::success(format!("Deleted voucher {code}"))
         });
     }
 

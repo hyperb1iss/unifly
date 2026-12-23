@@ -6,12 +6,12 @@ use crossterm::event::KeyEvent;
 use serde_json::Value;
 use unifly_api::model::{
     AclRule, Alarm, DnsPolicy, FirewallPolicy, FirewallZone, NatPolicy, PoeMode, PortProfile,
-    WifiBroadcast,
+    Voucher, WifiBroadcast,
 };
 use unifly_api::session_models::{ChannelAvailability, RogueAp};
 use unifly_api::{
-    Client, CreateDnsPolicyRequest, CreateNetworkRequest, Device, EntityId, Event,
-    EventHistoryQuery, Network, UpdateNetworkRequest, VpnInventory,
+    Client, CreateDnsPolicyRequest, CreateNetworkRequest, CreateVouchersRequest, Device, EntityId,
+    Event, EventHistoryQuery, Network, UpdateNetworkRequest, VpnInventory,
 };
 
 use crate::tui::screen::ScreenId;
@@ -91,10 +91,11 @@ pub enum NetworksSubTab {
     Networks,
     Dns,
     Vpn,
+    Vouchers,
 }
 
 impl NetworksSubTab {
-    pub const ALL: [Self; 3] = [Self::Networks, Self::Dns, Self::Vpn];
+    pub const ALL: [Self; 4] = [Self::Networks, Self::Dns, Self::Vpn, Self::Vouchers];
 }
 
 /// A write to one of the network's services. Each is checked against
@@ -107,6 +108,8 @@ pub enum ServiceWrite {
     },
     DeleteDns(EntityId),
     CreateDns(Box<CreateDnsPolicyRequest>),
+    CreateVouchers(Box<CreateVouchersRequest>),
+    DeleteVoucher(EntityId),
     /// Dial a VPN client connection again. The name is as the screen shows
     /// it: the store holds no VPNs to look it up in.
     RestartVpn {
@@ -665,6 +668,7 @@ pub enum Action {
     // ── services ──────────────────────────────────────────────────
     NetworksSubTab(NetworksSubTab),
     DnsPoliciesUpdated(Arc<Vec<Arc<DnsPolicy>>>),
+    VouchersUpdated(Arc<Vec<Arc<Voucher>>>),
     ServiceWrite(ServiceWrite),
     /// The open create form's request is back: the new entry to select
     /// once the list shows it, or why nothing was created.
