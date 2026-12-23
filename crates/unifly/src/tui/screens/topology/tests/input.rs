@@ -162,6 +162,11 @@ fn escape_steps_back_one_thing_at_a_time() {
     let mut screen = at(Level::Compact, "core", screen_with(harbor()));
     draw(&screen, 100, 40);
     press_all(&mut screen, "c");
+    screen.apply_action(&Action::SearchInput("ap-".into()));
+
+    let esc = press(&mut screen, KeyCode::Esc);
+    assert!(matches!(esc, Some(Action::CloseSearch)), "{esc:?}");
+    screen.apply_action(&Action::CloseSearch);
     assert!(screen.lists_clients());
     assert!(press(&mut screen, KeyCode::Esc).is_some());
     assert!(!screen.lists_clients());
@@ -288,10 +293,54 @@ fn another_controller_starts_from_a_clean_map() {
     let mut screen = at(Level::Names, "ap-hall", screen_with(harbor()));
     screen.set_focused(true);
     press_all(&mut screen, "c");
+    screen.apply_action(&Action::SearchInput("ap".into()));
     screen.apply_action(&Action::ControllerChanged);
     assert!(screen.site.devices.is_empty() && screen.selected.is_none());
-    assert!(screen.level.is_none() && !screen.clients_open);
+    assert!(screen.level.is_none() && screen.query.is_empty() && !screen.clients_open);
     assert!(screen.focused());
+}
+
+#[test]
+fn search_goes_to_a_device_and_brackets_walk_the_matches() {
+    let mut screen = at(Level::Compact, "", screen_with(harbor()));
+    draw(&screen, 100, 40);
+    screen.apply_action(&Action::SearchInput("AP-".into()));
+    assert_eq!(selected(&screen), "ap-dock");
+    let title = draw(&screen, 100, 40)[0].clone();
+    assert!(title.contains("\"AP-\" 5 matches"), "{title}");
+    assert!(hint_text(&screen.status_hints()).contains("] next match"));
+    assert_eq!(
+        walk(&mut screen, "]]]]]"),
+        ["ap-hall", "ap-attic", "ap-yard", "ap-lost", "ap-dock"]
+    );
+
+    // An address finds its device, and a query for nothing says so.
+    screen.apply_action(&Action::SearchInput("10.40.0.4".into()));
+    assert_eq!(selected(&screen), "ap-hall");
+    screen.apply_action(&Action::SearchInput("printer".into()));
+    let title = draw(&screen, 100, 40)[0].clone();
+    assert!(title.contains("no match"), "{title}");
+    assert_eq!(selected(&screen), "ap-hall", "the cursor stays");
+}
+
+#[test]
+fn searching_for_a_client_goes_to_the_device_it_is_on() {
+    let clients = (1..=100)
+        .map(|index| wired(index, &format!("desk-{index:03}"), 3))
+        .chain([wired(101, "printer", 3)])
+        .collect();
+    let mut screen = with_clients(at(Level::Compact, "", screen_with(harbor())), clients);
+    draw(&screen, 80, 40);
+    screen.apply_action(&Action::SearchInput("print".into()));
+    assert_eq!(selected(&screen), "edge");
+    let text = draw(&screen, 80, 40).join("\n");
+    assert!(text.contains("client on 1 device"), "{text}");
+    // The list opens by itself with the client in it, ahead of the rest.
+    assert!(text.contains("printer"), "{text}");
+    assert!(text.contains("more"), "{text}");
+
+    screen.apply_action(&Action::CloseSearch);
+    assert!(!draw(&screen, 80, 40).join("\n").contains("printer"));
 }
 
 #[test]

@@ -79,6 +79,10 @@ impl TopologyScreen {
         if self.level.is_none() {
             title.push_str(", fit");
         }
+        if let Some(found) = self.found() {
+            let _ = write!(title, "  \u{00B7}  \"{}\" ", self.query);
+            title.push_str(&found.summary());
+        }
         let (left, top) = scene.origin;
         let bottom = top + i32::from(scene.canvas.height);
         let right = left + i32::from(scene.canvas.width);
@@ -113,6 +117,7 @@ impl TopologyScreen {
         let selected = self.selected_index();
         let path = selected.map_or_else(Vec::new, |index| self.site.path_up(index));
 
+        let found = self.found().map(|found| found.devices);
         let mut wiring = Wiring::new(pen);
         for wire in &map.wires {
             self.add_wire(&mut wiring, wire, path.contains(&wire.child));
@@ -129,6 +134,10 @@ impl TopologyScreen {
                 on_path: path.contains(&index),
             };
             self.draw_node(pen, map, index, look);
+            if found.as_ref().is_some_and(|found| !found.contains(&index)) {
+                pen.buffer
+                    .set_style(shown, Style::default().fg(theme::border_unfocused()));
+            }
         }
         // Labels go last, into the gaps the drawing leaves.
         if map.level.boxed() {
@@ -331,6 +340,9 @@ impl TopologyScreen {
         // A map that chose its own zoom has nothing to fit.
         if self.level.is_some() {
             hints.push((3, Hint::button("f", "fit", key('f'))));
+        }
+        if self.found().is_some_and(|found| found.devices.len() > 1) {
+            hints.push((1, Hint::button("]", "next match", key(']'))));
         }
         if self.next_trouble().is_some() {
             hints.push((4, Hint::button("!", "next problem", key('!'))));

@@ -73,6 +73,7 @@ impl TopologyScreen {
                 Some(id) => return Some(Action::ShowDevice(id.clone())),
                 None => self.select_first_shown(),
             },
+            KeyCode::Esc if !self.query.is_empty() => return Some(Action::CloseSearch),
             KeyCode::Esc if self.clients_open && self.selected.is_some() => {
                 self.clients_open = false;
             }
@@ -112,9 +113,14 @@ impl TopologyScreen {
     }
 
     /// Select what `pick` chooses from the devices in reading order, given
-    /// where in it the cursor is.
+    /// where in it the cursor is. A search narrows them to what it found.
     fn select_in_order(&mut self, pick: impl Fn(&[usize], Option<usize>) -> Option<usize>) {
-        let order = self.last_scene().map.reading_order();
+        let mut order = self.last_scene().map.reading_order();
+        if let Some(found) = self.found()
+            && !found.devices.is_empty()
+        {
+            order.retain(|index| found.devices.contains(index));
+        }
         let at = self
             .selected_index()
             .and_then(|index| order.iter().position(|each| *each == index));

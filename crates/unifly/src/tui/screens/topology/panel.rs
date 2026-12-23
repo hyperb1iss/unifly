@@ -12,7 +12,7 @@ use unifly_api::{Client, Device, DeviceState, DeviceType};
 
 use super::TopologyScreen;
 use super::face::{cell_width, fit_cells, speed_label, state_style, traffic};
-use super::site::{LinkKind, client_name, full_name, kind_label, trouble};
+use super::site::{LinkKind, client_matches, client_name, full_name, kind_label, trouble};
 use crate::tui::action::Action;
 use crate::tui::theme;
 use crate::tui::widgets::bytes_fmt::{fmt_rate, fmt_uptime};
@@ -313,7 +313,18 @@ impl TopologyScreen {
         if area.is_empty() {
             return;
         }
-        let clients = self.site.clients_of(index);
+        // What the search found by client comes first, where a cut list
+        // cannot hide it.
+        let needle = self
+            .needle()
+            .filter(|query| self.site.find(query).by_client);
+        let mut clients: Vec<_> = self.site.clients_of(index).collect();
+        let sought = |client: &Client| {
+            needle
+                .as_ref()
+                .is_none_or(|query| client_matches(client, query))
+        };
+        clients.sort_by_key(|client| !sought(client));
         let total = clients.len();
         if total == 0 {
             let note = Line::from(vec![
@@ -342,12 +353,16 @@ impl TopologyScreen {
             .intersection(area)
         };
         let mut hits = self.hits.borrow_mut();
-        for (at, client) in clients.take(shown).enumerate() {
+        for (at, client) in clients.into_iter().take(shown).enumerate() {
             let link = client_link(client);
             let room = width.saturating_sub(link.width() + 1);
             let name = fit_cells(&client_name(client), room);
             let pad = " ".repeat(room + 1 - cell_width(&name).min(room));
-            let style = Style::default().fg(theme::accent_secondary());
+            let style = Style::default().fg(if sought(client) {
+                theme::accent_secondary()
+            } else {
+                theme::text_muted()
+            });
             let entry = Line::from(vec![Span::styled(name, style), Span::raw(pad), link]);
             frame.render_widget(Paragraph::new(entry), cell(at));
             hits.push(

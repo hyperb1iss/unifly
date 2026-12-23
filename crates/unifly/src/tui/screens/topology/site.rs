@@ -12,6 +12,8 @@ use std::sync::Arc;
 
 use unifly_api::{Client, Device, DeviceState, DeviceType, EntityId, PortState, UplinkMedium};
 
+use crate::tui::search::address_matches;
+
 /// How a device reaches its parent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LinkKind {
@@ -121,6 +123,33 @@ impl Site {
         self.attached.iter().map(Vec::len).max().unwrap_or(0)
     }
 
+    /// The devices a lowercased `query` names, by name, model, or address.
+    /// Where it names none, the ones serving a client it does, which is how
+    /// to see where a client is connected.
+    pub(super) fn find(&self, query: &str) -> Found {
+        let named = |index: &usize| {
+            let device = &self.devices[*index];
+            full_name(device).to_lowercase().contains(query)
+                || given(device.model.as_ref())
+                    .is_some_and(|model| model.to_lowercase().contains(query))
+                || address_matches(device.addresses(), query)
+        };
+        let serves = |index: &usize| {
+            self.clients_of(*index)
+                .any(|client| client_matches(client, query))
+        };
+        let devices: Vec<usize> = (0..self.devices.len()).filter(named).collect();
+        let by_client = devices.is_empty();
+        Found {
+            devices: if by_client {
+                (0..self.devices.len()).filter(serves).collect()
+            } else {
+                devices
+            },
+            by_client,
+        }
+    }
+
     /// How many clients a device serves: the controller's own count, else
     /// the ones the client list places on it. A gateway carries every
     /// client under it. `None` when neither source says.
@@ -171,6 +200,25 @@ impl Site {
         match self.uplink(index)? {
             (_, LinkKind::Wired) => self.devices[index].uplink_port_idx,
             (_, LinkKind::Mesh) => None,
+        }
+    }
+}
+
+/// Devices a search found.
+pub(super) struct Found {
+    pub devices: Vec<usize>,
+    /// Whether they were found by the clients they serve.
+    pub by_client: bool,
+}
+
+impl Found {
+    pub(super) fn summary(&self) -> String {
+        match (self.devices.len(), self.by_client) {
+            (0, _) => "no match".to_owned(),
+            (1, false) => "1 match".to_owned(),
+            (count, false) => format!("{count} matches"),
+            (1, true) => "client on 1 device".to_owned(),
+            (count, true) => format!("clients on {count} devices"),
         }
     }
 }
@@ -252,6 +300,11 @@ pub(super) fn client_name(client: &Client) -> String {
     given(client.name.as_ref())
         .or_else(|| given(client.hostname.as_ref()))
         .map_or_else(|| client.mac.to_string(), str::to_owned)
+}
+
+/// Whether a lowercased `query` names a client, by name or address.
+pub(super) fn client_matches(client: &Client, query: &str) -> bool {
+    client_name(client).to_lowercase().contains(query) || address_matches(client.addresses(), query)
 }
 
 pub(super) fn kind_label(device_type: DeviceType) -> &'static str {

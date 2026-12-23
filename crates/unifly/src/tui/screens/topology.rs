@@ -52,6 +52,8 @@ pub struct TopologyScreen {
     selected: Option<EntityId>,
     /// Whether the panel lists the selected device's clients.
     clients_open: bool,
+    /// What to find on the map.
+    query: String,
     link: Link,
     /// The inside of the frame as last drawn, so input works in its cells.
     area: Cell<Rect>,
@@ -83,6 +85,10 @@ impl Component for TopologyScreen {
 
     fn render(&self, frame: &mut Frame, area: Rect) {
         self.render_screen(frame, area);
+    }
+
+    fn search_query(&self) -> Option<&str> {
+        Some(&self.query)
     }
 
     fn hints(&self) -> Vec<(u8, Hint)> {

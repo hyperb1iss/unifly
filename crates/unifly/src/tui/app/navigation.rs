@@ -231,7 +231,7 @@ impl App {
                 self.search_input.set(query);
             }
             None => self.show_notification(Notification::info(
-                "Search filters the Devices, Clients, Events, and WiFi lists",
+                "Search works on Devices, Clients, Topology, Events, and WiFi",
             )),
         }
     }

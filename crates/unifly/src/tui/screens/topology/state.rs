@@ -5,7 +5,7 @@ use ratatui::layout::Rect;
 use super::TopologyScreen;
 use super::face::Level;
 use super::layout::{self, Map, lay_out};
-use super::site::Site;
+use super::site::{Found, Site};
 use crate::tui::action::Action;
 use crate::tui::screens::link::Link;
 
@@ -63,6 +63,7 @@ impl TopologyScreen {
             scroll: (0, 0),
             selected: None,
             clients_open: false,
+            query: String::new(),
             link: Link::default(),
             area: Cell::new(Rect::new(0, 0, 80, 20)),
             hits: RefCell::default(),
@@ -141,9 +142,40 @@ impl TopologyScreen {
         self.show_selected();
     }
 
-    /// Whether the panel lists the selected device's clients.
+    /// Whether the panel lists the selected device's clients: on request,
+    /// or to show the client a search found on it.
     pub(super) fn lists_clients(&self) -> bool {
-        self.selected.is_some() && self.clients_open
+        self.selected.is_some()
+            && (self.clients_open || self.found().is_some_and(|found| found.by_client))
+    }
+
+    /// The search in the form matches are made in.
+    pub(super) fn needle(&self) -> Option<String> {
+        let query = self.query.trim().to_lowercase();
+        (!query.is_empty()).then_some(query)
+    }
+
+    /// What the search finds, while there is one.
+    pub(super) fn found(&self) -> Option<Found> {
+        self.needle().map(|query| self.site.find(&query))
+    }
+
+    /// Put the cursor on the first device found, unless it is on one.
+    fn select_match(&mut self) {
+        let Some(found) = self.found() else {
+            return;
+        };
+        if self
+            .selected_index()
+            .is_some_and(|index| found.devices.contains(&index))
+        {
+            self.show_selected();
+            return;
+        }
+        let order = self.last_scene().map.reading_order();
+        if let Some(index) = order.iter().find(|index| found.devices.contains(index)) {
+            self.select(*index);
+        }
     }
 
     /// Position of the selected device, while it is on the site.
@@ -164,6 +196,11 @@ impl TopologyScreen {
                 }
             }
             Action::ClientsUpdated(clients) => self.site.set_clients(clients),
+            Action::SearchInput(query) => {
+                self.query.clone_from(query);
+                self.select_match();
+            }
+            Action::CloseSearch => self.query.clear(),
             Action::Connecting
             | Action::Connected
             | Action::Reconnecting { .. }
