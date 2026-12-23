@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use dashmap::DashMap;
 use regex::Regex;
@@ -62,8 +62,8 @@ pub struct Sanitizer {
     mac_stand_ins: DashMap<String, ()>,
     name_counter: AtomicUsize,
     ssid_counter: AtomicUsize,
-    wan_ip_counter: AtomicU8,
-    ipv6_counter: AtomicU16,
+    wan_ip_counter: AtomicU32,
+    ipv6_counter: AtomicU32,
 }
 
 impl Sanitizer {
@@ -129,8 +129,8 @@ impl Sanitizer {
             mac_stand_ins: DashMap::new(),
             name_counter: AtomicUsize::new(1),
             ssid_counter: AtomicUsize::new(1),
-            wan_ip_counter: AtomicU8::new(1),
-            ipv6_counter: AtomicU16::new(1),
+            wan_ip_counter: AtomicU32::new(0),
+            ipv6_counter: AtomicU32::new(1),
         }
     }
 
@@ -160,10 +160,10 @@ impl Sanitizer {
         if !self.redacts_ipv4(ip) {
             return ip;
         }
-        *self.ip_map.entry(ip).or_insert_with(|| {
-            let idx = self.wan_ip_counter.fetch_add(1, Ordering::Relaxed);
-            Ipv4Addr::new(198, 51, 100, idx.wrapping_add(1))
-        })
+        *self
+            .ip_map
+            .entry(ip)
+            .or_insert_with(|| ipv4_stand_in(self.wan_ip_counter.fetch_add(1, Ordering::Relaxed)))
     }
 
     pub fn sanitize_ip(&self, ip: IpAddr) -> IpAddr {
@@ -205,11 +205,12 @@ impl Sanitizer {
         }
         *self.ipv6_map.entry(ip).or_insert_with(|| {
             let index = self.ipv6_counter.fetch_add(1, Ordering::Relaxed);
-            let stand_in = match Ipv6Scope::of(&ip) {
-                Ipv6Scope::Global => Ipv6Addr::new(0x2001, 0xdb8, 0xcafe, 0, 0, 0, 0, index),
-                Ipv6Scope::UniqueLocal => Ipv6Addr::new(0xfd00, 0xdb8, 0xcafe, 0, 0, 0, 0, index),
-                Ipv6Scope::LinkLocal => Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0xcafe, index),
+            let prefix: u128 = match Ipv6Scope::of(&ip) {
+                Ipv6Scope::Global => 0x2001_0db8_cafe << 80,
+                Ipv6Scope::UniqueLocal => 0xfd00_0db8_cafe << 80,
+                Ipv6Scope::LinkLocal => (0xfe80 << 112) + (0xcafe << 16),
             };
+            let stand_in = Ipv6Addr::from_bits(prefix + u128::from(index));
             self.ipv6_stand_ins.insert(stand_in, ());
             stand_in
         })
@@ -1072,6 +1073,7 @@ fn is_public_ip(ip: IpAddr) -> bool {
                 && !v4.is_unspecified()
                 && !is_cgnat(v4)
                 && !is_documentation(v4)
+                && !is_benchmark(v4)
         }
         IpAddr::V6(_) => false,
     }
@@ -1088,6 +1090,33 @@ fn is_documentation(ip: Ipv4Addr) -> bool {
         (octets[0], octets[1], octets[2]),
         (192, 0, 2) | (198, 51, 100) | (203, 0, 113)
     )
+}
+
+/// The range set aside for benchmarks, which no real host has.
+fn is_benchmark(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    octets[0] == 198 && (octets[1] & 0xfe) == 18
+}
+
+/// The stand-in for the `index`th public address: the documentation ranges
+/// first, then the benchmark range. A long session sees many public
+/// addresses, firewall events alone name one after another, and two that
+/// shared a stand-in could be mistaken for each other.
+fn ipv4_stand_in(index: u32) -> Ipv4Addr {
+    const DOCUMENTATION: [Ipv4Addr; 3] = [
+        Ipv4Addr::new(198, 51, 100, 0),
+        Ipv4Addr::new(203, 0, 113, 0),
+        Ipv4Addr::new(192, 0, 2, 0),
+    ];
+    const HOSTS: u32 = 253;
+    const BENCHMARK: Ipv4Addr = Ipv4Addr::new(198, 18, 0, 0);
+    const BENCHMARK_SIZE: u32 = 1 << 17;
+
+    let range = usize::try_from(index / HOSTS).unwrap_or(usize::MAX);
+    match DOCUMENTATION.get(range) {
+        Some(range) => Ipv4Addr::from_bits(range.to_bits() + 2 + index % HOSTS),
+        None => Ipv4Addr::from_bits(BENCHMARK.to_bits() + index % BENCHMARK_SIZE),
+    }
 }
 
 /// Whether the MAC-shaped text at `span` is only part of a longer chain of
@@ -1607,9 +1636,26 @@ mod tests {
         });
         assert!(values.iter().all(|value| value == &values[0]));
         assert_eq!(sanitizer.ssid_counter.load(Ordering::Relaxed), 2);
-        assert_eq!(sanitizer.wan_ip_counter.load(Ordering::Relaxed), 2);
+        assert_eq!(sanitizer.wan_ip_counter.load(Ordering::Relaxed), 1);
         assert_eq!(sanitizer.sanitize_ssid(&values[0].0), values[0].0);
         assert_eq!(sanitizer.sanitize_ip(values[0].1), values[0].1);
+    }
+
+    #[test]
+    fn every_public_address_has_its_own_stand_in() {
+        let sanitizer = Sanitizer::new(&test_config());
+        let real: Vec<IpAddr> = (0..2_000_u32)
+            .map(|index| IpAddr::V4(Ipv4Addr::from_bits(0x0808_0000 + index)))
+            .collect();
+        let shown: Vec<IpAddr> = real.iter().map(|ip| sanitizer.sanitize_ip(*ip)).collect();
+
+        assert_eq!(shown[0].to_string(), "198.51.100.2");
+        let distinct: std::collections::HashSet<_> = shown.iter().collect();
+        assert_eq!(distinct.len(), real.len());
+        for (real, shown) in real.iter().zip(&shown) {
+            assert_ne!(real, shown);
+            assert_eq!(sanitizer.sanitize_ip(*shown), *shown, "redacted twice");
+        }
     }
 
     #[test]
