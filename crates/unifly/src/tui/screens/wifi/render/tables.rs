@@ -189,7 +189,7 @@ impl WifiScreen {
         let mut sheet = Sheet::new(len, Some(selected));
         sheet
             .column(sorted_header(" Client", sort, WifiSortField::Name), |row| {
-                let client = clients[row];
+                let client = &clients[row];
                 let name = display_client_name(client);
                 if client.blocked {
                     let style = Style::default().fg(theme::error());
@@ -201,7 +201,7 @@ impl WifiScreen {
             .max(33)
             .shrink_to(10);
         sheet
-            .column("AP", |row| self.client_ap_name(clients[row]))
+            .column("AP", |row| self.client_ap_name(&clients[row]))
             .max(24)
             .rank(1);
         sheet
@@ -252,10 +252,7 @@ impl WifiScreen {
             .rank(2)
             .number();
 
-        let table = sheet.lay_out(inner.width).into_table();
-        let state = self
-            .client_scroll
-            .render(frame, table, inner, &self.client_table_state, len);
+        let state = sheet.draw(frame, inner, &self.client_scroll, &self.client_rows);
         self.hits.borrow_mut().push_table_rows(inner, &state, len);
     }
 
@@ -358,20 +355,21 @@ impl WifiScreen {
 
     pub(super) fn render_neighbors(&self, frame: &mut Frame, inner: Rect) {
         // Without a session the scan cannot be this controller's.
-        let neighbors = self.visible_neighbors();
-        if neighbors.is_empty() || self.session_missing() {
+        let rows = &self.neighbor_rows;
+        if rows.is_empty() || self.session_missing() {
             render_notice(frame, inner, &self.neighbor_empty_reason());
             return;
         }
 
         let selected = self.neighbor_table_state.selected().unwrap_or(0);
         let sort = self.neighbor_sort;
-        let len = neighbors.len();
+        let len = rows.len();
+        let neighbor = |row: usize| &self.neighbors[rows[row]];
 
         let mut sheet = Sheet::new(len, Some(selected));
         sheet
             .column(sorted_header(" SSID", sort, WifiSortField::Name), |row| {
-                let neighbor = neighbors[row];
+                let neighbor = neighbor(row);
                 let name = neighbor_name(neighbor);
                 let style = if neighbor.is_rogue {
                     Style::default().fg(theme::warning())
@@ -389,14 +387,14 @@ impl WifiScreen {
             .shrink_to(10);
         sheet
             .column(sorted_header("Ch", sort, WifiSortField::Channel), |row| {
-                known(neighbors[row].channel.map(|channel| channel.to_string()))
+                known(neighbor(row).channel.map(|channel| channel.to_string()))
             })
             .number();
         sheet
             .column(
                 sorted_header("Signal", sort, WifiSortField::Signal),
                 |row| {
-                    let signal = neighbors[row].signal.or(neighbors[row].rssi);
+                    let signal = neighbor(row).signal.or(neighbor(row).rssi);
                     known(signal.map(signal_reading))
                 },
             )
@@ -405,7 +403,7 @@ impl WifiScreen {
             .column(
                 sorted_header("Security", sort, WifiSortField::Security),
                 |row| {
-                    known(neighbors[row].security.clone().map(|mode| {
+                    known(neighbor(row).security.clone().map(|mode| {
                         // The scan shouts it; the SSIDs tab says it.
                         if mode == "OPEN" {
                             "Open".to_owned()
@@ -418,21 +416,18 @@ impl WifiScreen {
             .max(24)
             .shrink_to(8);
         sheet
-            .column("Heard by", |row| self.neighbor_observer(neighbors[row]))
+            .column("Heard by", |row| self.neighbor_observer(neighbor(row)))
             .max(20)
             .shrink_to(8);
         sheet
-            .column("Age", |row| known(neighbors[row].age.map(age_label)))
+            .column("Age", |row| known(neighbor(row).age.map(age_label)))
             .number();
         // The widest and least read, so only where there is room.
         sheet
-            .column("BSSID", |row| neighbors[row].bssid.clone())
+            .column("BSSID", |row| neighbor(row).bssid.clone())
             .rank(1);
 
-        let table = sheet.lay_out(inner.width).into_table();
-        let state =
-            self.neighbor_scroll
-                .render(frame, table, inner, &self.neighbor_table_state, len);
+        let state = sheet.draw(frame, inner, &self.neighbor_scroll, rows);
         self.hits.borrow_mut().push_table_rows(inner, &state, len);
     }
 

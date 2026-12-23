@@ -11,7 +11,7 @@ use super::stations::{Stations, on_air};
 use super::{FocusedAp, OverviewPanel, RoamTarget, Visit, WifiScreen};
 use crate::cli::commands::util::order;
 use crate::tui::action::{Action, WifiBand, WifiSortField, WifiSubTab};
-use crate::tui::table::{TableScroll, reselect};
+use crate::tui::table::{Rows, TableScroll, reselect};
 
 /// Identities of the selected table rows, see [`WifiScreen::selected_rows`].
 pub(super) struct SelectedRows {
@@ -35,6 +35,8 @@ impl WifiScreen {
             network_names: HashMap::new(),
             ap_names: HashMap::new(),
             stations: Stations::default(),
+            client_rows: Rows::default(),
+            neighbor_rows: Rows::default(),
             ap_table_state: TableState::default(),
             client_table_state: TableState::default(),
             ssid_table_state: TableState::default(),
@@ -105,7 +107,9 @@ impl WifiScreen {
         match action {
             Action::Tick => return self.tick_request(),
             Action::AccessUpdated(access) => {
+                let selected = self.selected_rows();
                 self.access = Some(*access);
+                self.follow_rows(&selected);
                 if self.focused {
                     self.mark_refresh_due();
                 }
@@ -137,11 +141,13 @@ impl WifiScreen {
             }
             Action::WifiBandSelect(band) => {
                 self.selected_band = *band;
+                self.prepare_rows();
                 self.sync_selections();
             }
             Action::SearchInput(query) => {
                 if let Some(active) = self.active_query_mut() {
                     active.clone_from(query);
+                    self.prepare_rows();
                     // A filter that just changed starts from its best match.
                     self.select_first();
                 }
@@ -349,9 +355,27 @@ impl WifiScreen {
         aps
     }
 
-    /// The client table's rows: wireless clients on the focused AP that
-    /// the filter keeps, sorted.
-    pub(super) fn wireless_clients(&self) -> Vec<&Arc<Client>> {
+    /// Filter and sort the client and neighbor tables again. Drawing, the
+    /// status bar, and the cursor all read the rows this leaves, so it runs
+    /// after every change to the data, the sort, the focus, the band, or a
+    /// filter.
+    fn prepare_rows(&mut self) {
+        self.client_rows = self.listed_clients().into();
+        self.neighbor_rows = self.listed_neighbors().into();
+    }
+
+    /// The client table's rows.
+    pub(super) fn wireless_clients(&self) -> &[Arc<Client>] {
+        &self.client_rows
+    }
+
+    /// The neighbor table's rows.
+    pub(super) fn visible_neighbors(&self) -> impl ExactSizeIterator<Item = &RogueAp> {
+        self.neighbor_rows.iter().map(|at| &self.neighbors[*at])
+    }
+
+    /// Wireless clients on the focused AP that the filter keeps, sorted.
+    pub(super) fn listed_clients(&self) -> Vec<Arc<Client>> {
         let query = self.client_query.to_lowercase();
         let focus = self.focused_ap.as_ref().map(|focused| &focused.mac);
         let mut clients: Vec<_> = self
@@ -365,6 +389,7 @@ impl WifiScreen {
                 focus.is_none_or(|mac| self.stations.ap_macs(client).any(|on| on == mac))
             })
             .filter(|client| query.is_empty() || client_matches(client, &query))
+            .cloned()
             .collect();
 
         // `self.clients` is already in name order and the sorts are stable,
@@ -390,18 +415,19 @@ impl WifiScreen {
             .collect()
     }
 
-    /// The neighbor table's rows: neighbors on the selected band, seen by
-    /// the focused AP, that the filter keeps, sorted.
-    pub(super) fn visible_neighbors(&self) -> Vec<&RogueAp> {
+    /// Neighbors on the selected band, seen by the focused AP, that the
+    /// filter keeps, sorted.
+    pub(super) fn listed_neighbors(&self) -> Vec<usize> {
         let query = self.neighbor_query.to_lowercase();
         let mut neighbors: Vec<_> = self
             .neighbors
             .iter()
-            .filter(|neighbor| self.neighbor_seen_by_focus(neighbor))
-            .filter(|neighbor| {
+            .enumerate()
+            .filter(|(_, neighbor)| self.neighbor_seen_by_focus(neighbor))
+            .filter(|(_, neighbor)| {
                 band_from_neighbor(neighbor).is_none_or(|band| band == self.selected_band)
             })
-            .filter(|neighbor| query.is_empty() || neighbor_matches(neighbor, &query))
+            .filter(|(_, neighbor)| query.is_empty() || neighbor_matches(neighbor, &query))
             .collect();
 
         // Hidden networks have no name to sort by and follow the named.
@@ -413,20 +439,20 @@ impl WifiScreen {
             )
         };
         match self.neighbor_sort {
-            WifiSortField::Channel => neighbors.sort_by_cached_key(|neighbor| {
+            WifiSortField::Channel => neighbors.sort_by_cached_key(|(_, neighbor)| {
                 (neighbor.channel.unwrap_or(i32::MAX), name(neighbor))
             }),
-            WifiSortField::Security => neighbors.sort_by_cached_key(|neighbor| {
+            WifiSortField::Security => neighbors.sort_by_cached_key(|(_, neighbor)| {
                 let security = neighbor.security.as_deref().unwrap_or("").to_lowercase();
                 (security.is_empty(), security, name(neighbor))
             }),
-            WifiSortField::Name => neighbors.sort_by_cached_key(|neighbor| name(neighbor)),
-            _ => neighbors.sort_by_cached_key(|neighbor| {
+            WifiSortField::Name => neighbors.sort_by_cached_key(|(_, neighbor)| name(neighbor)),
+            _ => neighbors.sort_by_cached_key(|(_, neighbor)| {
                 (Reverse(neighbor.signal.or(neighbor.rssi)), name(neighbor))
             }),
         }
 
-        neighbors
+        neighbors.into_iter().map(|(at, _)| at).collect()
     }
 
     pub(super) fn selected_ap(&self) -> Option<&Arc<Device>> {
@@ -436,9 +462,8 @@ impl WifiScreen {
     }
 
     pub(super) fn selected_client(&self) -> Option<&Arc<Client>> {
-        let clients = self.wireless_clients();
         let index = self.client_table_state.selected().unwrap_or(0);
-        clients.get(index).copied()
+        self.wireless_clients().get(index)
     }
 
     pub(super) fn selected_ssid(&self) -> Option<&Arc<WifiBroadcast>> {
@@ -448,9 +473,8 @@ impl WifiScreen {
     }
 
     pub(super) fn selected_neighbor(&self) -> Option<&RogueAp> {
-        let neighbors = self.visible_neighbors();
         let index = self.neighbor_table_state.selected().unwrap_or(0);
-        neighbors.get(index).copied()
+        self.visible_neighbors().nth(index)
     }
 
     /// Identities of the rows selected in each table, taken before their
@@ -469,13 +493,14 @@ impl WifiScreen {
     /// client, SSID, and neighbor. A row that left gives its place to the
     /// row now at its index.
     pub(super) fn follow_rows(&mut self, selected: &SelectedRows) {
+        self.prepare_rows();
         let ap = reselect(
             self.ap_devices().into_iter().map(|device| &device.id),
             selected.ap.as_ref(),
             self.ap_table_state.selected(),
         );
         let client = reselect(
-            self.wireless_clients().into_iter().map(|client| &client.id),
+            self.wireless_clients().iter().map(|client| &client.id),
             selected.client.as_ref(),
             self.client_table_state.selected(),
         );
@@ -484,11 +509,7 @@ impl WifiScreen {
             selected.ssid.as_ref(),
             self.ssid_table_state.selected(),
         );
-        let neighbor_keys: Vec<String> = self
-            .visible_neighbors()
-            .into_iter()
-            .map(neighbor_key)
-            .collect();
+        let neighbor_keys: Vec<String> = self.visible_neighbors().map(neighbor_key).collect();
         let neighbor = reselect(
             neighbor_keys.iter(),
             selected.neighbor.as_ref(),

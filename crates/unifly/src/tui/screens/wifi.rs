@@ -31,7 +31,7 @@ use unifly_api::{Client, Device, EntityId, MacAddress};
 use crate::tui::action::{Access, Action, WifiBand, WifiSortField, WifiSubTab};
 use crate::tui::component::Component;
 use crate::tui::copy::Copyable;
-use crate::tui::table::TableScroll;
+use crate::tui::table::{Rows, TableScroll};
 use crate::tui::widgets::click::{Click, Hint, HitMap};
 
 /// What the Overview draws beside the AP table. One panel at a time, so
@@ -104,6 +104,11 @@ pub struct WifiScreen {
     /// AP names by MAC, for the client and neighbor tables.
     ap_names: HashMap<MacAddress, String>,
     stations: stations::Stations,
+    /// The rows of the two tables that get long, filtered and sorted when
+    /// something they depend on changes: see `prepare_rows`.
+    client_rows: Rows<Arc<Client>>,
+    /// Positions in `neighbors`.
+    neighbor_rows: Rows<usize>,
     ap_table_state: TableState,
     client_table_state: TableState,
     ssid_table_state: TableState,

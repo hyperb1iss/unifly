@@ -305,7 +305,6 @@ fn neighbors_sort_by_name_and_every_step_changes_the_order() {
     let order = |screen: &WifiScreen| -> Vec<String> {
         screen
             .visible_neighbors()
-            .iter()
             .map(|neighbor| neighbor.essid.clone().unwrap_or_default())
             .collect()
     };
@@ -319,6 +318,65 @@ fn neighbors_sort_by_name_and_every_step_changes_the_order() {
     press(&mut screen, 's');
     assert_eq!(order(&screen), ["Alpha", "mid", "zeta"], "name");
     assert!(rendered(&screen).contains("SSID \u{25B4}"));
+}
+
+#[test]
+fn the_long_tables_follow_everything_they_depend_on() {
+    let mut screen = site();
+    let ap = |id: &str, name: &str| access_point(id, name);
+    let long = "ap-over-the-harbor-gate";
+    let blank = with(&wireless_client(7, AP_A, 0), |client| {
+        client.wireless = None;
+    });
+    let steps = [
+        Action::WifiSubTab(WifiSubTab::Clients),
+        Action::WifiSortColumn(WifiSortField::Name),
+        Action::ClientsUpdated(Arc::new(vec![
+            wireless_client(5, AP_B, 40),
+            wireless_client(6, AP_A, 90),
+            blank,
+        ])),
+        Action::WifiSortColumn(WifiSortField::Health),
+        Action::DevicesUpdated(Arc::new(vec![ap("01", long), ap("02", "ap-b")])),
+        Action::SearchInput("client-6".into()),
+        Action::CloseSearch,
+        Action::WifiFocusAp(Some(ap("01", "ap-a").id.clone())),
+        Action::WifiNeighborsUpdated(Arc::new(vec![
+            neighbor("11:11:11:11:11:11", Some("Cafe"), "01", -70),
+            neighbor("22:22:22:22:22:22", Some("Library"), "02", -50),
+            neighbor("33:33:33:33:33:33", None, "01", -60),
+        ])),
+        Action::WifiBandSelect(WifiBand::FiveGhz),
+        Action::WifiSubTab(WifiSubTab::Neighbors),
+        Action::WifiSortColumn(WifiSortField::Name),
+        Action::SearchInput("cafe".into()),
+        Action::CloseSearch,
+        Action::WifiFocusAp(None),
+        cloud_access(),
+        full_access(),
+        Action::ControllerChanged,
+    ];
+    let mut seen = std::collections::HashSet::new();
+    for step in steps {
+        screen.apply_action(&step);
+        let ids = |rows: &[Arc<Client>]| -> Vec<String> {
+            rows.iter().map(|client| client.id.to_string()).collect()
+        };
+        let clients = ids(screen.wireless_clients());
+        assert_eq!(clients, ids(&screen.listed_clients()), "{step:?}");
+        assert_eq!(
+            *screen.neighbor_rows,
+            *screen.listed_neighbors(),
+            "{step:?}"
+        );
+        seen.insert((clients, screen.neighbor_rows.to_vec()));
+        if matches!(step, Action::DevicesUpdated(_)) {
+            // The column was sized to the old names.
+            assert!(rendered(&screen).contains(long));
+        }
+        rendered(&screen);
+    }
+    assert!(seen.len() > 8, "the steps change the rows: {}", seen.len());
 }
 
 // ── AP focus ──────────────────────────────────────────────────────────
@@ -1527,7 +1585,10 @@ fn a_neighbor_heard_by_two_aps_is_two_rows_and_the_cursor_keeps_its_row() {
     screen.handle_key_input(key(KeyCode::Char('j')));
     let seen_by = |screen: &WifiScreen| {
         let index = screen.neighbor_table_state.selected().unwrap_or(0);
-        screen.visible_neighbors()[index].ap_mac.clone()
+        screen
+            .visible_neighbors()
+            .nth(index)
+            .and_then(|neighbor| neighbor.ap_mac.clone())
     };
     assert_eq!(seen_by(&screen).as_deref(), Some(AP_B));
 
