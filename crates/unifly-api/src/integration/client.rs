@@ -15,6 +15,7 @@ use url::Url;
 
 use super::types;
 use crate::Error;
+use crate::error::body_preview;
 
 mod clients;
 mod devices;
@@ -345,7 +346,7 @@ impl IntegrationClient {
                 message: if raw.is_empty() {
                     status.to_string()
                 } else {
-                    raw
+                    body_preview(raw.as_bytes())
                 },
                 code: None,
             }

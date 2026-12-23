@@ -37,6 +37,7 @@ pub(crate) fn should_redact_field(key: &str) -> bool {
     [
         "private",
         "password",
+        "passphrase",
         "secret",
         "token",
         "psk",

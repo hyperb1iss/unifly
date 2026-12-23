@@ -14,7 +14,7 @@ use tracing::{debug, info, trace, warn};
 use url::Url;
 
 use crate::auth::ControllerPlatform;
-use crate::error::{Error, body_preview, decode_reason};
+use crate::error::{Error, body_preview, from_record};
 use crate::session::models::SessionResponse;
 use crate::session::totp::{TotpProvider, is_totp_code};
 use crate::transport::TransportConfig;
@@ -945,10 +945,9 @@ impl SessionClient {
         let mut items = Vec::with_capacity(total);
         let mut first_error = None;
         for (index, value) in envelope.data.into_iter().enumerate() {
-            match serde_json::from_value::<T>(value) {
+            match from_record::<T>(&value) {
                 Ok(item) => items.push(item),
-                Err(error) => {
-                    let reason = decode_reason(&error);
+                Err(reason) => {
                     warn!(index, %reason, "skipping session record that failed to decode");
                     first_error.get_or_insert(reason);
                 }

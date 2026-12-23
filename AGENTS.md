@@ -612,10 +612,11 @@ All credentials flow through `secrecy::SecretString`. Do not:
 
 - Log secret values via `tracing` or `println!`
 - Deserialize them into plain `String`
-- Embed them in error messages. An answer that fails to decode goes
-  through `Error::undecodable`, which names fields and types but no values
-  (serde's own text quotes the value it did not expect), and a failed
-  request through `body_preview`, which masks secret fields
+- Embed them in error messages. Serde's own text quotes the value it did
+  not expect, so decode a whole answer with `Error::undecodable` and a
+  single record with `error::from_record`, which name fields and types but
+  no values. A failed request goes through `body_preview`, which masks the
+  fields `should_redact_field` knows and quotes the rest
 - Store them in plain files outside the OS keyring unless the user
   explicitly opts in via `auth_mode` config
 
@@ -857,7 +858,7 @@ Check them by hand only when bumping the version outside `release.yml`.
   `session_queries/unredacted.rs` refuses a write that still holds one; call
   it from any new write that sends a body the user may have copied from a
   read. An update that leaves a secret out keeps the live one
-  (`keep_omitted_secrets` in `controller/commands/vpn.rs`), since the user
+  (`keep_omitted` in `controller/commands/vpn.rs`), since the user
   has no way to send it back.
 - **Request files refuse unknown keys.** Create and update requests carry
   `deny_unknown_fields`, so a typo fails instead of vanishing. The VPN

@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::error::from_record;
+
 /// Generic pagination wrapper returned by all list endpoints.
 ///
 /// Items are decoded individually: a record the model cannot parse is
@@ -29,15 +31,12 @@ where
     let raw = Vec::<Value>::deserialize(deserializer)?;
     Ok(raw
         .into_iter()
-        .filter_map(|item| match serde_json::from_value::<T>(item) {
+        .filter_map(|item| match from_record::<T>(&item) {
             Ok(parsed) => Some(parsed),
-            Err(error) => {
-                // Log the error category only: serde_json messages can quote
-                // record field values, and controller records may carry
-                // hostnames or other data that must stay out of logs.
+            Err(reason) => {
                 tracing::warn!(
                     item_type = std::any::type_name::<T>(),
-                    category = ?error.classify(),
+                    %reason,
                     "skipping list item that failed to parse"
                 );
                 None

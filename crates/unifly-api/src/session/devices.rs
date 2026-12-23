@@ -6,7 +6,7 @@
 use serde_json::json;
 use tracing::debug;
 
-use crate::error::{Error, decode_reason};
+use crate::error::{Error, from_record};
 use crate::model::MacAddress;
 use crate::session::client::SessionClient;
 use crate::session::models::SessionDevice;
@@ -27,10 +27,10 @@ impl SessionClient {
     pub async fn get_device(&self, mac: &str) -> Result<Option<SessionDevice>, Error> {
         self.get_device_raw(mac)
             .await?
-            .map(serde_json::from_value)
+            .map(|record| from_record(&record))
             .transpose()
-            .map_err(|error| Error::Deserialization {
-                message: decode_reason(&error),
+            .map_err(|message| Error::Deserialization {
+                message,
                 body: String::new(),
             })
     }

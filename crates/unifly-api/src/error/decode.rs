@@ -1,6 +1,7 @@
 //! What an error may say about a controller's answer. Answers carry
 //! passwords, keys, and voucher codes, and errors end up in logs.
 
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::Error;
@@ -25,19 +26,34 @@ impl Error {
 }
 
 /// Why decoding failed. Serde quotes the value it did not expect, and this
-/// leaves it out.
-pub(crate) fn decode_reason(error: &serde_json::Error) -> String {
+/// leaves it out. A message of a shape not listed here may quote one too.
+fn decode_reason(error: &serde_json::Error) -> String {
     let message = error.to_string();
-    let unexpected = message
-        .strip_prefix("invalid type: ")
-        .or_else(|| message.strip_prefix("invalid value: "));
-    match (unexpected, message.rfind(", expected ")) {
-        (Some(found), Some(expected)) => {
-            let kind = found.split([' ', ',']).next().unwrap_or_default();
-            format!("unexpected {kind}{}", &message[expected..])
-        }
-        _ => message,
+    let names_only = ["missing field ", "unknown field ", "duplicate field "];
+    if !error.is_data() || names_only.iter().any(|start| message.starts_with(start)) {
+        return message;
     }
+    let found = if let Some(found) = message
+        .strip_prefix("invalid type: ")
+        .or_else(|| message.strip_prefix("invalid value: "))
+    {
+        found.split([' ', ',']).next().unwrap_or_default()
+    } else {
+        "value"
+    };
+    let expected = message.rfind(", expected ").map_or("", |at| &message[at..]);
+    format!("unexpected {found}{expected}")
+}
+
+/// Decode one record of an answer. The reason for a failure names the field.
+pub(crate) fn from_record<T: DeserializeOwned>(record: &Value) -> Result<T, String> {
+    serde_path_to_error::deserialize(record).map_err(|error| {
+        let reason = decode_reason(error.inner());
+        match error.path().to_string().as_str() {
+            "." => reason,
+            field => format!("`{field}`: {reason}"),
+        }
+    })
 }
 
 /// The start of a failed request's answer, with the fields that hold a
@@ -81,8 +97,9 @@ fn outline(value: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
+    use serde_json::json;
 
-    use super::{PREVIEW_CHARS, body_preview};
+    use super::{PREVIEW_CHARS, body_preview, from_record};
     use crate::error::Error;
 
     #[derive(Debug, Deserialize)]
@@ -115,6 +132,34 @@ mod tests {
             assert!(!message.contains("4861409510"), "{message}");
             assert!(!message.contains("Cr"), "{message}");
         }
+    }
+
+    #[test]
+    fn a_record_that_does_not_decode_names_the_field_and_not_the_value() {
+        #[derive(Debug, Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        enum State {
+            Used,
+        }
+        #[derive(Debug, Deserialize)]
+        struct Holder {
+            #[allow(dead_code)]
+            vouchers: Vec<Voucher>,
+            #[allow(dead_code)]
+            state: State,
+        }
+        let voucher = json!({"code": "4861409510", "name": "Crew"});
+        let reason = from_record::<Holder>(&json!({"vouchers": [voucher], "state": "used"}))
+            .expect_err("a code is a number here");
+        assert_eq!(
+            reason,
+            "`vouchers[0].code`: unexpected string, expected u64"
+        );
+
+        let reason = from_record::<Holder>(&json!({"vouchers": [], "state": "4861409510"}))
+            .expect_err("not a state");
+        assert_eq!(reason, "`state`: unexpected value, expected `used`");
+        let State::Used = from_record(&json!("used")).expect("a state");
     }
 
     #[test]

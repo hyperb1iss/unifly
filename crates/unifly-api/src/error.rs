@@ -4,7 +4,7 @@ use thiserror::Error;
 
 mod decode;
 
-pub(crate) use decode::{body_preview, decode_reason};
+pub(crate) use decode::{body_preview, from_record};
 
 /// Top-level error type for the `unifly-api` crate.
 ///

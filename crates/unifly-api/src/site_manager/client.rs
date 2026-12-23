@@ -13,6 +13,7 @@ use super::types::{
     SdWanStatus, WhoAmI,
 };
 use crate::Error;
+use crate::error::body_preview;
 
 #[derive(serde::Deserialize)]
 struct FleetEnvelope {
@@ -271,7 +272,7 @@ impl SiteManagerClient {
             message: if raw.is_empty() {
                 status.to_string()
             } else {
-                raw
+                body_preview(raw.as_bytes())
             },
             code: None,
         }
