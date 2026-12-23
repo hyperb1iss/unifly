@@ -49,13 +49,33 @@ pub enum DnsCommand {
         from_file: Option<PathBuf>,
     },
 
-    /// Update a DNS policy
+    /// Update a DNS policy; anything not named stays as it is
     Update {
         /// DNS policy ID (UUID)
         id: String,
 
+        /// Turn the record on or off
+        #[arg(long, action = clap::ArgAction::Set)]
+        enabled: Option<bool>,
+
+        /// Domain name
+        #[arg(long)]
+        domain: Option<String>,
+
+        /// Target value (IP address, target domain, mail server, etc.)
+        #[arg(long)]
+        value: Option<String>,
+
+        /// TTL in seconds, 0-86400 (A, AAAA, and CNAME records)
+        #[arg(long, value_parser = clap::value_parser!(u32).range(0..=86400))]
+        ttl: Option<u32>,
+
+        /// Priority (MX and SRV records)
+        #[arg(long)]
+        priority: Option<u16>,
+
         /// Read the changes from a JSON or JSONC file
-        #[arg(long, short = 'F')]
+        #[arg(long, short = 'F', required_unless_present_any = ["enabled", "domain", "value", "ttl", "priority"], conflicts_with_all = ["enabled", "domain", "value", "ttl", "priority"])]
         from_file: Option<PathBuf>,
     },
 

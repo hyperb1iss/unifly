@@ -164,12 +164,13 @@ policy, its default verdict is unknown: say so rather than assume one.
 policies only, disabled ones included.
 
 NAT needs Session HTTP. `--name` and `--description` set the same label, so pass
-one. `interface_id` ties a rule to a network: the WAN a forward comes in on, or
+one. `--interface-id` ties a rule to a network: the WAN a forward comes in on, or
 the one masqueraded traffic leaves by. Without it the rule names no interface.
-It takes the ID an existing rule on that WAN shows, or the `_id` this prints for
-the network whose `purpose` is `wan`. Keep the filter: the raw records hold VPN
-keys. A forward does not prove the traffic is admitted: look for a firewall policy
-that allows it.
+It takes the network's name (`Internet 1`) or the ID another rule on that WAN
+shows. `wans list` prints a different kind of ID, meant for `--ipv6-wan`. This
+lists every name and ID, and the WANs are those whose `purpose` is `wan`. Keep the
+filter: the raw records hold VPN keys. A forward does not prove the traffic is
+admitted: look for a firewall policy that allows it.
 
 ```bash
 unifly api api/s/SITE/rest/networkconf | jq '.data[] | {_id, name, purpose}'
@@ -183,15 +184,21 @@ ACL files use the controller's names (`sourceFilter`, `networkIdFilter`,
 
 ## DNS and traffic lists
 
-`dns update` and `traffic-lists update` take a file only. An SRV record needs a
-file, with `service`, `protocol`, `port`, `priority`, and `weight`. `--record-type`
-is lowercase (`a`, `cname`, `forward`). A record can exist and be off: check
-`enabled` in `dns list` when a name does not resolve.
+`dns update ID` takes `--enabled true|false`, `--value`, `--domain`, `--ttl`, and
+`--priority`, and leaves the rest of the record alone. A field the record's type
+does not have, such as a TTL on an MX record, is refused. `traffic-lists update`
+takes a file only. An SRV record needs a file, with `service`, `protocol`,
+`port`, `priority`, and `weight`. `--record-type` is lowercase (`a`, `cname`,
+`forward`). A record can exist and be off: check `enabled` when a name does not
+resolve.
 
 ## Hotspot and guests
 
 `hotspot list` shows vouchers; `hotspot guests` manages guest authorizations and
-needs Network 11.1.61. The two use different IDs. `hotspot purge` and
+needs Network 11.1.61. The two use different IDs. `hotspot create` prints working
+codes at once. `--minutes` counts from the first guest's sign-in and later guests
+share that end time; `--guest-limit 1` makes a code single-use, and without it
+any number of guests can use one. `hotspot purge` and
 `guests end-matching` send their filter to the controller, which has its own
 filter language. Try the same filter on `hotspot guests list --filter` before an
 `end-matching`. Issued guest passwords go to the OS keyring; do not fetch them

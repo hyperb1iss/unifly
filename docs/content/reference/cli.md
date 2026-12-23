@@ -299,7 +299,7 @@ Gotchas: groups use the **Session API** (`rest/firewallgroup`), not Integration;
 ```bash
 unifly nat policies list
 unifly nat policies get <ID|NAME>
-unifly nat policies create --name "Masquerade" --type masquerade --interface-id <ID>
+unifly nat policies create --name "Masquerade" --type masquerade --interface-id "Internet 1"
 unifly nat policies create -F nat.json
 unifly nat policies update <ID> --name "New Name" --enabled true
 unifly nat policies delete <ID>
@@ -311,10 +311,10 @@ combination of `--name`, `--type`, `--enabled`, address/port flags, or
 which `--name` and `--description` both set, so pass one of them.
 
 `--interface-id` ties a rule to a network: the one traffic arrives on for
-`destination`, the one it leaves by for the others. For a WAN, copy the ID
-from a rule that already uses it, or take the `_id` this prints for the network
-whose `purpose` is `wan`. The filter matters, because the raw records hold VPN
-keys:
+`destination`, the one it leaves by for the others. It takes the network's name
+or its ID. The ID `wans list` prints is a different one. To see the names, list
+the networks and look for a `purpose` of `wan`. The filter matters, because the
+raw records hold VPN keys:
 
 ```bash
 unifly api api/s/<SITE>/rest/networkconf | jq '.data[] | {_id, name, purpose}'
@@ -385,11 +385,13 @@ unifly dns list
 unifly dns get <ID|NAME>
 unifly dns create --record-type a --domain "nas.home" --value "10.0.10.5"
 unifly dns create -F record.json
+unifly dns update <ID> --enabled false
+unifly dns update <ID> --value "10.0.10.6" --ttl 300
 unifly dns update <ID> -F change.json
 unifly dns delete <ID>
 ```
 
-Use lowercase record types (`a`, `aaaa`, `cname`, `mx`, `txt`, `srv`, `forward`). The table displays uppercase names. To create an SRV record, use `--from-file`. The file must specify the domain, server domain, service, protocol, port, priority, and weight. DNS and traffic list updates also require a file, holding only the fields to change, such as `{"value": "10.0.10.6"}`. The kind of a record is fixed when it is created: an update file that names `policy_type` (or `list_type` for a traffic list) is refused.
+Use lowercase record types (`a`, `aaaa`, `cname`, `mx`, `txt`, `srv`, `forward`). The table displays uppercase names. To create an SRV record, use `--from-file`. The file must specify the domain, server domain, service, protocol, port, priority, and weight. An update changes only what you name, with flags or in a file such as `{"value": "10.0.10.6"}`, and a field that the record's type does not have is refused. Traffic list updates require a file. The kind of a record is fixed when it is created: an update file that names `policy_type` (or `list_type` for a traffic list) is refused.
 
 ## Traffic Lists
 
@@ -470,6 +472,8 @@ unifly hotspot create --name "Cafe" --count 50 --minutes 120 \
 unifly hotspot delete <ID>
 unifly hotspot purge --filter "status.eq('EXPIRED')"  # Bulk delete
 ```
+
+`hotspot create` prints the working codes. `--minutes` counts from when the first guest uses a voucher, and later guests share that end time. `--guest-limit 1` makes a voucher single-use. Without a limit, any number of guests can use it.
 
 `hotspot list` returns 100 vouchers at a time. Page with `--limit` and `--offset`.
 

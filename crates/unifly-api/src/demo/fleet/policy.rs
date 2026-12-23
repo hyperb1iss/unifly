@@ -359,7 +359,10 @@ fn policies(fleet: &Fleet, rng: &mut DemoRng) -> Vec<FirewallPolicy> {
 }
 
 fn nat_policies(fleet: &Fleet, rng: &mut DemoRng) -> Vec<NatPolicy> {
-    let wan = Some(EntityId::Uuid(uuid_from(rng)));
+    // A rule names its WAN by the Session network `_id`, 24 hex digits.
+    let mut wan = uuid_from(rng).simple().to_string();
+    wan.truncate(24);
+    let wan = Some(EntityId::Legacy(wan));
     let nat = |rng: &mut DemoRng, name: &str, nat_type: NatType| NatPolicy {
         id: EntityId::Uuid(uuid_from(rng)),
         name: name.into(),

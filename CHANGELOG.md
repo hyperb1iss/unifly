@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   devices, a Link column for clients, and busy air per band for access points.
 - Firewall policy commands and `firewall policies reorder` accept zone names
   as well as UUIDs, in flags and in files.
+- `dns update` takes `--enabled`, `--value`, `--domain`, `--ttl` and
+  `--priority`, so a record can be switched off or moved without a file.
+- `nat policies` accepts a network's name for `--interface-id`.
 - `events list` and `alarms list` accept `--all`. `vpn servers` and
   `vpn tunnels` accept `list`, like the other groups.
 - The demo fleet previews `firewall policies create --dry-run`, so a policy

@@ -42,11 +42,11 @@ pub enum HotspotCommand {
         #[arg(long, default_value = "1")]
         count: u32,
 
-        /// Time limit in minutes
+        /// Minutes of access, counted from when the first guest uses the voucher
         #[arg(long, required = true)]
         minutes: u32,
 
-        /// Max guests per voucher
+        /// How many guests one voucher admits; unlimited when left out
         #[arg(long)]
         guest_limit: Option<u32>,
 

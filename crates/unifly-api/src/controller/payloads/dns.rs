@@ -220,6 +220,69 @@ pub(crate) fn build_create_dns_policy_fields(
     Ok(fields)
 }
 
+/// Refuses an update that names a field this record type does not have.
+/// It would be dropped, and the update reported as made.
+fn refuse_foreign_fields(
+    policy_type: DnsPolicyType,
+    update: &crate::command::UpdateDnsPolicyRequest,
+) -> Result<(), CoreError> {
+    use DnsPolicyType::{
+        ARecord, AaaaRecord, CnameRecord, ForwardDomain, MxRecord, SrvRecord, TxtRecord,
+    };
+
+    let named: [(&str, bool, &[DnsPolicyType]); 15] = [
+        // A record is known by its domain.
+        ("name", update.name.is_some(), &[]),
+        (
+            "ttl_seconds",
+            update.ttl_seconds.is_some(),
+            &[ARecord, AaaaRecord, CnameRecord],
+        ),
+        (
+            "priority",
+            update.priority.is_some(),
+            &[MxRecord, SrvRecord],
+        ),
+        ("ipv4_address", update.ipv4_address.is_some(), &[ARecord]),
+        ("ipv6_address", update.ipv6_address.is_some(), &[AaaaRecord]),
+        (
+            "target_domain",
+            update.target_domain.is_some(),
+            &[CnameRecord],
+        ),
+        (
+            "mail_server_domain",
+            update.mail_server_domain.is_some(),
+            &[MxRecord],
+        ),
+        ("text", update.text.is_some(), &[TxtRecord]),
+        ("ip_address", update.ip_address.is_some(), &[ForwardDomain]),
+        ("upstream", update.upstream.is_some(), &[ForwardDomain]),
+        (
+            "server_domain",
+            update.server_domain.is_some(),
+            &[SrvRecord],
+        ),
+        ("service", update.service.is_some(), &[SrvRecord]),
+        ("protocol", update.protocol.is_some(), &[SrvRecord]),
+        ("port", update.port.is_some(), &[SrvRecord]),
+        ("weight", update.weight.is_some(), &[SrvRecord]),
+    ];
+    let foreign: Vec<&str> = named
+        .iter()
+        .filter(|(_, set, types)| *set && !types.contains(&policy_type))
+        .map(|(field, ..)| *field)
+        .collect();
+    if foreign.is_empty() {
+        return Ok(());
+    }
+    Err(validation_failed(format!(
+        "DNS records of type {} have no {}",
+        policy_type.wire_name(),
+        foreign.join(", ")
+    )))
+}
+
 pub(crate) fn build_update_dns_policy_fields(
     existing: &crate::integration_types::DnsPolicyResponse,
     update: &crate::command::UpdateDnsPolicyRequest,
@@ -230,6 +293,7 @@ pub(crate) fn build_update_dns_policy_fields(
             existing.policy_type
         ))
     })?;
+    refuse_foreign_fields(policy_type, update)?;
     let mut fields: serde_json::Map<String, serde_json::Value> =
         existing.extra.clone().into_iter().collect();
 

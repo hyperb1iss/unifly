@@ -22,6 +22,9 @@ mod port_preview;
 #[path = "cli/network_writes.rs"]
 mod network_writes;
 
+#[path = "cli/dns_nat_writes.rs"]
+mod dns_nat_writes;
+
 #[path = "cli/refresh_warnings.rs"]
 mod refresh_warnings;
 
@@ -2184,6 +2187,8 @@ fn test_demo_fleet_json_keys_match_the_skill_guide() {
         ("audit", demo_json(&["firewall", "audit"])[0].clone()),
         ("nat", demo_json(&["nat", "policies", "list"])[0].clone()),
         ("acl", demo_json(&["acl", "list"])[0].clone()),
+        ("dns", demo_json(&["dns", "list"])[0].clone()),
+        ("voucher", demo_json(&["hotspot", "list"])[0].clone()),
     ];
 
     let documented = documented_json_keys();

@@ -11,8 +11,9 @@ context, so load one only when the task reaches it:
   an outage, or write a monitor.
 - `unifly skill commands`: notes per command family, mostly about writes, plus
   every command path. It is by far the longest, so read one section
-  (`unifly skill commands | sed -n '/^## Firewall/,/^## /p'`) or one family's
-  paths (`unifly skill commands | grep 'unifly vpn'`).
+  (`unifly skill commands | sed -n '/^## Firewall/,/^## /p'`, which also covers
+  NAT and ACL) or one family's paths (`unifly skill commands | grep 'unifly vpn'`).
+  `unifly skill commands | grep '^## '` lists the sections.
 - `unifly skill concepts`: set up access, handle secrets, parse stats rows, or
   use the raw `api` command.
 - `unifly skill examples`: list payload templates; add a name to print one.
@@ -34,6 +35,10 @@ format. Add `-p PROFILE` or `-s SITE` when the user names a controller or site.
 - Clients by SSID, AP, band, VLAN, or signal? `clients list --all`.
 - AP radios, channel load, firmware, or uptime? `devices list --all`.
 - What is on a switch port? `devices ports SWITCH --with-clients`.
+- Does anything have this address? `clients list --all`, `devices list --all`,
+  and `clients reservations` for a machine that is off.
+- Why does a name not resolve? `dns get NAME`: a record can exist with `enabled`
+  false. `dns update ID --enabled true` turns it on.
 - Who is using the bandwidth now? `clients list --all`, ranked by `bandwidth`;
   `stats gateway --interval 5m` for WAN totals.
 - Can one network reach another? `networks list --all` for each one's zone,
@@ -117,6 +122,9 @@ nat: id name enabled nat_type protocol src_address src_port dst_address
   dst_port translated_address translated_port interface_id rule_index
 acl: id name enabled index rule_type action source_summary
   destination_summary origin
+dns: id domain policy_type value enabled ttl_seconds origin
+voucher: id name code created_at activated_at expires_at expired
+  time_limit_minutes authorized_guest_limit authorized_guest_count
 ```
 
 - `switch_port` rows come from `devices ports`, with `connections` only under

@@ -159,17 +159,26 @@ pub async fn handle(
             Ok(())
         }
 
-        DnsCommand::Update { id, from_file } => {
-            if from_file.is_none() {
-                return Err(CliError::Validation {
-                    field: "update".into(),
-                    reason: "DNS updates currently require --from-file".into(),
-                });
-            }
+        DnsCommand::Update {
+            id,
+            enabled,
+            domain,
+            value,
+            ttl,
+            priority,
+            from_file,
+        } => {
             let update = if let Some(ref path) = from_file {
                 serde_json::from_value(util::read_json_file(path)?)?
             } else {
-                UpdateDnsPolicyRequest::default()
+                UpdateDnsPolicyRequest {
+                    enabled,
+                    domain,
+                    value,
+                    ttl_seconds: ttl,
+                    priority,
+                    ..UpdateDnsPolicyRequest::default()
+                }
             };
             let eid = EntityId::from(id);
             controller

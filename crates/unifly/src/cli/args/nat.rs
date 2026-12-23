@@ -45,8 +45,9 @@ pub enum NatPoliciesCommand {
         #[arg(long = "type", required_unless_present = "from_file")]
         nat_type: Option<String>,
 
-        /// Network the rule is tied to: where traffic enters for destination
-        /// NAT, where it leaves for the others (network UUID or Session ID)
+        /// Network the rule is tied to, usually a WAN: where traffic enters for
+        /// destination NAT, where it leaves for the others (name, network UUID,
+        /// or Session ID)
         #[arg(long)]
         interface_id: Option<String>,
 
@@ -104,8 +105,9 @@ pub enum NatPoliciesCommand {
         #[arg(long = "type")]
         nat_type: Option<String>,
 
-        /// Network the rule is tied to: where traffic enters for destination
-        /// NAT, where it leaves for the others (network UUID or Session ID)
+        /// Network the rule is tied to, usually a WAN: where traffic enters for
+        /// destination NAT, where it leaves for the others (name, network UUID,
+        /// or Session ID)
         #[arg(long)]
         interface_id: Option<String>,
 
