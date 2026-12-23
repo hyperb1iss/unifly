@@ -87,6 +87,7 @@ impl Controller {
 
         merge::merge_session_clients(
             &mut integration.clients,
+            &integration.devices,
             session.clients.as_deref().unwrap_or_default(),
             session.users.as_deref().unwrap_or_default(),
         );
