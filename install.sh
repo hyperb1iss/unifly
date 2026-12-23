@@ -111,7 +111,7 @@ verify() {
         warn "${INSTALL_DIR} is not in your PATH"
         warn "Add this to your shell profile:"
         printf "  export PATH=\"%s:\$PATH\"\n" "$INSTALL_DIR"
-    elif [ "$FOUND" != "$TARGET" ]; then
+    elif [ "$(cd "$(dirname "$FOUND")" && pwd -P)" != "$(cd "$INSTALL_DIR" && pwd -P)" ]; then
         warn "Your shell runs another copy first: ${FOUND}"
     fi
 }
