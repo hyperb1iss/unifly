@@ -270,7 +270,7 @@ Every command takes `--help`. The [Configuration guide](https://hyperb1iss.githu
 
 ## 🖥️ TUI
 
-`unifly tui` launches an 11-screen terminal client for monitoring and managing your network. The status bar on the last row shows the actions that work for the selected row right now, and `?` lists every key.
+`unifly tui` launches an 11-screen terminal client for monitoring and managing your network. The status bar on the last row shows the actions that work for the selected row right now, `Ctrl+k` jumps to any screen, device, client, network, or rule by name, and `?` lists every key.
 
 ```bash
 unifly tui                   # Launch with default profile
@@ -287,17 +287,17 @@ controller session (Events, Stats, WiFi observability, NAT) are still outside
 the TUI surface there, and each of those screens says so.
 
 <p align="center">
-  <img src="docs/images/tui-dashboard.png" alt="unifly TUI Dashboard with a mirrored WAN traffic chart, gateway info, CPU and memory gauges, networks, Wi-Fi APs, top clients, and recent events" width="900">
+  <img src="docs/images/tui-dashboard.png" alt="unifly TUI Dashboard: a WAN traffic chart, a Needs attention list led by an offline access point, gateway and health status, access points, networks, top clients, and recent events" width="900">
 </p>
 
 | Screen         | Highlights                                                                                                                                                                                   |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Dashboard**  | btop-style overview: mirrored RX/TX WAN chart, gateway info, CPU/MEM gauges, top clients, events, alarm count. Keyboard focus across panels and a WAN speed test                             |
+| **Dashboard**  | Needs attention lists every problem on the site, worst first, and opens it. Around it: WAN traffic, gateway, health, access points, networks, top clients, and events. WAN speed test        |
 | **Devices**    | Model, firmware with update markers, clients, CPU/MEM. Filter and sort. Restart, locate, upgrade, adopt, provision, remove. Detail tabs with a switch port map, PoE control, and port rename |
-| **Clients**    | Network, uplink AP or switch port, signal, traffic. Filter and sort. Block, kick, fixed IP, guest authorization, forget                                                                      |
+| **Clients**    | Network, uplink AP or switch port, link quality, traffic. Filter and sort. Diagnose why a client drops. Block, kick, fixed IP, guest authorization, forget                                   |
 | **Networks**   | VLAN list with a detail panel. Create, edit, and delete, with a dependency check before a delete                                                                                             |
 | **Firewall**   | Policies grouped by zone pair in evaluation order, plus zones, ACL, and NAT. Detail panels, enable/disable, logging, delete, and pick-up-and-move reordering                                 |
-| **Topology**   | Zoomable network tree with pan, zoom, fit-to-view, and a device cursor that opens the device                                                                                                 |
+| **Topology**   | The site as a tree of connections, with mesh links, trouble marked in place, search, zoom, and a panel for the selected device                                                               |
 | **Events**     | Live stream with an events-by-hour heatmap, 10K buffer, pause, category filter, search, event detail, older history, and an alarms view with archive                                         |
 | **Stats**      | WAN bandwidth, client counts, DPI breakdown (1h/24h/7d/30d)                                                                                                                                  |
 | **WiFi**       | AP health across 2.4/5/6 GHz, per-client experience, SSID management, channel map, neighboring APs, and roaming history                                                                      |

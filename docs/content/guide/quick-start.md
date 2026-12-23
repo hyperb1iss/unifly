@@ -106,7 +106,7 @@ unifly tui -p office         # Specific profile
 
 {% <mermaid> %}
 graph LR
-1["1 Dashboard<br/><i>Health overview</i>"] --> 2["2 Devices<br/><i>Hardware status</i>"]
+1["1 Dashboard<br/><i>What needs attention</i>"] --> 2["2 Devices<br/><i>Hardware status</i>"]
 2 --> 3["3 Clients<br/><i>Connected users</i>"]
 3 --> 4["4 Networks<br/><i>VLANs & DHCP</i>"]
 4 --> 5["5 Firewall<br/><i>Policies & zones</i>"]

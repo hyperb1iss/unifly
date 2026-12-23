@@ -9,12 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Needs attention** on the TUI dashboard lists what is wrong on the site,
+  worst first: devices that are down, failing links, active alarms, weak WiFi,
+  waiting firmware. `Enter` or a tap opens the problem.
+- `Ctrl+k` in the TUI jumps to any screen, device, client, network, SSID or
+  firewall rule by name, IP or MAC.
+- `y` and `Y` copy the selected row's address and its MAC or ID through the
+  terminal, over SSH too.
+- The Networks screen has tabs for local DNS records, VPNs and hotspot
+  vouchers.
+- Topology draws the site as a tree of connections that fits the screen, with
+  mesh links, trouble marked in place, search, and a panel for the selected
+  device.
+- Client diagnosis fills the screen: the verdict first, then the evidence and
+  a timeline in local time.
+- Lists show more on wide terminals, such as uplink, MAC and firmware for
+  devices, a Link column for clients, and busy air per band for access points.
 - Firewall policy commands and `firewall policies reorder` accept zone names
   as well as UUIDs, in flags and in files.
 - `events list` and `alarms list` accept `--all`. `vpn servers` and
   `vpn tunnels` accept `list`, like the other groups.
 - The demo fleet previews `firewall policies create --dry-run`, so a policy
-  can be tried without a controller.
+  can be tried without a controller. It also has DNS records, VPNs and vouchers
+  to look at in the TUI.
+- A note on stderr when `UNIFI_DEMO_FLEET` turns the demo fleet on, so its data
+  is not mistaken for your network.
 - `/unifly:unifly-diagnose` in the Claude Code plugin traces why a client or
   device is slow, dropping or offline.
 
@@ -27,9 +46,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Breaking for scripts.** `--from-file` refuses the flags it used to ignore
   for DNS, NAT, networks, WiFi, traffic lists, zones and groups. `stats site`
   and `stats gateway` no longer accept `--macs`, which had no effect.
+- **Breaking for scripts.** More failures exit 1 instead of 0:
+  `firewall policies create --after-system` when the new policy could not be
+  moved, and any command whose output cannot be written. A create that
+  succeeded still exits 0 and warns.
 - **Breaking for request files and Rust callers.** Create and update requests
   for networks, WiFi, DNS, NAT, traffic lists, zones and groups refuse unknown
   keys. A misspelled key used to be dropped.
+- **Breaking for Rust callers.** `UpdateWireGuardPeerRequest` is its own type
+  with an optional `preshared_key`.
+- `nat policies create` takes either `--name` or `--description`. They set the
+  same label, and the second used to be dropped.
+- In Topology the arrow keys move between devices, the wheel scrolls and
+  `Ctrl` with the wheel zooms. `H` `J` `K` `L` pan.
+- Every TUI dialog shares one look, help and notifications scroll, and toasts
+  sit at the bottom right, clear of the selected row. Details open beside the
+  list on wide terminals and under it on narrow ones. Numbers line up.
 - The agent guide answers most questions from one page. `unifly skill` maps
   questions to commands and lists JSON field names and exit codes.
 - `--help` describes every argument and groups the global options.
@@ -41,8 +73,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   2.43 and do not start on Ubuntu 24.04 or Debian 13.
 - The install script checks the binary it installed and reports one that
   cannot run. It used to report success.
+- Closing the terminal window while the TUI runs no longer crashes it.
+- `devices locate` uses the Session API with an API key on UniFi OS. The
+  Integration action it used is not in the controller's published API.
+- A `--from-file` that cannot be read is named in the error.
+- Profiles that sign in with a password alone show site health in the TUI.
+- Stats charts of a week or more label their axis with dates.
 - `[defaults] output` and `color` in the config file take effect.
 - Vouchers show whether they expired. The table had it backwards.
+- `vpn servers` and `vpn tunnels` refuse list options placed before `list`,
+  which were ignored.
 - `events watch --types` refuses an unknown category instead of showing
   nothing.
 - Piping `topology` or `devices ports-export` into `head` no longer panics.
@@ -53,9 +93,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- `vpn remote-access get` and `vpn clients get` masked only some secrets. Since
+  0.8.1 their JSON and YAML output could include an OpenVPN server's CA and
+  server keys, or an uploaded client configuration with its private key. If you
+  shared or logged that output, replace those keys.
 - A masked secret can no longer overwrite the real one. `settings set`, VPN
-  writes and `vpn settings` refuse a value that still reads `***` or
-  `***REDACTED***` and name the field.
+  and WiFi writes refuse a secret that still reads `***` or `***REDACTED***`
+  and name the field.
+- A VPN update keeps the secrets its file leaves out. Leaving out a WireGuard
+  peer's preshared key used to remove it.
 
 ## [0.17.0] - 2026-12-22
 
