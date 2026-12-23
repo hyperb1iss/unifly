@@ -128,6 +128,45 @@ fn users_sit_under_their_server_and_only_a_full_count_makes_one_offline() {
     );
 }
 
+/// A peer can come without its server, or with one that is not listed. Its
+/// user is still connected, and has to be on the list somewhere.
+#[test]
+fn a_user_whose_peer_has_no_row_is_still_shown() {
+    let online = State::Serving {
+        online: 1,
+        all: true,
+    };
+    for server_id in [Value::Null, json!("removed")] {
+        let mut ana = peer("ana", "crew", "10.9.0.2/32");
+        ana["server_id"] = server_id.clone();
+        let vpn = inventory(&json!({
+            "servers": [server("crew", true, "wireguard-server", "10.9.0.1/24")],
+            "peers": [ana, peer("bo", "crew", "10.9.0.3/32")],
+        }));
+        let counted = health(&json!({ "remote_user_num_active": 1 }));
+        let rows = build(&vpn, &[user("ana-laptop", "10.9.0.2")], counted);
+        assert_eq!(
+            states(&rows),
+            [
+                ("crew", online.clone()),
+                ("bo", State::Down),
+                ("ana-laptop", State::Up)
+            ],
+            "{server_id}"
+        );
+        // On an address no server hands out, the user gets a row of their
+        // own and the server cannot claim to have nobody.
+        let mut away = vpn.clone();
+        away.servers[0].gateway_subnet = Some("10.8.0.1/24".into());
+        let rows = build(&away, &[user("ana-laptop", "10.9.0.2")], counted);
+        assert_eq!(
+            states(&rows),
+            [("crew", ON), ("bo", State::Down), ("ana-laptop", State::Up)],
+            "{server_id}"
+        );
+    }
+}
+
 /// The count says one user is connected and the list has one, but not who
 /// it is. It may be any peer, on any server.
 #[test]

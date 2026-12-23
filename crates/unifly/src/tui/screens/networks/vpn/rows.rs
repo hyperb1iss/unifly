@@ -191,8 +191,18 @@ pub(super) fn build(
 ) -> Vec<Arc<VpnRow>> {
     let peers = vpn.peers.as_deref().unwrap_or_default();
     let connected = Connected::new(clients, peers, health);
-    let mut placed: HashSet<&EntityId> =
-        connected.peers.values().map(|client| &client.id).collect();
+    // A peer can come without its server, or name one that is not listed.
+    // It gets no row then, so whoever is connected as it still needs one.
+    let has_row = |peer: &&WireGuardPeer| {
+        let server = peer.server_id.as_ref();
+        server.is_some_and(|id| vpn.servers.iter().any(|server| server.id == *id))
+    };
+    let mut placed: HashSet<&EntityId> = peers
+        .iter()
+        .filter(has_row)
+        .filter_map(|peer| connected.peers.get(&peer.id))
+        .map(|client| &client.id)
+        .collect();
     let on_subnet = |server: &RemoteAccessVpnServer, client: &Client| {
         let subnet = server.gateway_subnet.as_deref().and_then(Subnet::parse);
         subnet
