@@ -117,19 +117,21 @@ impl FirewallScreen {
             }
             Action::FirewallZonesUpdated(zones) => {
                 let first_zones = self.zones.is_empty();
+                let row = self.policy_table.selected();
                 replace_rows(
                     &mut self.zones,
                     &mut self.zone_table,
                     order::firewall_zones(zones),
                 );
                 // Policies group by zone name, so renamed zones can move them.
-                // Before the first zones arrive that grouping is provisional,
-                // so the cursor keeps its row instead of chasing a policy.
                 let regrouped = order::firewall_policies(&self.policies, &self.zones);
-                if first_zones {
-                    self.policies = Arc::new(regrouped);
-                } else {
-                    self.set_policies(regrouped, false);
+                self.set_policies(regrouped, false);
+                // Before the first zones arrive that grouping is provisional,
+                // so a cursor nobody has used stays at the top instead of
+                // chasing whichever policy happened to be there.
+                let untouched = row.unwrap_or(0) == 0 && !self.detail_open;
+                if first_zones && untouched && self.reorder.is_none() {
+                    self.policy_table.select(row);
                 }
             }
             Action::AclRulesUpdated(rules) => {

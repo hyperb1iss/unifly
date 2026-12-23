@@ -96,6 +96,54 @@ fn first_zones_regroup_policies_without_moving_the_cursor() {
 }
 
 #[test]
+fn late_zones_never_part_the_cursor_from_the_policy_it_is_on() {
+    let named = |id: &str, name: &str| {
+        let mut zone = Arc::unwrap_or_clone(zone(id, &[]));
+        zone.name = name.into();
+        Arc::new(zone)
+    };
+    // Read without their zones, the pairs sort by ID; by name they swap.
+    let (office, cameras) = (("a", "wan"), ("b", "wan"));
+    let provisional = || {
+        let mut screen = FirewallScreen::new();
+        screen.apply_action(&Action::FirewallPoliciesUpdated(Arc::new(vec![
+            user("office-1", office, 1),
+            user("office-2", office, 2),
+            user("cameras-1", cameras, 1),
+            user("cameras-2", cameras, 2),
+        ])));
+        screen
+    };
+    let zones = Action::FirewallZonesUpdated(Arc::new(vec![
+        named("a", "Office"),
+        named("b", "Cameras"),
+        zone("wan", &[]),
+    ]));
+    let on = |screen: &FirewallScreen| screen.selected_policy().map(|policy| policy.name.clone());
+
+    let mut screen = provisional();
+    press(&mut screen, KeyCode::Char('J'));
+    screen.apply_action(&zones);
+    assert_eq!(names(&screen), "cameras-1 cameras-2 office-2 office-1");
+    assert_eq!(on(&screen), Some("office-1".into()), "a drafted move");
+    let Some(Action::MovePolicy { policy, .. }) = press(&mut screen, KeyCode::Enter) else {
+        panic!("Enter sends the drafted move");
+    };
+    assert_eq!(policy.name, "office-1");
+
+    let mut screen = provisional();
+    press(&mut screen, KeyCode::Enter);
+    screen.apply_action(&zones);
+    assert!(screen.detail_open);
+    assert_eq!(on(&screen), Some("office-1".into()), "an open detail");
+
+    let mut screen = provisional();
+    screen.select(1);
+    screen.apply_action(&zones);
+    assert_eq!(on(&screen), Some("office-2".into()), "a moved cursor");
+}
+
+#[test]
 fn a_picked_up_policy_moves_on_screen_and_nothing_is_sent_until_enter() {
     let mut screen = busy_screen();
     assert_eq!(names(&screen), "x a b sys c");
