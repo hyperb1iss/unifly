@@ -36,8 +36,8 @@ pub enum DnsCommand {
         #[arg(long, required_unless_present = "from_file")]
         value: Option<String>,
 
-        /// TTL in seconds (0-86400)
-        #[arg(long, default_value = "3600", value_parser = clap::value_parser!(u32).range(0..=86400))]
+        /// TTL in seconds, at most 86400 (604800 for a CNAME record)
+        #[arg(long, default_value = "3600", value_parser = clap::value_parser!(u32).range(0..=604_800))]
         ttl: u32,
 
         /// MX priority (MX records only)
@@ -66,8 +66,9 @@ pub enum DnsCommand {
         #[arg(long)]
         value: Option<String>,
 
-        /// TTL in seconds, 0-86400 (A, AAAA, and CNAME records)
-        #[arg(long, value_parser = clap::value_parser!(u32).range(0..=86400))]
+        /// TTL in seconds, at most 86400 for A and AAAA records and 604800
+        /// for CNAME records
+        #[arg(long, value_parser = clap::value_parser!(u32).range(0..=604_800))]
         ttl: Option<u32>,
 
         /// Priority (MX and SRV records)

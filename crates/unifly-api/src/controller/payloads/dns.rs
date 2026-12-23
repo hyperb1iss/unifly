@@ -98,6 +98,21 @@ fn ensure_dns_required_number(
     }
 }
 
+fn ensure_ttl(
+    fields: &serde_json::Map<String, serde_json::Value>,
+    policy_type: DnsPolicyType,
+    most: u64,
+) -> Result<(), CoreError> {
+    ensure_dns_required_number(fields, "ttlSeconds", policy_type)?;
+    let ttl = fields.get("ttlSeconds").and_then(serde_json::Value::as_u64);
+    if ttl.is_some_and(|ttl| ttl > most) {
+        return Err(validation_failed(format!(
+            "the TTL of a {policy_type} record is at most {most} seconds"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_dns_policy_fields(
     policy_type: DnsPolicyType,
     fields: &serde_json::Map<String, serde_json::Value>,
@@ -107,15 +122,15 @@ fn validate_dns_policy_fields(
     match policy_type {
         DnsPolicyType::ARecord => {
             ensure_dns_required_string(fields, "ipv4Address", policy_type)?;
-            ensure_dns_required_number(fields, "ttlSeconds", policy_type)?;
+            ensure_ttl(fields, policy_type, 86_400)?;
         }
         DnsPolicyType::AaaaRecord => {
             ensure_dns_required_string(fields, "ipv6Address", policy_type)?;
-            ensure_dns_required_number(fields, "ttlSeconds", policy_type)?;
+            ensure_ttl(fields, policy_type, 86_400)?;
         }
         DnsPolicyType::CnameRecord => {
             ensure_dns_required_string(fields, "targetDomain", policy_type)?;
-            ensure_dns_required_number(fields, "ttlSeconds", policy_type)?;
+            ensure_ttl(fields, policy_type, 604_800)?;
         }
         DnsPolicyType::MxRecord => {
             ensure_dns_required_string(fields, "mailServerDomain", policy_type)?;
@@ -435,6 +450,24 @@ mod tests {
                 .unwrap_or_else(|_| panic!("serde must accept `{token}`"));
             assert_eq!(parsed, expected, "serde alias for `{token}`");
         }
+    }
+
+    #[test]
+    fn a_ttl_is_held_to_the_limit_of_its_record_type() {
+        let create = |policy_type: &str, value: &str, ttl: u32| {
+            build_create_dns_policy_fields(
+                &serde_json::from_value(json!({
+                    "name": "nas.example.net", "policy_type": policy_type, "enabled": true,
+                    "domain": "nas.example.net", "value": value, "ttl_seconds": ttl,
+                }))
+                .expect("a request"),
+            )
+        };
+        assert!(create("CNAME", "files.example.net", 604_800).is_ok());
+        assert!(create("CNAME", "files.example.net", 604_801).is_err());
+        assert!(create("A", "10.0.1.9", 86_400).is_ok());
+        let refused = create("A", "10.0.1.9", 172_800).expect_err("too long for an A record");
+        assert!(refused.to_string().contains("86400"), "{refused}");
     }
 
     #[test]
