@@ -105,6 +105,7 @@ impl Controller {
         let store = self.store();
         carry::session_client_fields(
             &mut integration.clients,
+            &integration.devices,
             session.clients.is_none(),
             session.users.is_none(),
             |mac| store.client_by_mac(mac),

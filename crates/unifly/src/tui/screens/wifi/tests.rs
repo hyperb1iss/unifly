@@ -2317,7 +2317,7 @@ fn a_panel_under_its_table_takes_what_it_needs_and_leaves_the_rows_in_view() {
 // ── Client index ──────────────────────────────────────────────────────
 
 #[test]
-fn client_index_deduplicates_associations_and_replaces_each_snapshot() {
+fn a_client_counts_on_one_ap_and_each_snapshot_replaces_the_last() {
     let mut screen = WifiScreen::new();
     let first = access_point("01", "ap-a");
     let second = access_point("02", "ap-b");
@@ -2332,8 +2332,8 @@ fn client_index_deduplicates_associations_and_replaces_each_snapshot() {
     )])));
     assert_eq!(screen.ap_clients(&first).len(), 1);
     assert_eq!(screen.ap_health(&first), Some(75));
+    // On the second one by its uplink, whatever the BSSID still says.
     client.uplink_device_mac = Some(second.mac.clone());
-    client.wireless.as_mut().expect("wireless").bssid = None;
     screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![Arc::new(client)])));
     assert!(screen.ap_clients(&first).is_empty());
     assert_eq!(screen.ap_clients(&second).len(), 1);

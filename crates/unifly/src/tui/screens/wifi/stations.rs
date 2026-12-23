@@ -69,9 +69,9 @@ impl Stations {
             any = true;
             any_read |= client.wireless.is_some();
             any_kept |= client.link_last_observed_at.is_some();
-            let macs: Vec<MacAddress> = stations.ap_macs(client).cloned().collect();
-            stations.all_on_aps &= macs.iter().any(|mac| known.contains(mac));
-            for mac in macs {
+            let mac = stations.ap_mac(client).cloned();
+            stations.all_on_aps &= mac.as_ref().is_some_and(|mac| known.contains(mac));
+            if let Some(mac) = mac {
                 let on_ap = stations.by_ap.entry(mac).or_default();
                 on_ap.push(Arc::clone(client));
             }
@@ -93,19 +93,16 @@ impl Stations {
         stations
     }
 
-    /// The MACs `client` gives for its AP: its uplink's, by MAC or by ID,
-    /// and its BSSID where that is another one.
-    pub(super) fn ap_macs<'a>(
-        &'a self,
-        client: &'a Client,
-    ) -> impl Iterator<Item = &'a MacAddress> + use<'a> {
+    /// The MAC of the AP `client` is on: its uplink's, by MAC or by ID, or
+    /// its BSSID when it names no uplink.
+    pub(super) fn ap_mac<'a>(&'a self, client: &'a Client) -> Option<&'a MacAddress> {
         let by_id = || self.macs.get(client.uplink_device_id.as_ref()?);
-        let uplink = client.uplink_device_mac.as_ref().or_else(by_id);
-        let wireless = client.wireless.as_ref();
-        let bssid = wireless.and_then(|wireless| wireless.bssid.as_ref());
-        uplink
-            .into_iter()
-            .chain(bssid.filter(move |mac| Some(*mac) != uplink))
+        let bssid = || client.wireless.as_ref()?.bssid.as_ref();
+        client
+            .uplink_device_mac
+            .as_ref()
+            .or_else(by_id)
+            .or_else(bssid)
     }
 
     pub(super) fn on_ap(&self, mac: &MacAddress) -> &[Arc<Client>] {

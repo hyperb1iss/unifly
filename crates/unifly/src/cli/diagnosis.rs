@@ -741,9 +741,11 @@ mod tests {
 
     const SITE: &str = "550e8400-e29b-41d4-a716-446655440000";
 
+    const AP_EAST: &str = "02:00:00:00:10:01";
+
     /// A controller with one client on `ap-east`, an empty event log, and
-    /// this roam history.
-    async fn studio(server: &wiremock::MockServer, roams: Value) -> Controller {
+    /// this roam history. The station list was read on `station_ap`.
+    async fn studio(server: &wiremock::MockServer, station_ap: &str, roams: Value) -> Controller {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, ResponseTemplate};
 
@@ -766,7 +768,7 @@ mod tests {
                 inventory("devices"),
                 list(json!([{
                     "id":"550e8400-e29b-41d4-a716-446655440010", "name":"ap-east", "model":"U7 Pro",
-                    "macAddress":"02:00:00:00:10:01", "ipAddress":"10.0.0.10", "state":"ONLINE",
+                    "macAddress":AP_EAST, "ipAddress":"10.0.0.10", "state":"ONLINE",
                     "supported":true, "firmwareUpdatable":false, "features":["accessPoint"], "interfaces":["radios"]
                 }])),
             ),
@@ -788,7 +790,8 @@ mod tests {
                 "/proxy/network/api/s/default/stat/sta".to_owned(),
                 legacy(json!([{
                     "_id":"laptop", "mac":"02:00:00:00:00:01", "ip":"10.0.0.20", "hostname":"laptop",
-                    "ap_mac":"02:00:00:00:10:01", "essid":"Studio", "signal":-52, "is_wired":false
+                    "ap_mac":station_ap, "bssid":station_ap, "essid":"Studio", "signal":-52,
+                    "channel":36, "is_wired":false
                 }])),
             ),
             (
@@ -829,6 +832,27 @@ mod tests {
         controller
     }
 
+    /// While a client roams, the station list can still be the old access
+    /// point's when Integration already names the new one.
+    #[tokio::test]
+    async fn a_reading_from_the_ap_a_client_left_is_not_the_new_ones() {
+        for (station_ap, summary) in [
+            (
+                AP_EAST,
+                "laptop · 10.0.0.20 · Studio · ap-east · 5 GHz · -52 dBm",
+            ),
+            ("02:00:00:00:10:02", "laptop · 10.0.0.20 · Studio · ap-east"),
+        ] {
+            let server = wiremock::MockServer::start().await;
+            let controller = studio(&server, station_ap, json!([])).await;
+            let mac = MacAddress::new("02:00:00:00:00:01");
+            let report = collect(&controller, mac, 24, None).await;
+            let current = report.current.as_ref().expect("connected");
+            assert_eq!(current.summary(), summary);
+            controller.disconnect().await;
+        }
+    }
+
     #[tokio::test]
     async fn a_trail_that_ends_at_another_ap_is_reported_as_broken() {
         for (last_stop, broken) in [("ap-west", true), ("ap-east", false)] {
@@ -841,7 +865,7 @@ mod tests {
                 {"timestamp":hour(2), "key":"CLIENT_ROAMED", "parameters":{
                     "DEVICE_FROM":{"name":"ap-east"}, "DEVICE_TO":{"name":"ap-north"}}},
             ]);
-            let controller = studio(&server, roams).await;
+            let controller = studio(&server, AP_EAST, roams).await;
             let mac = MacAddress::new("02:00:00:00:00:01");
             let report = collect(&controller, mac, 24, None).await;
 

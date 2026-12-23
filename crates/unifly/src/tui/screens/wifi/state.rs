@@ -385,9 +385,7 @@ impl WifiScreen {
             // Without a session nothing here could be read, and the table
             // says so in place of a list of blanks.
             .filter(|client| client.wireless.is_some() || !self.session_missing())
-            .filter(|client| {
-                focus.is_none_or(|mac| self.stations.ap_macs(client).any(|on| on == mac))
-            })
+            .filter(|client| focus.is_none() || self.stations.ap_mac(client) == focus)
             .filter(|client| query.is_empty() || client_matches(client, &query))
             .cloned()
             .collect();
@@ -595,8 +593,8 @@ impl WifiScreen {
     /// The name of the AP `client` is on, or a dash.
     pub(super) fn client_ap_name(&self, client: &Client) -> String {
         self.stations
-            .ap_macs(client)
-            .find_map(|mac| self.ap_names.get(mac))
+            .ap_mac(client)
+            .and_then(|mac| self.ap_names.get(mac))
             .cloned()
             .unwrap_or_else(|| "─".to_string())
     }
