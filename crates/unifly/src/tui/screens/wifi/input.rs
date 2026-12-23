@@ -222,15 +222,16 @@ impl WifiScreen {
                     self.client_detail_open = false;
                     return Some(Action::Invalidate);
                 }
-                let ip = self
-                    .selected_client()
-                    .map(|client| client.primary_address())?;
+                let client = self.selected_client()?;
+                let reachable = client.primary_address().is_some() && !self.session_missing();
+                let id = client.id.clone();
                 self.client_detail_open = true;
                 // Opening the panel asks at once; the settle delay is for
                 // scrolling with it open.
                 self.client_cursor_moved_at = None;
-                ip.filter(|_| !self.session_missing())
-                    .and_then(|ip| self.request_client_detail(ip.to_string(), Instant::now()))
+                reachable
+                    .then(|| self.request_client_detail(id, Instant::now()))
+                    .flatten()
                     .or(Some(Action::Invalidate))
             }
             WifiSubTab::Ssids => {

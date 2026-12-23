@@ -511,11 +511,11 @@ pub enum Action {
     WifiNeighborsUpdated(Arc<Vec<RogueAp>>),
     WifiChannelsUpdated(Arc<Vec<ChannelAvailability>>),
     WifiClientDetailLoaded {
-        ip: String,
+        id: EntityId,
         data: Arc<Value>,
     },
     WifiClientDetailFailed {
-        ip: String,
+        id: EntityId,
         error: String,
     },
     WifiRoamHistoryLoaded {
@@ -571,7 +571,7 @@ pub enum Action {
     RequestForgetClient(EntityId),
     RequestWifiNeighbors(Option<i64>),
     RequestWifiChannels,
-    RequestWifiClientDetail(String),
+    RequestWifiClientDetail(EntityId),
     RequestWifiRoamHistory {
         mac: String,
         limit: Option<u32>,

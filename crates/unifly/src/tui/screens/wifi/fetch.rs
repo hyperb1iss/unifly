@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use unifly_api::EntityId;
 
 use super::roam::parse_roam_rows;
 use super::{ClientDetail, Failure, OverviewPanel, WifiScreen};
@@ -104,9 +105,10 @@ impl WifiScreen {
             && self
                 .client_cursor_moved_at
                 .is_none_or(|moved| now.duration_since(moved) >= CURSOR_SETTLE)
-            && let Some(ip) = self.selected_client_ip()
-            && !recent(&self.client_detail_failures, &ip, now)
-            && let Some(request) = self.request_client_detail(ip, now)
+            && let Some(client) = self.selected_client()
+            && client.primary_address().is_some()
+            && !recent(&self.client_detail_failures, &client.id.to_string(), now)
+            && let Some(request) = self.request_client_detail(client.id.clone(), now)
         {
             return Some(request);
         }
@@ -122,50 +124,50 @@ impl WifiScreen {
         None
     }
 
-    /// Ask for the WiFi detail of the client at `ip`, unless it is already
-    /// on its way or what is on hand is fresh.
-    pub(super) fn request_client_detail(&mut self, ip: String, now: Instant) -> Option<Action> {
-        if self.client_detail_pending_ip.as_deref() == Some(ip.as_str()) {
+    /// Ask for the WiFi detail of client `id`, unless it is already on its
+    /// way or what is on hand is fresh.
+    pub(super) fn request_client_detail(&mut self, id: EntityId, now: Instant) -> Option<Action> {
+        if self.client_detail_pending.as_ref() == Some(&id) {
             return None;
         }
         let fresh = self.client_detail.as_ref().is_some_and(|detail| {
-            detail.ip == ip && now.duration_since(detail.loaded_at) < CLIENT_DETAIL_REFRESH_INTERVAL
+            detail.id == id && now.duration_since(detail.loaded_at) < CLIENT_DETAIL_REFRESH_INTERVAL
         });
         if fresh {
             return None;
         }
-        self.client_detail_pending_ip = Some(ip.clone());
-        Some(Action::RequestWifiClientDetail(ip))
+        self.client_detail_pending = Some(id.clone());
+        Some(Action::RequestWifiClientDetail(id))
     }
 
     /// A response can land after the selection moved on: it settles its
     /// own request, and is kept only when its client is still selected.
-    pub(super) fn client_detail_loaded(&mut self, ip: &String, data: &Arc<Value>) {
-        if self.client_detail_pending_ip.as_ref() == Some(ip) {
-            self.client_detail_pending_ip = None;
+    pub(super) fn client_detail_loaded(&mut self, id: &EntityId, data: &Arc<Value>) {
+        if self.client_detail_pending.as_ref() == Some(id) {
+            self.client_detail_pending = None;
         }
-        self.client_detail_failures.remove(ip);
-        if self.selected_client_ip().as_ref() != Some(ip) {
+        self.client_detail_failures.remove(&id.to_string());
+        if self.selected_client().map(|client| &client.id) != Some(id) {
             return;
         }
         self.client_detail = Some(ClientDetail {
-            ip: ip.clone(),
+            id: id.clone(),
             data: Arc::clone(data),
             loaded_at: Instant::now(),
         });
     }
 
-    pub(super) fn client_detail_failed(&mut self, ip: &String, error: &str) {
-        if self.client_detail_pending_ip.as_ref() == Some(ip) {
-            self.client_detail_pending_ip = None;
+    pub(super) fn client_detail_failed(&mut self, id: &EntityId, error: &str) {
+        if self.client_detail_pending.as_ref() == Some(id) {
+            self.client_detail_pending = None;
         }
-        record(&mut self.client_detail_failures, ip, error);
+        record(&mut self.client_detail_failures, &id.to_string(), error);
     }
 
-    /// Why the detail of the client at `ip` could not be fetched.
-    pub(super) fn client_detail_error(&self, ip: &str) -> Option<&str> {
+    /// Why the detail of client `id` could not be fetched.
+    pub(super) fn client_detail_error(&self, id: &EntityId) -> Option<&str> {
         self.client_detail_failures
-            .get(ip)
+            .get(&id.to_string())
             .map(|failure| failure.error.as_str())
     }
 

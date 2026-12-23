@@ -60,9 +60,10 @@ struct RoamTarget {
     label: String,
 }
 
-/// The WiFi detail on hand, and whose it is.
+/// The WiFi detail on hand, and whose it is. By ID, since an address goes
+/// to another client once its lease runs out.
 struct ClientDetail {
-    ip: String,
+    id: EntityId,
     data: Arc<Value>,
     loaded_at: Instant,
 }
@@ -136,8 +137,8 @@ pub struct WifiScreen {
     channels: Arc<Vec<ChannelAvailability>>,
     channels_error: Option<String>,
     client_detail: Option<ClientDetail>,
-    client_detail_pending_ip: Option<String>,
-    /// Failed detail fetches by client IP.
+    client_detail_pending: Option<EntityId>,
+    /// Failed detail fetches by client ID.
     client_detail_failures: HashMap<String, Failure>,
     /// When the client cursor last moved, so a scroll through the list
     /// fetches only the detail it settles on.

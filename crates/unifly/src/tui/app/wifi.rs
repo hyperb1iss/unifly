@@ -42,7 +42,7 @@ impl App {
             }
             Action::RequestWifiNeighbors(within_secs) => self.fetch_wifi_neighbors(*within_secs),
             Action::RequestWifiChannels => self.fetch_wifi_channels(),
-            Action::RequestWifiClientDetail(ip) => self.fetch_wifi_client_detail(ip),
+            Action::RequestWifiClientDetail(id) => self.fetch_wifi_client_detail(id),
             Action::RequestWifiRoamHistory { mac, limit } => {
                 self.fetch_wifi_roam_history(mac, *limit);
             }
@@ -127,18 +127,28 @@ impl App {
         });
     }
 
-    fn fetch_wifi_client_detail(&self, ip: &str) {
+    /// Fetch the WiFi experience of client `id`. The controller looks it up
+    /// by address, which comes from the store: another client may hold the
+    /// one on screen by now, and under `--demo` that one is a stand-in.
+    fn fetch_wifi_client_detail(&self, id: &EntityId) {
         let Some(controller) = self.controller.clone() else {
             return;
         };
         let reply = self.wifi_reply();
-        let real_ip = self.real_client_ip(ip);
-        let ip = ip.to_owned();
+        let id = id.clone();
+        let client = controller.store().client_by_id(&id);
+        let Some(ip) = client.and_then(|client| client.primary_address()) else {
+            reply(Action::WifiClientDetailFailed {
+                id,
+                error: "the client has left the network".to_owned(),
+            });
+            return;
+        };
         let sanitizer = self.sanitizer.clone();
 
         tokio::spawn(async move {
             reply(
-                match controller.get_client_wifi_experience(&real_ip).await {
+                match controller.get_client_wifi_experience(&ip.to_string()).await {
                     Ok(data) => {
                         let clean = if let Some(ref san) = sanitizer {
                             san.sanitize_json_value(&data)
@@ -146,14 +156,14 @@ impl App {
                             data
                         };
                         Action::WifiClientDetailLoaded {
-                            ip,
+                            id,
                             data: Arc::new(clean),
                         }
                     }
                     Err(error) => {
                         let error = error.to_string();
                         Action::WifiClientDetailFailed {
-                            ip,
+                            id,
                             error: sanitizer
                                 .as_ref()
                                 .map_or_else(|| error.clone(), |san| san.sanitize_text(&error)),
@@ -162,14 +172,6 @@ impl App {
                 },
             );
         });
-    }
-
-    /// Resolve a displayed address back to the controller's client identity.
-    fn real_client_ip(&self, shown: &str) -> String {
-        let (Some(sanitizer), Some(controller)) = (&self.sanitizer, &self.controller) else {
-            return shown.to_owned();
-        };
-        resolve_client_ip(sanitizer, shown, &controller.store().clients_snapshot())
     }
 
     /// The real MAC of the client a screen knows as `shown`. Under
@@ -226,21 +228,6 @@ impl App {
     }
 }
 
-fn resolve_client_ip(
-    sanitizer: &crate::sanitizer::Sanitizer,
-    shown: &str,
-    clients: &[Arc<unifly_api::Client>],
-) -> String {
-    let Ok(shown_ip) = shown.parse::<std::net::IpAddr>() else {
-        return shown.to_owned();
-    };
-    clients
-        .iter()
-        .find(|client| sanitizer.sanitize_ip_opt(&client.ip) == Some(shown_ip))
-        .and_then(|client| client.ip)
-        .map_or_else(|| shown.to_owned(), |ip| ip.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,7 +251,7 @@ mod tests {
             Action::WifiNeighborsFailed("HTTP 503".into()),
             Action::WifiChannelsFailed("HTTP 503".into()),
             Action::WifiClientDetailFailed {
-                ip: "10.40.10.1".into(),
+                id: "client-1".into(),
                 error: "HTTP 503".into(),
             },
             Action::WifiRoamHistoryFailed {
@@ -357,27 +344,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn detail_lookup_uses_real_ip_while_display_keeps_stand_in() {
+    async fn a_client_detail_is_read_from_the_address_the_client_has_now() {
         let controller = unifly_api::Controller::demo(unifly_api::DemoFleetOptions::default());
         controller.connect().await.expect("demo");
-        let mut client = (**controller
+        let client = controller
             .store()
             .clients_snapshot()
-            .first()
-            .expect("client"))
-        .clone();
-        controller.disconnect().await;
-        client.ip = Some("8.8.4.4".parse().expect("public address"));
-        let sanitizer = crate::sanitizer::Sanitizer::new(&crate::config::DemoConfig::default());
-        let shown = sanitizer
-            .sanitize_ip_opt(&client.ip)
-            .expect("stand-in")
-            .to_string();
-        assert_ne!(shown, "8.8.4.4");
-        assert_eq!(
-            resolve_client_ip(&sanitizer, &shown, &[Arc::new(client)]),
-            "8.8.4.4"
+            .iter()
+            .find(|client| client.wireless.is_some() && client.ip.is_some())
+            .cloned()
+            .expect("a wireless client");
+        let mut app = App::new(Some(controller.clone()), None, false, true);
+        let mut ask = async |id: &EntityId| {
+            app.process_action(&Action::RequestWifiClientDetail(id.clone()))
+                .expect("request");
+            let wait = std::time::Duration::from_secs(10);
+            let answer = tokio::time::timeout(wait, app.action_rx.recv()).await;
+            match answer.expect("the fetch reports back") {
+                Some(Action::WifiAnswer { answer, .. }) => *answer,
+                other => panic!("expected an answer, got {other:?}"),
+            }
+        };
+
+        let loaded = ask(&client.id).await;
+        assert!(
+            matches!(&loaded, Action::WifiClientDetailLoaded { id, .. } if *id == client.id),
+            "{loaded:?}"
         );
-        assert_eq!(resolve_client_ip(&sanitizer, &shown, &[]), shown);
+        let gone = EntityId::from("nobody");
+        let failed = ask(&gone).await;
+        assert!(
+            matches!(&failed, Action::WifiClientDetailFailed { id, .. } if *id == gone),
+            "{failed:?}"
+        );
+        controller.disconnect().await;
     }
 }

@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 use unifly_api::model::Bandwidth;
 use unifly_api::session_models::RogueAp;
-use unifly_api::{Client, Device};
+use unifly_api::{Client, Device, EntityId};
 
 use super::fetch::{CLIENT_DETAIL_REFRESH_INTERVAL, CURSOR_SETTLE, RETRY_INTERVAL};
 use super::{OverviewPanel, WifiScreen};
@@ -707,7 +707,7 @@ fn without_a_session_a_client_count_is_unknown_not_zero() {
 fn without_a_session_the_experience_panel_explains_itself_and_asks_for_nothing() {
     let mut screen = client_detail_screen();
     screen.handle_key_input(key(KeyCode::Esc));
-    screen.apply_action(&detail_loaded(FIRST_IP, -42));
+    screen.apply_action(&detail_loaded(1, -42));
     screen.apply_action(&cloud_access());
 
     let opened = screen.handle_key_input(key(KeyCode::Enter));
@@ -778,7 +778,7 @@ fn a_scan_on_hand_is_not_drawn_once_the_controller_has_no_session() {
 #[test]
 fn a_changed_controller_drops_everything_it_showed() {
     let mut screen = client_detail_screen();
-    screen.apply_action(&detail_loaded(FIRST_IP, -42));
+    screen.apply_action(&detail_loaded(1, -42));
     press(&mut screen, ' ');
     screen.apply_action(&Action::SearchInput("client".to_owned()));
     screen.apply_action(&Action::WifiNeighborsUpdated(Arc::new(vec![neighbor(
@@ -795,7 +795,7 @@ fn a_changed_controller_drops_everything_it_showed() {
     assert!(screen.devices.is_empty() && screen.clients.is_empty());
     assert!(screen.neighbors.is_empty() && screen.ssids.is_empty());
     assert!(screen.client_detail.is_none() && screen.roam_target.is_none());
-    assert!(screen.client_detail_pending_ip.is_none());
+    assert!(screen.client_detail_pending.is_none());
     assert!(screen.roam_history_pending_mac.is_none());
     assert!(screen.focused_ap.is_none() && screen.access.is_none());
     assert!(screen.client_query.is_empty() && !screen.client_detail_open);
@@ -813,8 +813,14 @@ fn a_changed_controller_drops_everything_it_showed() {
 
 // ── Client detail ─────────────────────────────────────────────────────
 
-const FIRST_IP: &str = "10.40.10.1";
-const SECOND_IP: &str = "10.40.10.2";
+/// The ID of the client `wireless_client(id, ..)` makes.
+fn client_id(id: u128) -> EntityId {
+    EntityId::Uuid(uuid::Uuid::from_u128(id))
+}
+
+fn asks_for(action: Option<&Action>, client: u128) -> bool {
+    matches!(action, Some(Action::RequestWifiClientDetail(id)) if *id == client_id(client))
+}
 
 /// The Clients tab in name order with two clients on one AP, the first
 /// selected and its detail open (and requested).
@@ -831,34 +837,30 @@ fn client_detail_screen() -> WifiScreen {
     ])));
     screen.apply_action(&Action::WifiSubTab(WifiSubTab::Clients));
     let request = screen.handle_key_input(key(KeyCode::Enter));
-    assert!(
-        matches!(request, Some(Action::RequestWifiClientDetail(ref ip)) if ip == FIRST_IP),
-        "{request:?}"
-    );
+    assert!(asks_for(request.as_ref(), 1), "{request:?}");
     screen
 }
 
 #[test]
-fn wifi_detail_for_an_ipv6_only_client_uses_the_current_address() {
-    let mut screen = client_detail_screen();
-    screen.handle_key_input(key(KeyCode::Enter));
-    let mut client = wireless_client(1, AP_A, 80);
-    let record = Arc::make_mut(&mut client);
-    record.ip = None;
-    record.ipv6_addresses = vec!["2001:db8::33".parse().expect("IPv6")];
-    screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![client])));
+fn an_ipv6_only_client_has_wifi_detail_too() {
+    let mut screen = site();
+    screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![with(
+        &wireless_client(1, AP_A, 80),
+        |client| {
+            client.ip = None;
+            client.ipv6_addresses = vec!["2001:db8::33".parse().expect("IPv6")];
+        },
+    )])));
+    screen.apply_action(&Action::WifiSubTab(WifiSubTab::Clients));
     let request = screen.handle_key_input(key(KeyCode::Enter));
-    assert!(
-        matches!(request, Some(Action::RequestWifiClientDetail(ref ip)) if ip == "2001:db8::33"),
-        "{request:?}"
-    );
-    screen.apply_action(&detail_loaded("2001:db8::33", -41));
+    assert!(asks_for(request.as_ref(), 1), "{request:?}");
+    screen.apply_action(&detail_loaded(1, -41));
     assert!(rendered(&screen).contains("-41 dBm"));
 }
 
-fn detail_loaded(ip: &str, signal: i32) -> Action {
+fn detail_loaded(client: u128, signal: i32) -> Action {
     Action::WifiClientDetailLoaded {
-        ip: ip.to_owned(),
+        id: client_id(client),
         data: Arc::new(json!({
             "signal": signal,
             "wlan_band": "5g",
@@ -874,7 +876,7 @@ fn detail_loaded(ip: &str, signal: i32) -> Action {
 fn the_client_detail_reads_either_shape_of_a_neighbors_signal() {
     let mut screen = client_detail_screen();
     screen.apply_action(&Action::WifiClientDetailLoaded {
-        ip: FIRST_IP.to_owned(),
+        id: client_id(1),
         data: Arc::new(json!({
             "signal": -47,
             "wlan_band": "5g",
@@ -917,7 +919,7 @@ fn settle(screen: &mut WifiScreen) {
 #[test]
 fn the_client_detail_shows_only_the_selected_clients_data() {
     let mut screen = client_detail_screen();
-    screen.apply_action(&detail_loaded(FIRST_IP, -42));
+    screen.apply_action(&detail_loaded(1, -42));
     let shown = rendered(&screen);
     assert!(shown.contains("-42 dBm"), "{shown}");
     assert!(
@@ -950,10 +952,7 @@ fn scrolling_with_the_detail_open_fetches_only_where_the_cursor_rests() {
 
     settle(&mut screen);
     let request = screen.apply_action(&Action::Tick);
-    assert!(
-        matches!(request, Some(Action::RequestWifiClientDetail(ref ip)) if ip == SECOND_IP),
-        "{request:?}"
-    );
+    assert!(asks_for(request.as_ref(), 2), "{request:?}");
 }
 
 #[test]
@@ -963,7 +962,7 @@ fn a_late_detail_for_the_previous_client_is_dropped() {
     settle(&mut screen);
     assert!(screen.apply_action(&Action::Tick).is_some());
 
-    screen.apply_action(&detail_loaded(FIRST_IP, -42));
+    screen.apply_action(&detail_loaded(1, -42));
 
     assert!(
         screen.client_detail.is_none(),
@@ -975,24 +974,53 @@ fn a_late_detail_for_the_previous_client_is_dropped() {
     );
 
     // Back on the first client, its dropped answer is asked for again.
-    screen.apply_action(&detail_loaded(SECOND_IP, -50));
+    screen.apply_action(&detail_loaded(2, -50));
     screen.handle_key_input(key(KeyCode::Char('k')));
     settle(&mut screen);
-    assert!(matches!(
-        screen.apply_action(&Action::Tick),
-        Some(Action::RequestWifiClientDetail(ref ip)) if ip == FIRST_IP
-    ));
+    assert!(asks_for(screen.apply_action(&Action::Tick).as_ref(), 1));
+}
+
+#[test]
+fn a_client_does_not_get_the_detail_of_whoever_had_its_address() {
+    let mut screen = client_detail_screen();
+    screen.apply_action(&detail_loaded(1, -42));
+    assert!(rendered(&screen).contains("-42 dBm"));
+
+    // The first client leaves and a new one takes over its address and its
+    // place under the cursor.
+    let successor = with(&wireless_client(3, AP_A, 90), |client| {
+        client.ip = wireless_client(1, AP_A, 80).ip;
+        client.name = Some("a-newcomer".into());
+    });
+    screen.apply_action(&Action::ClientsUpdated(Arc::new(vec![
+        successor,
+        wireless_client(2, AP_A, 70),
+    ])));
+    let shown = rendered(&screen);
+    assert!(!shown.contains("-42 dBm"), "{shown}");
+    assert!(
+        shown.contains("Loading WiFi detail for a-newcomer"),
+        "{shown}"
+    );
+    let request = screen.apply_action(&Action::Tick);
+    assert!(asks_for(request.as_ref(), 3), "{request:?}");
+
+    // An answer still on its way to the first client is not the new one's.
+    screen.apply_action(&detail_loaded(1, -43));
+    assert!(!rendered(&screen).contains("-43 dBm"));
+    screen.apply_action(&detail_loaded(3, -44));
+    assert!(rendered(&screen).contains("-44 dBm"));
 }
 
 #[test]
 fn a_failed_client_detail_is_explained_in_the_panel_and_retried_quietly() {
     let mut screen = client_detail_screen();
-    let failed = |ip: &str| Action::WifiClientDetailFailed {
-        ip: ip.to_owned(),
+    let failed = |client| Action::WifiClientDetailFailed {
+        id: client_id(client),
         error: "wifiman unavailable".to_owned(),
     };
 
-    assert!(screen.apply_action(&failed(FIRST_IP)).is_none(), "no toast");
+    assert!(screen.apply_action(&failed(1)).is_none(), "no toast");
     assert!(rendered(&screen).contains("WiFi detail unavailable: wifiman unavailable"));
     assert!(
         screen.apply_action(&Action::Tick).is_none(),
@@ -1004,23 +1032,23 @@ fn a_failed_client_detail_is_explained_in_the_panel_and_retried_quietly() {
     screen.handle_key_input(key(KeyCode::Char('j')));
     settle(&mut screen);
     assert!(screen.apply_action(&Action::Tick).is_some());
-    assert!(screen.apply_action(&failed(SECOND_IP)).is_none());
+    assert!(screen.apply_action(&failed(2)).is_none());
     screen.handle_key_input(key(KeyCode::Char('k')));
     settle(&mut screen);
     assert!(screen.apply_action(&Action::Tick).is_none());
 
-    if let Some(failure) = screen.client_detail_failures.get_mut(FIRST_IP) {
+    if let Some(failure) = screen
+        .client_detail_failures
+        .get_mut(&client_id(1).to_string())
+    {
         failure.at = failure
             .at
             .checked_sub(RETRY_INTERVAL)
             .expect("the clock reaches back one retry interval");
     }
     let retry = screen.apply_action(&Action::Tick);
-    assert!(
-        matches!(retry, Some(Action::RequestWifiClientDetail(ref ip)) if ip == FIRST_IP),
-        "{retry:?}"
-    );
-    screen.apply_action(&detail_loaded(FIRST_IP, -42));
+    assert!(asks_for(retry.as_ref(), 1), "{retry:?}");
+    screen.apply_action(&detail_loaded(1, -42));
     assert!(rendered(&screen).contains("-42 dBm"));
 }
 
@@ -1042,7 +1070,7 @@ fn reopening_the_detail_does_not_stack_requests() {
 #[test]
 fn a_detail_left_open_is_refreshed() {
     let mut screen = client_detail_screen();
-    screen.apply_action(&detail_loaded(FIRST_IP, -42));
+    screen.apply_action(&detail_loaded(1, -42));
     assert!(screen.apply_action(&Action::Tick).is_none(), "still fresh");
 
     if let Some(detail) = screen.client_detail.as_mut() {
@@ -1051,10 +1079,7 @@ fn a_detail_left_open_is_refreshed() {
             .checked_sub(CLIENT_DETAIL_REFRESH_INTERVAL)
             .expect("the clock reaches back one refresh interval");
     }
-    assert!(matches!(
-        screen.apply_action(&Action::Tick),
-        Some(Action::RequestWifiClientDetail(ref ip)) if ip == FIRST_IP
-    ));
+    assert!(asks_for(screen.apply_action(&Action::Tick).as_ref(), 1));
     assert!(
         rendered(&screen).contains("-42 dBm"),
         "the old numbers stay up while the new ones load"

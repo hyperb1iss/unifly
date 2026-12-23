@@ -65,7 +65,7 @@ impl WifiScreen {
             channels: Arc::new(Vec::new()),
             channels_error: None,
             client_detail: None,
-            client_detail_pending_ip: None,
+            client_detail_pending: None,
             client_detail_failures: HashMap::new(),
             client_cursor_moved_at: None,
             roam_history_mac: None,
@@ -227,8 +227,8 @@ impl WifiScreen {
             Action::WifiChannelsFailed(error) => {
                 self.channels_error = Some(error.clone());
             }
-            Action::WifiClientDetailLoaded { ip, data } => self.client_detail_loaded(ip, data),
-            Action::WifiClientDetailFailed { ip, error } => self.client_detail_failed(ip, error),
+            Action::WifiClientDetailLoaded { id, data } => self.client_detail_loaded(id, data),
+            Action::WifiClientDetailFailed { id, error } => self.client_detail_failed(id, error),
             Action::WifiRoamHistoryLoaded { mac, events } => self.roam_history_loaded(mac, events),
             Action::WifiRoamHistoryFailed { mac, error } => self.roam_history_failed(mac, error),
             _ => {}
@@ -527,11 +527,6 @@ impl WifiScreen {
         for (state, len) in states.into_iter().zip(lens) {
             sync_selection(state, len);
         }
-    }
-
-    pub(super) fn selected_client_ip(&self) -> Option<String> {
-        self.selected_client()
-            .and_then(|client| client.primary_address().map(|ip| ip.to_string()))
     }
 
     /// The focus on the device `id`, when it is still an access point.
