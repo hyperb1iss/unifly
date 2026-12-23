@@ -24,20 +24,31 @@ pub(crate) fn redact_sensitive_value(value: &serde_json::Value) -> serde_json::V
     }
 }
 
+/// Whether a field holds a secret. The Session API marks its own with an
+/// `x_` prefix (`x_ca_key`, `x_wireguard_private_key`). The rest are named
+/// for what they hold, in snake or camel case, and an uploaded VPN client
+/// configuration carries its private key inline.
 fn should_redact_field(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
+    if key.starts_with("x_") {
+        return true;
+    }
+    let key = key.replace('_', "");
     [
         "private",
         "password",
         "secret",
         "token",
         "psk",
-        "shared_key",
+        "sharedkey",
         "certificate",
-        "dh_key",
+        "dhkey",
     ]
     .into_iter()
     .any(|needle| key.contains(needle))
+        || ["openvpnconfiguration", "configurationfile"]
+            .into_iter()
+            .any(|ending| key.ends_with(ending))
 }
 
 #[cfg(test)]
@@ -77,5 +88,35 @@ mod tests {
             redacted["nested"]["certificatePem"].as_str(),
             Some("***REDACTED***")
         );
+    }
+
+    #[test]
+    fn the_keys_and_configurations_of_a_vpn_record_are_masked() {
+        let secrets = [
+            "x_ca_key",
+            "x_server_key",
+            "openvpn_configuration",
+            "wireguard_client_configuration_file",
+            "wireguard_client_preshared_key",
+            "presharedKey",
+        ];
+        let kept = [
+            "openvpn_configuration_filename",
+            "wireguard_client_configuration_filename",
+            "wireguard_client_peer_public_key",
+            "ipsec_key_exchange",
+        ];
+        let record: serde_json::Map<_, _> = secrets
+            .iter()
+            .chain(&kept)
+            .map(|key| ((*key).to_owned(), "value".into()))
+            .collect();
+        let redacted = redact_sensitive_value(&serde_json::Value::Object(record));
+        for key in secrets {
+            assert_eq!(redacted[key], "***REDACTED***", "{key}");
+        }
+        for key in kept {
+            assert_eq!(redacted[key], "value", "{key}");
+        }
     }
 }
