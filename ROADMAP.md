@@ -1,6 +1,6 @@
 # Roadmap
 
-What unifly cannot do yet, what comes next, and what is not planned. Current as of v0.17.0. The [changelog](CHANGELOG.md) lists what has shipped.
+What unifly cannot do yet, what comes next, and what is not planned. Current as of v0.18.0. The [changelog](CHANGELOG.md) lists what has shipped.
 
 Want something here sooner, or something that is missing? [Open an issue](https://github.com/hyperb1iss/unifly/issues).
 

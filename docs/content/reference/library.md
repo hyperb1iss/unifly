@@ -15,7 +15,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-unifly-api = "0.17"
+unifly-api = "0.18"
 secrecy = "0.10"
 tokio = { version = "1", features = ["full"] }
 ```
@@ -163,7 +163,7 @@ For ACL rules and firewall policies, `preview_acl_update` and `preview_firewall_
 With the `demo` feature, `Controller::demo` serves a synthetic fleet offline. The same seed always builds the same fleet, which suits tests and examples:
 
 ```toml
-unifly-api = { version = "0.17", features = ["demo"] }
+unifly-api = { version = "0.18", features = ["demo"] }
 ```
 
 ```rust
