@@ -1,5 +1,35 @@
 use std::net::IpAddr;
 
+use unifly_api::{Client, Device};
+
+/// What a device is called: its name, else its model.
+pub(super) fn device_name(device: &Device) -> &str {
+    device
+        .name
+        .as_deref()
+        .or(device.model.as_deref())
+        .unwrap_or("Unnamed device")
+}
+
+/// What a client is called: its name, else its hostname.
+pub(super) fn client_name(client: &Client) -> &str {
+    client
+        .name
+        .as_deref()
+        .or(client.hostname.as_deref())
+        .unwrap_or("unknown")
+}
+
+/// How long ago, from seconds: "now", "4m", "5h", "3d".
+pub(super) fn age_text(secs: i64) -> String {
+    match secs {
+        ..60 => "now".into(),
+        60..3_600 => format!("{}m", secs / 60),
+        3_600..86_400 => format!("{}h", secs / 3_600),
+        _ => format!("{}d", secs / 86_400),
+    }
+}
+
 pub(super) fn parse_ipv6_from_text(value: &str) -> Option<String> {
     let trimmed = value.trim();
     if let Ok(ip) = trimmed.parse::<IpAddr>()
@@ -63,24 +93,6 @@ pub(super) fn parse_ipv6_from_value(value: &serde_json::Value) -> Option<String>
     }
 }
 
-pub(super) fn fmt_rate_compact(bytes_per_sec: u64) -> String {
-    let bits = bytes_per_sec.saturating_mul(8);
-    let with_decimal = |value: u64, unit: u64, suffix: &str| -> String {
-        let scaled = value.saturating_mul(10) / unit;
-        format!("{}.{}{}", scaled / 10, scaled % 10, suffix)
-    };
-
-    if bits >= 1_000_000_000 {
-        with_decimal(bits, 1_000_000_000, "G")
-    } else if bits >= 1_000_000 {
-        with_decimal(bits, 1_000_000, "M")
-    } else if bits >= 1_000 {
-        with_decimal(bits, 1_000, "K")
-    } else {
-        format!("{bits}b")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,13 +103,6 @@ mod tests {
             parse_ipv6_from_text("wan=fe80::1, backup=2001:db8::2"),
             Some("fe80::1".into())
         );
-    }
-
-    #[test]
-    fn formats_compact_rates() {
-        assert_eq!(fmt_rate_compact(0), "0b");
-        assert_eq!(fmt_rate_compact(125), "1.0K");
-        assert_eq!(fmt_rate_compact(125_000), "1.0M");
     }
 
     #[test]

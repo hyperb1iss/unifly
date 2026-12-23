@@ -4,6 +4,7 @@
 //! focused on the public screen type and the `Component` glue.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -12,17 +13,21 @@ use crossterm::event::{KeyEvent, MouseEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use unifly_api::{Client, Device, HealthSummary, Network};
+use unifly_api::{Client, Device, HealthSummary, MacAddress, Network};
 
 use crate::tui::action::{Access, Action};
 use crate::tui::component::Component;
 use crate::tui::screens::events::feed::Feed;
 use crate::tui::screens::link::Link;
 use crate::tui::widgets::click::{Click, Hint, HitMap};
+mod attention;
+mod experience;
 mod focus;
 mod helpers;
+mod layout;
 mod render;
 mod state;
+mod subsystems;
 #[cfg(test)]
 mod tests;
 
@@ -90,18 +95,24 @@ pub struct DashboardScreen {
     link: Link,
     /// What the controller can reach, once it has said.
     access: Option<Access>,
-    /// Alarms the controller holds unarchived, once they have been read.
-    active_alarms: Option<usize>,
+    /// Whether the controller has sent its devices, even none.
+    devices_loaded: bool,
+    alarms: attention::Alarms,
+    /// The WiFi experience on each access point.
+    experience: HashMap<MacAddress, experience::Experience>,
+    /// What needs attention, as of the last data.
+    attention: attention::Attention,
     /// The panel keyboard focus is on.
     focus: Panel,
-    /// The column focus last sat in on a three-panel row.
-    column: usize,
+    /// Where focus last came from, in cells, so crossing a panel that
+    /// spans several others and coming back returns to the same one.
+    anchor: (u16, u16),
     /// The data-age label as last drawn, to redraw when it changes.
     age_drawn: RefCell<String>,
     /// What the last frame drew where, for clicks.
     hits: RefCell<HitMap<Click>>,
-    /// Which panel each part of the last frame belongs to.
-    panel_hits: RefCell<HitMap<Panel>>,
+    /// The panels the last frame drew, and where.
+    placed: RefCell<Vec<(Panel, Rect)>>,
 }
 
 impl Default for DashboardScreen {
@@ -135,12 +146,15 @@ impl DashboardScreen {
             chart_stalled: false,
             link: Link::default(),
             access: None,
-            active_alarms: None,
+            devices_loaded: false,
+            alarms: attention::Alarms::default(),
+            experience: HashMap::new(),
+            attention: attention::Attention::default(),
             focus: Panel::default(),
-            column: 0,
+            anchor: (0, 0),
             age_drawn: RefCell::default(),
             hits: RefCell::default(),
-            panel_hits: RefCell::default(),
+            placed: RefCell::default(),
         }
     }
 }
@@ -155,7 +169,7 @@ impl Component for DashboardScreen {
     }
 
     fn help(&self) -> Vec<(&'static str, &'static str)> {
-        Self::help_keys()
+        self.help_keys()
     }
 
     fn hints(&self) -> Vec<(u8, Hint)> {

@@ -5,6 +5,7 @@ use crate::tui::action::Action;
 use crate::tui::widgets::hyperchart::axis;
 use unifly_api::DeviceType;
 
+use super::attention::Alarms;
 use super::{
     BANDWIDTH_SCALE_PERCENTILE, BANDWIDTH_SCALE_WINDOW_SAMPLES, BANDWIDTH_TICK_COUNT,
     BandwidthSample, DashboardScreen, LIVE_CHART_SAMPLE_INTERVAL, LIVE_CHART_WINDOW_SAMPLES,
@@ -215,6 +216,26 @@ impl DashboardScreen {
     }
 
     pub(super) fn apply_action(&mut self, action: &Action) -> Option<Action> {
+        let follow_up = self.take(action);
+        if matches!(
+            action,
+            Action::DevicesUpdated(_)
+                | Action::ClientsUpdated(_)
+                | Action::HealthUpdated(_)
+                | Action::AlarmsLoaded(_)
+                | Action::AlarmsFailed(_)
+                | Action::AccessUpdated(_)
+                | Action::Connecting
+                | Action::Connected
+                | Action::Reconnecting { .. }
+                | Action::Disconnected(_)
+        ) {
+            self.review();
+        }
+        follow_up
+    }
+
+    fn take(&mut self, action: &Action) -> Option<Action> {
         match action {
             Action::Tick => {
                 // Sample regardless of focus so the history stays continuous;
@@ -234,6 +255,7 @@ impl DashboardScreen {
             }
             Action::DevicesUpdated(devices) => {
                 self.devices = Arc::clone(devices);
+                self.devices_loaded = true;
                 let now = Instant::now();
                 self.last_data_update = Some(now);
                 self.device_bandwidth = self
@@ -271,9 +293,15 @@ impl DashboardScreen {
             }
             Action::AccessUpdated(access) => self.access = Some(*access),
             Action::AlarmsLoaded(alarms) => {
-                self.active_alarms = Some(alarms.iter().filter(|alarm| !alarm.archived).count());
+                let active = alarms.iter().filter(|alarm| !alarm.archived);
+                self.alarms = Alarms {
+                    active: Some(active.cloned().collect()),
+                    failed: false,
+                };
             }
-            Action::AlarmsFailed(_) => self.active_alarms = None,
+            // What was read before still stands: a failed read clears no
+            // alarm.
+            Action::AlarmsFailed(_) => self.alarms.failed = true,
             Action::Connecting
             | Action::Connected
             | Action::Reconnecting { .. }
@@ -282,7 +310,7 @@ impl DashboardScreen {
                 *self = Self {
                     focused: self.focused,
                     focus: self.focus,
-                    column: self.column,
+                    anchor: self.anchor,
                     ..Self::new()
                 };
             }

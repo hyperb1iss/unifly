@@ -98,7 +98,7 @@ fn panels_name_the_access_they_are_missing() {
         }))
         .expect("access");
 
-    let text = draw(&screen, 150, 40);
+    let text = draw(&screen, 185, 50);
     assert!(text.contains("Networks need the Integration API"), "{text}");
     assert!(text.contains("Events need a controller session"), "{text}");
     assert!(
@@ -120,11 +120,15 @@ fn missing_health_is_not_drawn_as_measured_zeros() {
         .expect("devices");
 
     let text = draw(&screen, 120, 40);
-    // No health at all: the device list still counts the infrastructure,
-    // and no rate is printed as if it had been measured at zero.
-    assert!(text.contains("AP 2 · SW 1"), "{text}");
-    assert!(!text.contains("↑0b"), "{text}");
-    assert!(!text.contains("Total"), "{text}");
+    // No health at all: no subsystem is given a state or a rate, and the
+    // device list still counts what is online.
+    assert!(text.contains("No health reported yet"), "{text}");
+    assert!(text.contains("4 of 4 online"), "{text}");
+    for claim in ["LAN", "VPN", "bps "] {
+        let health = text.lines().filter(|row| row.contains(claim));
+        let claimed = health.filter(|row| !row.contains("WAN Traffic")).count();
+        assert_eq!(claimed, 0, "{claim:?} is claimed:\n{text}");
+    }
 
     // Health that reports a rate for one link draws that link alone.
     screen
@@ -137,11 +141,51 @@ fn missing_health_is_not_drawn_as_measured_zeros() {
         ])))
         .expect("health");
     let text = draw(&screen, 120, 40);
-    assert!(text.contains("Total ↑1.0M  ↓2.0M"), "{text}");
-    assert!(text.contains("AP 7 · SW 1"), "health counts win: {text}");
+    let row = |label: &str| {
+        let label = format!("\u{2502} {label} ");
+        let row = text.lines().find_map(|row| row.split_once(&label));
+        row.map(|(_, rest)| rest.split('\u{2502}').next().unwrap_or(rest).trim())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert!(row("Internet").ends_with("3.0 Mbps"), "{text}");
+    assert_eq!(
+        row("WiFi    "),
+        "\u{25CF} 7 APs",
+        "health counts win:\n{text}"
+    );
+    assert_eq!(row("LAN     "), "\u{25CF} unknown", "{text}");
+}
+
+#[test]
+fn the_client_total_is_the_sum_of_its_parts() {
+    use unifly_api::ClientType;
+
+    let mut screen = connected();
+    let kinds = [
+        ClientType::Wireless,
+        ClientType::Wireless,
+        ClientType::Wired,
+        ClientType::Vpn,
+        ClientType::Teleport,
+        ClientType::Unknown,
+    ];
+    let clients = kinds.into_iter().enumerate().map(|(index, kind)| {
+        let mac = format!("00:00:00:00:10:{index:02}");
+        let mut client = Arc::unwrap_or_clone(client(&format!("c{index}"), &mac, 0));
+        client.client_type = kind;
+        Arc::new(client)
+    });
+    for action in [
+        Action::DevicesUpdated(Arc::new(vec![device("gw", "00:00:00:00:00:01", "Gateway")])),
+        Action::ClientsUpdated(Arc::new(clients.collect())),
+    ] {
+        screen.update(&action).expect("update");
+    }
+    let text = draw(&screen, 185, 50);
     assert!(
-        !text.contains(" LAN  "),
-        "no bar for an unreported link: {text}"
+        text.contains("6 total, 2 WiFi, 1 wired, 2 VPN, 1 other"),
+        "{text}"
     );
 }
 
@@ -279,12 +323,11 @@ fn the_gateway_panel_shows_the_last_speed_test_from_site_health() {
 
     let wide = draw(&screen, 160, 40);
     assert!(
-        wide.contains("Speed   \u{2193} 913 Mbps  \u{2191} 41 Mbps"),
+        wide.contains("Speed   \u{2193} 913 Mbps  \u{2191} 41 Mbps  9 ms  2h ago"),
         "{wide}"
     );
-    assert!(wide.contains("2h ago"), "{wide}");
-    // The narrow panel keeps both rates.
-    let narrow = draw(&screen, 80, 24);
+    // A narrow panel keeps both rates.
+    let narrow = draw(&screen, 66, 30);
     assert!(narrow.contains("\u{2193}913M \u{2191}41M"), "{narrow}");
 }
 
@@ -338,13 +381,13 @@ fn the_ap_table_writes_every_channel_whole_and_one_way() {
     assert!(wide.contains("2G:1 5G:36 6G:37"), "{wide}");
 
     // Narrower, every row drops to bare channels together.
-    let medium = draw(&screen, 120, 40);
+    let medium = draw(&screen, 80, 40);
     assert!(medium.contains("11/132/197"), "{medium}");
     assert!(medium.contains("1/36/37"), "{medium}");
     assert!(!medium.contains("2G:"), "one form per column: {medium}");
 
     // Too narrow for the widest row, the column goes rather than clipping.
-    let narrow = draw(&screen, 80, 40);
+    let narrow = draw(&screen, 60, 40);
     assert!(!narrow.contains("Chan"), "{narrow}");
     assert!(!narrow.contains("11/1"), "{narrow}");
 }
@@ -375,7 +418,7 @@ fn top_clients_keep_a_gap_before_their_bars_and_rank_only_measured_ones() {
 }
 
 #[test]
-fn a_short_terminal_still_shows_the_isp_latency_and_link_rates() {
+fn a_short_terminal_still_shows_the_isp_and_every_subsystem() {
     let mut screen = connected();
     screen
         .update(&Action::DevicesUpdated(Arc::new(vec![
@@ -412,17 +455,15 @@ fn a_short_terminal_still_shows_the_isp_latency_and_link_rates() {
     let text = draw(&screen, 80, 22);
     for expected in [
         "ISP     Tidewater Fiber",
-        "Latency 11ms",
-        "DNS     192.0.2.53",
-        "WLAN",
-        "10.0M",
+        "Internet \u{25CF} 11 ms latency",
+        "WiFi     \u{25CF} 1 AP",
+        "10.0 Mbps",
+        // Trouble the report gives no reason for is still trouble.
+        "LAN      \u{25CF} warning",
+        "VPN      \u{25CF} unknown",
         "client-02 connected",
     ] {
         assert!(text.contains(expected), "missing {expected:?}:\n{text}");
-    }
-    // Every subsystem's state is on screen, none cut at the panel edge.
-    for subsystem in ["WAN ●", "WWW ●", "WLAN ●", "LAN ●", "VPN ●"] {
-        assert!(text.contains(subsystem), "missing {subsystem:?}:\n{text}");
     }
 }
 
@@ -475,34 +516,6 @@ fn a_key_storm_on_a_tiny_terminal_draws_without_panicking() {
     }
 }
 
-#[test]
-fn the_title_counts_unarchived_alarms() {
-    let alarm = |id: &str, archived: bool| -> unifly_api::model::Alarm {
-        serde_json::from_value(json!({
-            "id": id, "timestamp": "2026-10-12T08:00:00Z", "category": "Device",
-            "severity": "Error", "message": "ap-dock lost contact",
-            "archived": archived, "device_mac": null, "site_id": null
-        }))
-        .expect("alarm fixture")
-    };
-    let mut screen = connected();
-    assert!(!draw(&screen, 120, 40).contains("alarm"));
-
-    screen
-        .update(&Action::AlarmsLoaded(Arc::new(vec![
-            alarm("a", false),
-            alarm("b", false),
-            alarm("c", true),
-        ])))
-        .expect("alarms");
-    assert!(draw(&screen, 120, 40).contains("\u{26A0} 2 alarms"));
-
-    screen
-        .update(&Action::AlarmsLoaded(Arc::new(vec![alarm("c", true)])))
-        .expect("alarms");
-    assert!(!draw(&screen, 120, 40).contains("\u{26A0}"));
-}
-
 /// A network on `vlan` with a /24 subnet, with or without IPv6.
 fn network(name: &str, vlan: u16, ipv6: bool) -> Arc<unifly_api::Network> {
     let mut network = Arc::unwrap_or_clone(crate::tui::screens::devices::fixtures::network(
@@ -541,7 +554,7 @@ fn networks_panel(screen: &DashboardScreen, width: u16, height: u16) -> Vec<Stri
     rows[top + 1..]
         .iter()
         .map_while(|row| {
-            let row = row.strip_prefix("\u{2502}\u{2502}")?;
+            let row = row.strip_prefix('\u{2502}')?;
             Some(row.split('\u{2502}').next().unwrap_or(row).to_owned())
         })
         .collect()
@@ -550,7 +563,7 @@ fn networks_panel(screen: &DashboardScreen, width: u16, height: u16) -> Vec<Stri
 #[test]
 fn a_network_is_one_headed_line_and_its_ipv6_is_only_a_mark() {
     let screen = with_networks();
-    let panel = networks_panel(&screen, 103, 40);
+    let panel = networks_panel(&screen, 80, 60);
 
     assert_eq!(panel[0].trim_end(), " Name  VLAN Subnet  Clients v6");
     assert_eq!(panel[1].trim_end(), " Mgmt     1 10.40.1.0/24  0 on");
@@ -565,9 +578,9 @@ fn a_network_is_one_headed_line_and_its_ipv6_is_only_a_mark() {
 #[test]
 fn a_narrow_networks_panel_drops_columns_whole() {
     let screen = with_networks();
-    let headers: Vec<String> = [96, 84, 80, 72]
+    let headers: Vec<String> = [60, 54, 48, 42]
         .into_iter()
-        .map(|width| networks_panel(&screen, width, 40)[0].trim_end().to_owned())
+        .map(|width| networks_panel(&screen, width, 60)[0].trim_end().to_owned())
         .collect();
     assert_eq!(
         headers,
@@ -579,8 +592,8 @@ fn a_narrow_networks_panel_drops_columns_whole() {
         ]
     );
     // Whatever is dropped, what is left is drawn whole.
-    for width in [72, 80, 103, 140] {
-        let panel = networks_panel(&screen, width, 40);
+    for width in [42, 54, 66, 80, 109] {
+        let panel = networks_panel(&screen, width, 60);
         let text = panel.join("\n");
         assert!(text.contains("Cameras"), "{width}:\n{text}");
         assert!(!text.contains('\u{2026}'), "{width}:\n{text}");
@@ -588,21 +601,4 @@ fn a_narrow_networks_panel_drops_columns_whole() {
             assert!(text.contains("10.40.50.0/24"), "{width}:\n{text}");
         }
     }
-}
-
-#[test]
-fn the_lists_take_the_rows_the_status_panels_do_not_fill() {
-    let screen = connected();
-    let rows = render_lines(103, 40, |frame, area| screen.render(frame, area));
-    let top = |title: &str| {
-        rows.iter()
-            .position(|row| row.contains(title))
-            .expect("the panel is drawn")
-    };
-    assert_eq!(
-        top("Networks") - top("Gateway"),
-        10,
-        "eight lines and a frame"
-    );
-    assert!(top("Recent Events") - top("Networks") > 10);
 }

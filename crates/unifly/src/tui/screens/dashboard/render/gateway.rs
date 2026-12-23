@@ -2,14 +2,16 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use unifly_api::Device;
+
 use crate::tui::screens::events::render::clip;
 use crate::tui::theme;
 use crate::tui::widgets::bytes_fmt;
 
 use super::super::DashboardScreen;
 use super::super::focus::Panel;
-use super::super::helpers::{parse_ipv6_from_text, parse_ipv6_from_value};
-use super::muted_line;
+use super::super::helpers::{age_text, parse_ipv6_from_text, parse_ipv6_from_value};
+use super::{field_label, muted_line};
 
 impl DashboardScreen {
     /// Gateway panel - WAN connection details with IPv6.
@@ -71,8 +73,6 @@ impl DashboardScreen {
 
         let gw_version =
             wan_health.and_then(|h| h.extra.get("gw_version").and_then(|v| v.as_str()));
-        let latency = www_health.and_then(|h| h.latency);
-        let uptime = gateway.and_then(|g| g.stats.uptime_secs);
         let wan_ip = gateway
             .and_then(|g| g.ip)
             .map(|ip| ip.to_string())
@@ -84,7 +84,16 @@ impl DashboardScreen {
         if let Some(gw) = gateway {
             let model = gw.model.as_deref().unwrap_or("Gateway");
             let fw = gw_version.or(gw.firmware_version.as_deref()).unwrap_or("─");
+            let up = gw.stats.uptime_secs.map_or_else(String::new, |secs| {
+                format!("up {}", bytes_fmt::fmt_uptime(secs))
+            });
             let header = clip(&format!("{model} ({fw})"), w.saturating_sub(4));
+            let used = 3 + Span::raw(header.as_str()).width();
+            let up = if used + 2 + up.len() < w {
+                format!("{up:>pad$}", pad = w - used - 1)
+            } else {
+                String::new()
+            };
             lines.push(Line::from(vec![
                 Span::styled(" ◈ ", Style::default().fg(theme::accent_primary())),
                 Span::styled(
@@ -93,14 +102,18 @@ impl DashboardScreen {
                         .fg(theme::accent_secondary())
                         .add_modifier(Modifier::BOLD),
                 ),
+                styled(up, theme::text_muted()),
             ]));
         } else {
             lines.push(muted_line(self.empty_text("No UniFi gateway on this site")));
         }
 
-        let room = w.saturating_sub(LABEL_COLUMN);
+        let room = w.saturating_sub(LABEL_COLUMN + 1);
         let kv = |label: &str, value: &str, color: ratatui::style::Color| -> Line<'static> {
-            Line::from(vec![field_label(label), styled(clip(value, room), color)])
+            Line::from(vec![
+                field_label(label, LABEL_COLUMN),
+                styled(clip(value, room), color),
+            ])
         };
 
         lines.push(kv(
@@ -111,14 +124,9 @@ impl DashboardScreen {
         if let Some(isp) = isp_name {
             lines.push(kv("ISP", isp, theme::text_secondary()));
         }
-        let lat_str = latency.map_or_else(|| "─".into(), |l| format!("{l:.0}ms"));
-        let up_str = uptime.map_or_else(|| "─".into(), bytes_fmt::fmt_uptime);
-        lines.push(Line::from(vec![
-            field_label("Latency"),
-            styled(lat_str, theme::accent_secondary()),
-            styled("   Up ".to_owned(), theme::text_secondary()),
-            styled(up_str, theme::accent_secondary()),
-        ]));
+        if let Some(gateway) = gateway {
+            lines.push(usage_line(gateway, w));
+        }
         let speed = [www_health, wan_health]
             .into_iter()
             .flatten()
@@ -126,7 +134,7 @@ impl DashboardScreen {
         if let Some(speed) = speed {
             let text = speed.fitted(jiff::Timestamp::now().as_second(), room);
             lines.push(Line::from(vec![
-                field_label("Speed"),
+                field_label("Speed", LABEL_COLUMN),
                 styled(text, theme::accent_secondary()),
             ]));
         }
@@ -148,13 +156,39 @@ impl DashboardScreen {
 }
 
 /// Columns a field's label takes: a margin, the longest label, and a gap.
-const LABEL_COLUMN: usize = 1 + "Latency".len() + 1;
+const LABEL_COLUMN: usize = 1 + "Gateway".len() + 1;
 
-fn field_label(label: &str) -> Span<'static> {
-    Span::styled(
-        format!(" {label:<width$}", width = LABEL_COLUMN - 1),
-        Style::default().fg(theme::text_secondary()),
-    )
+/// The gateway's CPU and memory use on one line, a bar each. A figure the
+/// controller does not report is a dash, not an empty bar.
+fn usage_line(gateway: &Device, width: usize) -> Line<'static> {
+    /// `" 100%"`
+    const PCT: usize = 5;
+    let between = "  Memory ";
+    let room = width.saturating_sub(LABEL_COLUMN + between.len() + 2 * PCT + 1);
+    let bar_width = u16::try_from((room / 2).clamp(3, 14)).unwrap_or(3);
+    let usage = |pct: Option<f64>| {
+        let Some(pct) = pct else {
+            return vec![styled("─".to_owned(), theme::text_muted())];
+        };
+        let color = if pct >= 90.0 {
+            theme::error()
+        } else if pct >= 70.0 {
+            theme::warning()
+        } else {
+            theme::accent_secondary()
+        };
+        let (filled, empty) = bytes_fmt::fmt_pct_bar(pct, bar_width);
+        vec![
+            styled(filled, color),
+            styled(empty, theme::bg_highlight()),
+            styled(format!(" {pct:>3.0}%"), theme::text_secondary()),
+        ]
+    };
+    let mut spans = vec![field_label("CPU", LABEL_COLUMN)];
+    spans.extend(usage(gateway.stats.cpu_utilization_pct));
+    spans.push(styled(between.to_owned(), theme::text_muted()));
+    spans.extend(usage(gateway.stats.memory_utilization_pct));
+    Line::from(spans)
 }
 
 fn styled(text: String, color: ratatui::style::Color) -> Span<'static> {
@@ -269,16 +303,6 @@ fn short_rate(mbps: f64) -> String {
         format!("{:.1}G", mbps / 1000.0)
     } else {
         format!("{mbps:.0}M")
-    }
-}
-
-/// How long ago, from seconds: "now", "4m", "5h", "3d".
-fn age_text(secs: i64) -> String {
-    match secs {
-        ..60 => "now".into(),
-        60..3_600 => format!("{}m", secs / 60),
-        3_600..86_400 => format!("{}h", secs / 3_600),
-        _ => format!("{}d", secs / 86_400),
     }
 }
 

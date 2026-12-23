@@ -1,5 +1,7 @@
+use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
 
 use crate::tui::theme;
 use crate::tui::widgets::bytes_fmt;
@@ -14,6 +16,10 @@ use super::super::{
     BANDWIDTH_GUTTER_WIDTH, BANDWIDTH_LABEL_WIDTH, BANDWIDTH_TICK_COUNT,
     LIVE_CHART_SAMPLE_INTERVAL, LIVE_CHART_WINDOW_SAMPLES, MIN_BANDWIDTH_SCALE,
 };
+
+/// Columns the age takes on the border besides its own: a gap on each side
+/// of it, the corners, and a stretch of border that keeps it off the title.
+const AGE_MARGIN: usize = 5;
 
 impl DashboardScreen {
     /// Hero panel: WAN traffic chart with Octant-rendered area fill and line
@@ -30,7 +36,7 @@ impl DashboardScreen {
         area: ratatui::layout::Rect,
     ) {
         let now = std::time::Instant::now();
-        let dim = Style::default().fg(theme::border_unfocused());
+        let dim = Style::default().fg(theme::text_muted());
         let mut title = vec![
             self.panel_title(Panel::Traffic, "WAN Traffic"),
             Span::styled("── ", dim),
@@ -54,14 +60,18 @@ impl DashboardScreen {
             )),
             (None, None) => title.push(Span::styled("TX ─  RX ─", dim)),
         }
-        title.push(Span::styled(
-            format!(
-                "  Peak {} ",
-                bytes_fmt::fmt_rate(self.peak_rx.max(self.peak_tx))
-            ),
-            dim,
-        ));
+        let peak = bytes_fmt::fmt_rate(self.peak_rx.max(self.peak_tx));
+        let peak = Span::styled(format!("  Peak {peak}"), dim);
+        // The age outranks the peak where the border has room for one.
+        let used: usize = title.iter().map(Span::width).sum();
+        let age = Span::raw(self.age_drawn.borrow().as_str()).width() + AGE_MARGIN;
+        let width = usize::from(area.width);
+        if used + age > width || used + 1 + peak.width() + age <= width {
+            title.push(peak);
+        }
+        title.push(Span::raw(" "));
         let title = Line::from(title);
+        let title_width = title.width();
 
         let window_span = LIVE_CHART_WINDOW_SAMPLES.saturating_sub(1) as f64;
         let x_max = self.chart_x_max(now);
@@ -110,6 +120,25 @@ impl DashboardScreen {
             .empty_message(self.traffic_empty_text());
 
         frame.render_widget(chart, area);
+        self.render_data_age(frame, area, title_width);
+    }
+
+    /// How old the data on the whole screen is, at the right end of the
+    /// top border, where the title leaves room for it.
+    fn render_data_age(&self, frame: &mut ratatui::Frame, area: Rect, title_width: usize) {
+        let age = self.age_drawn.borrow();
+        if age.is_empty() {
+            return;
+        }
+        let label = format!(" {age} ");
+        let width = Span::raw(label.as_str()).width();
+        if title_width + width + AGE_MARGIN - 2 > usize::from(area.width) {
+            return;
+        }
+        let width = u16::try_from(width).unwrap_or(area.width);
+        let at = Rect::new(area.right() - 1 - width, area.y, width, 1);
+        let style = Style::default().fg(theme::text_muted());
+        frame.render_widget(Paragraph::new(Span::styled(label, style)), at);
     }
 
     /// What the chart says with no samples: that the controller is not
