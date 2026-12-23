@@ -9,15 +9,15 @@ mod index;
 mod render;
 mod score;
 
-use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::VecDeque;
 
 use color_eyre::eyre::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+pub(super) use self::index::Inventory;
+pub use self::index::Target;
 use self::index::{Command, Entry};
-pub(super) use self::index::{Inventory, Target};
 use self::score::Query;
 use super::App;
 use super::focus::Overlay;
@@ -51,8 +51,10 @@ pub(super) struct Palette {
     /// The selected row, which is always an entry while there is one.
     cursor: usize,
     /// What the last frame showed: its first row, and how many fit.
-    offset: Cell<usize>,
-    page: Cell<usize>,
+    offset: usize,
+    page: usize,
+    /// The entry the last frame showed as selected.
+    pub(super) shown: Option<Target>,
 }
 
 impl Palette {
@@ -102,7 +104,7 @@ impl Palette {
                 .map(|(_, index)| Row::Entry(index))
                 .collect()
         };
-        self.offset.set(0);
+        self.offset = 0;
         self.cursor = 0;
         self.settle(1);
     }
@@ -197,7 +199,7 @@ impl Palette {
     /// Apply a key that moves the cursor or edits the query.
     fn handle_key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers == KeyModifiers::CONTROL;
-        let page = isize::try_from(self.page.get().max(2) - 1).unwrap_or(1);
+        let page = isize::try_from(self.page.max(2) - 1).unwrap_or(1);
         match key.code {
             KeyCode::Down => self.step(1),
             KeyCode::Up => self.step(-1),
@@ -245,41 +247,40 @@ impl App {
         self.recent_jumps.clear();
     }
 
-    pub(super) fn handle_palette_key(&mut self, key: KeyEvent) -> Result<()> {
+    pub(super) fn handle_palette_key(&mut self, key: KeyEvent) -> Option<Action> {
         let Some(Overlay::Palette(palette)) = &mut self.overlay else {
-            return Ok(());
+            return None;
         };
         match key.code {
             KeyCode::Esc => self.overlay = None,
             // The key that opened it closes it.
             KeyCode::Char('k') if key.modifiers == KeyModifiers::CONTROL => self.overlay = None,
+            // An update can move the cursor onto another entry, which
+            // Enter opens only once it is on screen as the selected one.
             KeyCode::Enter => {
-                let row = palette.cursor;
-                self.choose_from_palette(row)?;
+                let target = palette.selected().map(|entry| entry.target.clone());
+                return target
+                    .filter(|target| palette.shown.as_ref() == Some(target))
+                    .map(Action::JumpTo);
             }
             _ => palette.handle_key(key),
         }
-        Ok(())
+        None
     }
 
-    /// Close the palette and go to the entry on `row` of its list.
-    pub(super) fn choose_from_palette(&mut self, row: usize) -> Result<()> {
-        let Some(Overlay::Palette(palette)) = &self.overlay else {
-            return Ok(());
-        };
-        let Some(entry) = palette.rows.get(row).and_then(|row| palette.entry_on(*row)) else {
-            return Ok(());
-        };
-        let target = entry.target.clone();
-        self.overlay = None;
+    /// Close the palette and go to an entry it listed.
+    pub(super) fn choose(&mut self, target: &Target) -> Result<()> {
+        if matches!(self.overlay, Some(Overlay::Palette(_))) {
+            self.overlay = None;
+        }
         // A command is a key away already; what is worth offering again is
         // a place.
         if !matches!(target, Target::Command(_) | Target::Screen(_)) {
-            self.recent_jumps.retain(|held| *held != target);
+            self.recent_jumps.retain(|held| held != target);
             self.recent_jumps.push_front(target.clone());
             self.recent_jumps.truncate(RECENT);
         }
-        self.jump_to(target)
+        self.jump_to(target.clone())
     }
 
     fn jump_to(&mut self, target: Target) -> Result<()> {

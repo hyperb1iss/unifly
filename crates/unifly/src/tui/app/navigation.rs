@@ -90,10 +90,7 @@ impl App {
         match &self.overlay {
             Some(Overlay::Confirm(_)) => return Ok(self.handle_confirm_key(key, held)),
             Some(Overlay::Prompt(_)) => return Ok(self.handle_prompt_key(key)),
-            Some(Overlay::Palette(_)) => {
-                self.handle_palette_key(key)?;
-                return Ok(None);
-            }
+            Some(Overlay::Palette(_)) => return Ok(self.handle_palette_key(key)),
             Some(Overlay::Theme(_)) => {
                 self.handle_theme_picker_key(key);
                 return Ok(None);
@@ -199,12 +196,7 @@ impl App {
             return match target {
                 Click::Key(key) => self.route_key(key, false),
                 Click::Action(action) => Ok(Some(action)),
-                // The palette's rows are the only ones the App draws.
-                Click::Row(row) => {
-                    self.choose_from_palette(row)?;
-                    Ok(None)
-                }
-                Click::Tab(_) | Click::Absorb => Ok(None),
+                Click::Tab(_) | Click::Row(_) | Click::Absorb => Ok(None),
             };
         }
 
@@ -340,8 +332,8 @@ impl App {
             KeyCode::Char('n') => Some(Action::ToggleNotices),
             KeyCode::Char('/') => Some(Action::OpenSearch),
             KeyCode::Char(',') => Some(Action::OpenSettings),
-            KeyCode::Char('y') => Some(Action::CopySelection(0)),
-            KeyCode::Char('Y') => Some(Action::CopySelection(1)),
+            KeyCode::Char('y') => Some(self.copy_key(0)),
+            KeyCode::Char('Y') => Some(self.copy_key(1)),
             KeyCode::Char(c @ '1'..='9') => {
                 #[allow(clippy::cast_possible_truncation, clippy::as_conversions)]
                 let n = c.to_digit(10).unwrap_or(0) as u8;

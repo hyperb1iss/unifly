@@ -59,7 +59,8 @@ impl App {
             }
             Action::DiagnoseClient(mac) => self.diagnose_client(mac),
             Action::TogglePalette => self.toggle_palette(),
-            Action::CopySelection(index) => self.copy_selection(*index),
+            Action::Copy(value) => self.copy(value),
+            Action::JumpTo(target) => self.choose(target)?,
             Action::OpenThemePicker => self.open_theme_picker(),
             Action::ToggleHelp => self.toggle(Overlay::Help),
             Action::ToggleNotices => self.toggle(Overlay::Notices),

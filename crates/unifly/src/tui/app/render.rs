@@ -345,8 +345,11 @@ impl App {
                 .map(|screen| screen.hints())
                 .unwrap_or_default()
         };
-        if !self.active_screen_captures_input() && !self.copyable().is_empty() {
-            offered.push((u8::MAX, Hint::action("y", "copy", Action::CopySelection(0))));
+        // The button copies what was selected when it was drawn.
+        if !self.active_screen_captures_input()
+            && let Some(first) = self.copyable().into_iter().next()
+        {
+            offered.push((u8::MAX, Hint::action("y", "copy", Action::Copy(first))));
         }
         let donate = self.show_donate && area.width >= DONATE_FROM;
         let (global_x, left_room, hint_room) = place(donate);

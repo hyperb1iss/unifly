@@ -3,10 +3,11 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::*;
+use crate::tui::app::Target;
 use crate::tui::screens::devices::fixtures;
 use crate::tui::table::render_lines;
 use crate::tui::widgets::click::click_label;
-use crossterm::event::KeyModifiers;
+use crossterm::event::{KeyModifiers, MouseEvent};
 
 fn frame(app: &mut App, width: u16, height: u16) -> Vec<String> {
     render_lines(width, height, |frame, _| app.render(frame))
@@ -254,4 +255,89 @@ fn a_paste_does_not_reach_the_search_behind_the_help() {
     press(&mut app, KeyCode::F(1));
     assert!(app.handle_paste("lamp").is_none());
     assert_eq!(app.search_input.text(), "");
+}
+
+/// The list under the pointer or the cursor moves with every update, and
+/// only the frame on screen says what is being chosen.
+#[test]
+fn the_palette_opens_the_entry_that_was_drawn() {
+    let wanted = Target::Client("client-7".into());
+    let listing = || {
+        let mut app = clients_app();
+        app.process_action(&Action::TogglePalette).expect("open");
+        app.handle_paste("10.40.20");
+        app
+    };
+    let grow = |app: &mut App| {
+        app.process_action(&Action::ClientsUpdated(Arc::new(vec![
+            fixtures::client(6, "aaa-first", &json!({})),
+            fixtures::client(7, "printer-ops", &json!({})),
+        ])))
+        .expect("update");
+    };
+
+    let mut app = listing();
+    let rows = frame(&mut app, 100, 30);
+    let tap = click_label(&rows, "› 10.40.20", "10.40.20");
+    let row = rows
+        .iter()
+        .position(|row| row.contains("▸ printer-ops"))
+        .expect("the first match");
+    grow(&mut app);
+    let tap = MouseEvent {
+        row: u16::try_from(row).expect("row"),
+        ..tap
+    };
+    let action = app.handle_mouse_event(tap).expect("tap");
+    assert!(
+        matches!(&action, Some(Action::JumpTo(target)) if *target == wanted),
+        "{action:?}"
+    );
+
+    // Enter takes what the frame shows as selected, and nothing before
+    // there is one.
+    let mut app = listing();
+    assert!(key(&mut app, KeyCode::Enter).is_none());
+    frame(&mut app, 100, 30);
+    app.process_action(&Action::ClientsUpdated(Arc::new(vec![fixtures::client(
+        8,
+        "studio-lamp",
+        &json!({}),
+    )])))
+    .expect("the selected client leaves");
+    assert!(key(&mut app, KeyCode::Enter).is_none());
+    frame(&mut app, 100, 30);
+    let action = key(&mut app, KeyCode::Enter);
+    assert!(
+        matches!(&action, Some(Action::JumpTo(Target::Client(id))) if *id == "client-8".into()),
+        "{action:?}"
+    );
+}
+
+#[test]
+fn a_copy_takes_what_was_selected_when_it_was_asked_for() {
+    let replace = |app: &mut App| {
+        app.process_action(&Action::ClientsUpdated(Arc::new(vec![fixtures::client(
+            9,
+            "other",
+            &json!({}),
+        )])))
+        .expect("update");
+    };
+
+    let mut app = clients_app();
+    frame(&mut app, 120, 30);
+    let copy = key(&mut app, KeyCode::Char('y')).expect("an action");
+    replace(&mut app);
+    app.process_action(&copy).expect("copy");
+    assert_eq!(app.clipboard.as_deref(), Some("10.40.20.7"));
+
+    // The button in the status bar is about the frame it is on.
+    let mut app = clients_app();
+    let rows = frame(&mut app, 160, 30);
+    replace(&mut app);
+    let tap = click_label(&rows, "y copy", "copy");
+    let copy = app.handle_mouse_event(tap).expect("tap").expect("a copy");
+    app.process_action(&copy).expect("copy");
+    assert_eq!(app.clipboard.as_deref(), Some("10.40.20.7"));
 }

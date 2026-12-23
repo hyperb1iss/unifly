@@ -21,7 +21,7 @@ use crate::tui::screens::networks::{dns_record_answer, dns_record_name, vpn_list
 
 /// Something the App itself does, on every screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::tui::app) enum Command {
+pub enum Command {
     Refresh,
     Notifications,
     Settings,
@@ -59,7 +59,7 @@ impl Command {
 
 /// Where an entry leads.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::tui::app) enum Target {
+pub enum Target {
     Screen(ScreenId),
     NetworksTab(NetworksSubTab),
     FirewallTab(FirewallSubTab),

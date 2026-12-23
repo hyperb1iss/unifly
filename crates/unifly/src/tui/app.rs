@@ -22,6 +22,8 @@ mod setup;
 mod stats;
 mod wifi;
 
+pub use self::palette::Target;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;

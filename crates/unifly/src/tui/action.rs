@@ -14,6 +14,8 @@ use unifly_api::{
     Event, EventHistoryQuery, Network, UpdateNetworkRequest, VpnInventory,
 };
 
+use crate::tui::app::Target;
+use crate::tui::copy::Copyable;
 use crate::tui::screen::ScreenId;
 
 /// Client type filter for the clients screen.
@@ -495,8 +497,11 @@ pub enum Action {
     /// Select this row of a Firewall sub-tab, with its detail open.
     ShowFirewallRule(FirewallSubTab, EntityId),
 
-    /// Copy what the selection offers: its first value, or the one after.
-    CopySelection(usize),
+    /// Copy this. It carries the value and not where it was selected,
+    /// because an update can move the selection before it is handled.
+    Copy(Copyable),
+    /// Go to an entry of the jump palette.
+    JumpTo(Target),
 
     // ── Data Events (from unifly-core streams) ─────────────────────
     DevicesUpdated(Arc<Vec<Arc<Device>>>),
