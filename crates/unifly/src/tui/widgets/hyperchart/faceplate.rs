@@ -101,11 +101,7 @@ fn glyph_line(
             spans.push(Span::raw("    "));
             continue;
         };
-        let body = if is_uplink(port) {
-            "⇅"
-        } else {
-            port_glyph(port)
-        };
+        let body = port_glyph(port);
         let shell = if odd {
             format!("▟{body}▙")
         } else {
@@ -133,6 +129,7 @@ fn is_uplink(port: &Port) -> bool {
 
 fn port_glyph(port: &Port) -> &'static str {
     match port.state {
+        PortState::Up if is_uplink(port) => "⇅",
         PortState::Up if port.speed_mbps.unwrap_or_default() >= 1_000 => "█",
         PortState::Up if port.speed_mbps.unwrap_or_default() >= 100 => "▓",
         PortState::Up => "▒",
@@ -182,6 +179,19 @@ mod tests {
         assert_eq!(port_glyph(&port(1, PortState::Up, Some(1_000))), "█");
         assert_eq!(port_glyph(&port(2, PortState::Up, Some(100))), "▓");
         assert_eq!(port_glyph(&port(3, PortState::Down, None)), "░");
+    }
+
+    #[test]
+    fn an_uplink_shows_its_arrows_only_while_it_is_up() {
+        let glyph = |state| {
+            port_glyph(&Port {
+                connector: Some(PortConnector::SfpPlus),
+                ..port(1, state, None)
+            })
+        };
+        assert_eq!(glyph(PortState::Up), "⇅");
+        assert_eq!(glyph(PortState::Down), "░");
+        assert_eq!(glyph(PortState::Unknown), "·");
     }
 
     #[test]

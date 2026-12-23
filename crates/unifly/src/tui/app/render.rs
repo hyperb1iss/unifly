@@ -342,7 +342,7 @@ impl App {
         );
         let global_width = u16::try_from(global.width()).unwrap_or(u16::MAX);
         let indicator_width = u16::try_from(connection_indicator.width()).unwrap_or(u16::MAX);
-        let divider = Span::styled(" \u{2502} ", theme::key_hint());
+        let divider = Span::styled(" \u{2502} ", Style::default().fg(theme::border_unfocused()));
         let divider_width = u16::try_from(divider.width()).unwrap_or(u16::MAX);
         // Where the right group lands and what that leaves the screen's
         // actions, with or without the sponsor button in the corner.
