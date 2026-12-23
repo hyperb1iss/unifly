@@ -2,10 +2,10 @@ use std::cell::{Cell, RefCell};
 
 use ratatui::layout::Rect;
 
-use super::TopologyScreen;
 use super::face::Level;
 use super::layout::{self, Map, lay_out};
-use super::site::{Found, Site};
+use super::site::Site;
+use super::{ClientList, TopologyScreen};
 use crate::tui::action::Action;
 use crate::tui::screens::link::Link;
 
@@ -62,8 +62,9 @@ impl TopologyScreen {
             level: None,
             scroll: (0, 0),
             selected: None,
-            clients_open: false,
+            clients: ClientList::Closed,
             query: String::new(),
+            found: None,
             link: Link::default(),
             area: Cell::new(Rect::new(0, 0, 80, 20)),
             hits: RefCell::default(),
@@ -142,11 +143,9 @@ impl TopologyScreen {
         self.show_selected();
     }
 
-    /// Whether the panel lists the selected device's clients: on request,
-    /// or to show the client a search found on it.
+    /// Whether the panel lists the selected device's clients.
     pub(super) fn lists_clients(&self) -> bool {
-        self.selected.is_some()
-            && (self.clients_open || self.found().is_some_and(|found| found.by_client))
+        self.selected.is_some() && self.clients != ClientList::Closed
     }
 
     /// The search in the form matches are made in.
@@ -155,14 +154,27 @@ impl TopologyScreen {
         (!query.is_empty()).then_some(query)
     }
 
-    /// What the search finds, while there is one.
-    pub(super) fn found(&self) -> Option<Found> {
-        self.needle().map(|query| self.site.find(&query))
+    /// Look for the query on the site as it is now.
+    fn search(&mut self) {
+        self.found = self.needle().map(|query| self.site.find(&query));
+    }
+
+    /// Search for `query`, opening the client list to show a client it
+    /// finds and closing it again once there is none to show.
+    fn search_for(&mut self, query: &str) {
+        query.clone_into(&mut self.query);
+        self.search();
+        let shows_client = self.found.as_ref().is_some_and(|found| found.by_client);
+        self.clients = match self.clients {
+            ClientList::Open => ClientList::Open,
+            _ if shows_client => ClientList::ForSearch,
+            _ => ClientList::Closed,
+        };
     }
 
     /// Put the cursor on the first device found, unless it is on one.
     fn select_match(&mut self) {
-        let Some(found) = self.found() else {
+        let Some(found) = &self.found else {
             return;
         };
         if self
@@ -191,16 +203,20 @@ impl TopologyScreen {
         match action {
             Action::DevicesUpdated(devices) => {
                 self.site.set_devices(devices);
+                self.search();
                 if self.selected_index().is_none() {
                     self.selected = None;
                 }
             }
-            Action::ClientsUpdated(clients) => self.site.set_clients(clients),
+            Action::ClientsUpdated(clients) => {
+                self.site.set_clients(clients);
+                self.search();
+            }
             Action::SearchInput(query) => {
-                self.query.clone_from(query);
+                self.search_for(query);
                 self.select_match();
             }
-            Action::CloseSearch => self.query.clear(),
+            Action::CloseSearch => self.search_for(""),
             Action::Connecting
             | Action::Connected
             | Action::Reconnecting { .. }

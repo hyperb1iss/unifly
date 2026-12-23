@@ -4,7 +4,7 @@ use unifly_api::EntityId;
 
 use super::nav::{Direction, neighbor};
 use super::site::trouble;
-use super::{Press, Target, TopologyScreen};
+use super::{ClientList, Press, Target, TopologyScreen};
 use crate::tui::action::Action;
 
 /// Cells one pan step moves the map, across and down.
@@ -63,11 +63,14 @@ impl TopologyScreen {
                 self.show_selected();
             }
             KeyCode::Char('c') => {
+                self.clients = if self.lists_clients() {
+                    ClientList::Closed
+                } else {
+                    ClientList::Open
+                };
                 if self.selected.is_none() {
                     self.select_first_shown();
-                    self.clients_open = false;
                 }
-                self.clients_open = !self.clients_open;
                 self.show_selected();
             }
             KeyCode::Enter => match &self.selected {
@@ -75,9 +78,7 @@ impl TopologyScreen {
                 None => self.select_first_shown(),
             },
             KeyCode::Esc if !self.query.is_empty() => return Some(Action::CloseSearch),
-            KeyCode::Esc if self.clients_open && self.selected.is_some() => {
-                self.clients_open = false;
-            }
+            KeyCode::Esc if self.lists_clients() => self.clients = ClientList::Closed,
             KeyCode::Esc if self.selected.is_some() => self.selected = None,
             _ => return None,
         }
@@ -117,7 +118,7 @@ impl TopologyScreen {
     /// where in it the cursor is. A search narrows them to what it found.
     fn select_in_order(&mut self, pick: impl Fn(&[usize], Option<usize>) -> Option<usize>) {
         let mut order = self.last_scene().map.reading_order();
-        if let Some(found) = self.found()
+        if let Some(found) = &self.found
             && !found.devices.is_empty()
         {
             order.retain(|index| found.devices.contains(index));

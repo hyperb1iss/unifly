@@ -313,9 +313,8 @@ impl TopologyScreen {
         }
         // What the search found by client comes first, where a cut list
         // cannot hide it.
-        let needle = self
-            .needle()
-            .filter(|query| self.site.find(query).by_client);
+        let by_client = self.found.as_ref().is_some_and(|found| found.by_client);
+        let needle = self.needle().filter(|_| by_client);
         let mut clients: Vec<_> = self.site.clients_of(index).collect();
         let sought = |client: &Client| {
             needle

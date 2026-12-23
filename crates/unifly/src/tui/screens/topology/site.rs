@@ -11,7 +11,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use unifly_api::{
-    Client, ClientType, Device, DeviceState, DeviceType, EntityId, PortState, UplinkMedium,
+    Client, ClientType, Device, DeviceState, DeviceType, EntityId, MacAddress, PortState,
+    UplinkMedium,
 };
 
 use crate::tui::search::address_matches;
@@ -135,7 +136,7 @@ impl Site {
         self.attached.iter().map(Vec::len).max().unwrap_or(0)
     }
 
-    /// The devices a lowercased `query` names, by name, model, or address.
+    /// The devices a lowercased `query` names, by name, model, IP, or MAC.
     /// Where it names none, the ones serving a client it does, which is how
     /// to see where a client is connected.
     pub(super) fn find(&self, query: &str) -> Found {
@@ -145,20 +146,23 @@ impl Site {
                 || given(device.model.as_ref())
                     .is_some_and(|model| model.to_lowercase().contains(query))
                 || address_matches(device.addresses(), query)
+                || mac_matches(&device.mac, query)
         };
         let serves = |index: &usize| {
             self.clients_of(*index)
                 .any(|client| client_matches(client, query))
         };
         let devices: Vec<usize> = (0..self.devices.len()).filter(named).collect();
-        let by_client = devices.is_empty();
+        if !devices.is_empty() {
+            return Found {
+                devices,
+                by_client: false,
+            };
+        }
+        let devices: Vec<usize> = (0..self.devices.len()).filter(serves).collect();
         Found {
-            devices: if by_client {
-                (0..self.devices.len()).filter(serves).collect()
-            } else {
-                devices
-            },
-            by_client,
+            by_client: !devices.is_empty(),
+            devices,
         }
     }
 
@@ -323,9 +327,18 @@ pub(super) fn client_name(client: &Client) -> String {
         .map_or_else(|| client.mac.to_string(), str::to_owned)
 }
 
-/// Whether a lowercased `query` names a client, by name or address.
+/// Whether a lowercased `query` names a client, by name, IP, or MAC.
 pub(super) fn client_matches(client: &Client, query: &str) -> bool {
-    client_name(client).to_lowercase().contains(query) || address_matches(client.addresses(), query)
+    client_name(client).to_lowercase().contains(query)
+        || address_matches(client.addresses(), query)
+        || mac_matches(&client.mac, query)
+}
+
+/// Whether a lowercased `query` is part of a MAC. The start of a name is
+/// often a hex pair as well, and most sites hold every pair somewhere, so
+/// it takes more than one.
+fn mac_matches(mac: &MacAddress, query: &str) -> bool {
+    query.len() > 2 && mac.as_str().contains(query)
 }
 
 pub(super) fn kind_label(device_type: DeviceType) -> &'static str {

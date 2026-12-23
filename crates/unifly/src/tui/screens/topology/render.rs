@@ -82,7 +82,7 @@ impl TopologyScreen {
         if self.level.is_none() {
             title.push_str(", fit");
         }
-        if let Some(found) = self.found() {
+        if let Some(found) = &self.found {
             let _ = write!(title, "  \u{00B7}  \"{}\" ", self.query);
             title.push_str(&found.summary());
         }
@@ -120,7 +120,7 @@ impl TopologyScreen {
         let selected = self.selected_index();
         let path = selected.map_or_else(Vec::new, |index| self.site.path_up(index));
 
-        let found = self.found().map(|found| found.devices);
+        let found = self.found.as_ref().map(|found| &found.devices);
         let mut wiring = Wiring::new(pen);
         for wire in &map.wires {
             self.add_wire(&mut wiring, wire, path.contains(&wire.child));
@@ -137,7 +137,7 @@ impl TopologyScreen {
                 on_path: path.contains(&index),
             };
             self.draw_node(pen, map, index, look);
-            if found.as_ref().is_some_and(|found| !found.contains(&index)) {
+            if found.is_some_and(|found| !found.contains(&index)) {
                 pen.buffer
                     .set_style(shown, Style::default().fg(theme::border_unfocused()));
             }
@@ -327,7 +327,7 @@ impl TopologyScreen {
             "select"
         };
         let mut hints = vec![(0, Hint::button("Enter", enter, KeyCode::Enter))];
-        let clients = if self.clients_open && self.selected.is_some() {
+        let clients = if self.lists_clients() {
             "hide clients"
         } else {
             "clients"
@@ -344,7 +344,8 @@ impl TopologyScreen {
         if self.level.is_some() {
             hints.push((3, Hint::button("f", "fit", key('f'))));
         }
-        if self.found().is_some_and(|found| found.devices.len() > 1) {
+        let found = self.found.as_ref();
+        if found.is_some_and(|found| found.devices.len() > 1) {
             hints.push((1, Hint::button("]", "next match", key(']'))));
         }
         if self.next_trouble().is_some() {

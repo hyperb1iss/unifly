@@ -325,7 +325,8 @@ fn another_controller_starts_from_a_clean_map() {
     screen.apply_action(&Action::SearchInput("ap".into()));
     screen.apply_action(&Action::ControllerChanged);
     assert!(screen.site.devices.is_empty() && screen.selected.is_none());
-    assert!(screen.level.is_none() && screen.query.is_empty() && !screen.clients_open);
+    assert!(screen.level.is_none() && screen.query.is_empty());
+    assert_eq!(screen.clients, ClientList::Closed);
     assert!(screen.focused());
 }
 
@@ -370,6 +371,60 @@ fn searching_for_a_client_goes_to_the_device_it_is_on() {
 
     screen.apply_action(&Action::CloseSearch);
     assert!(!draw(&screen, 80, 40).join("\n").contains("printer"));
+}
+
+#[test]
+fn a_mac_finds_its_device_or_the_one_its_client_is_on() {
+    let clients = vec![wired(9, "printer", 3)];
+    let mut screen = with_clients(at(Level::Compact, "", screen_with(harbor())), clients);
+    draw(&screen, 100, 40);
+    screen.apply_action(&Action::SearchInput(mac(4).to_uppercase()));
+    assert_eq!(selected(&screen), "ap-hall");
+    let title = draw(&screen, 100, 40)[0].clone();
+    assert!(title.contains("1 match"), "{title}");
+
+    screen.apply_action(&Action::SearchInput("82:8b:02:66:7c:09".into()));
+    assert_eq!(selected(&screen), "edge");
+    let text = draw(&screen, 100, 40).join("\n");
+    assert!(text.contains("client on 1 device"), "{text}");
+    assert!(text.contains("printer"), "{text}");
+
+    // Two letters of a name are not a piece of every address.
+    screen.apply_action(&Action::SearchInput("ee".into()));
+    let title = draw(&screen, 100, 40)[0].clone();
+    assert!(title.contains("no match"), "{title}");
+}
+
+#[test]
+fn the_client_list_a_search_opened_closes_with_its_key() {
+    let clients = vec![wired(9, "printer", 3), wired(10, "desk", 3)];
+    let mut screen = with_clients(at(Level::Compact, "", screen_with(harbor())), clients);
+    let listed = |screen: &TopologyScreen| draw(screen, 100, 40).join("\n").contains("desk");
+    let label = |screen: &TopologyScreen| {
+        let hints = hint_text(&screen.status_hints());
+        if hints.contains("c hide clients") {
+            "hide"
+        } else {
+            "show"
+        }
+    };
+    draw(&screen, 100, 40);
+
+    screen.apply_action(&Action::SearchInput("print".into()));
+    for (key, shown) in [("", true), ("c", false), ("c", true), ("c", false)] {
+        press_all(&mut screen, key);
+        assert_eq!(listed(&screen), shown, "after {key:?}");
+        assert_eq!(label(&screen), if shown { "hide" } else { "show" });
+    }
+
+    // A search that finds nothing has no client to show.
+    screen.apply_action(&Action::SearchInput("printers".into()));
+    assert!(!listed(&screen));
+    // A list opened by hand is not the search's to close.
+    press_all(&mut screen, "c");
+    screen.apply_action(&Action::SearchInput("print".into()));
+    screen.apply_action(&Action::CloseSearch);
+    assert!(listed(&screen));
 }
 
 #[test]

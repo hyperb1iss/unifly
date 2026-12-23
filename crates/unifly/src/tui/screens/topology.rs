@@ -48,6 +48,15 @@ struct Press {
     dragged: bool,
 }
 
+/// Whether the panel lists the selected device's clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClientList {
+    Closed,
+    Open,
+    /// Opened by a search, to show the client it found.
+    ForSearch,
+}
+
 pub struct TopologyScreen {
     focused: bool,
     site: site::Site,
@@ -59,10 +68,11 @@ pub struct TopologyScreen {
     scroll: layout::Cell,
     /// The device under the cursor.
     selected: Option<EntityId>,
-    /// Whether the panel lists the selected device's clients.
-    clients_open: bool,
+    clients: ClientList,
     /// What to find on the map.
     query: String,
+    /// What the query finds, while there is one.
+    found: Option<site::Found>,
     link: Link,
     /// The inside of the frame as last drawn, so input works in its cells.
     area: Cell<Rect>,

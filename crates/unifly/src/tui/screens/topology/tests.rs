@@ -11,8 +11,8 @@ use crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{Value, json};
 use unifly_api::{Client, Device};
 
-use super::TopologyScreen;
 use super::face::Level;
+use super::{ClientList, TopologyScreen};
 use crate::tui::action::Action;
 use crate::tui::component::Component;
 use crate::tui::screens::devices::fixtures;
