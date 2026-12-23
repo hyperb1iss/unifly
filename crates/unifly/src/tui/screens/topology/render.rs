@@ -7,7 +7,7 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use super::face::{Level, cell_width, speed_label, state_style};
+use super::face::{Level, cell_width, face, speed_label, state_style};
 use super::layout::{Map, STRAYS_HEADING, Wire, cells};
 use super::pen::{Arms, Pen, Stroke, Wiring, joint};
 use super::site::{LinkKind, trouble};
@@ -215,7 +215,8 @@ impl TopologyScreen {
         } else {
             (0, 0)
         };
-        for (y, row) in (node.y + inset.1..).zip(&node.rows) {
+        let rows = face(&self.site, index, map.level, look.selected);
+        for (y, row) in (node.y + inset.1..).zip(&rows) {
             pen.text((node.x + inset.0, y), &row.left);
             if let Some(right) = &row.right {
                 let x = node.right() - inset.0 - cells(right.width());

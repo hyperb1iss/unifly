@@ -1,9 +1,10 @@
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 
 use ratatui::layout::Rect;
 
 use super::face::Level;
-use super::layout::{self, Map, lay_out};
+use super::layout::{self, Map};
 use super::site::Site;
 use super::{ClientList, TopologyScreen};
 use crate::tui::action::Action;
@@ -14,7 +15,7 @@ const MARGIN: i32 = 1;
 
 /// The map laid out and scrolled for one frame.
 pub(super) struct Scene {
-    pub map: Map,
+    pub map: Arc<Map>,
     /// Where the map is drawn.
     pub canvas: Rect,
     /// Where the panel under it is; empty where there is no room for one.
@@ -76,8 +77,7 @@ impl TopologyScreen {
     pub(super) fn scene(&self, area: Rect) -> Scene {
         let (canvas, panel) = self.split(area);
         let columns = i32::from(canvas.width) - 2 * MARGIN;
-        let selected = self.selected_index();
-        let at = |level| lay_out(&self.site, level, selected, columns);
+        let at = |level| self.site.map(level, columns);
         let map = if let Some(level) = self.level {
             at(level)
         } else {

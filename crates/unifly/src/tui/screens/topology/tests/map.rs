@@ -166,7 +166,7 @@ fn each_layout(check: impl Fn(&TopologyScreen, &super::super::layout::Map, &str)
         let screen = screen_with(devices);
         for level in EVERY_LEVEL {
             for columns in [76, 116, 181] {
-                let map = lay_out(&screen.site, level, None, columns);
+                let map = lay_out(&screen.site, level, columns);
                 let what = format!("{shape} at {} in {columns}", level.label());
                 check(&screen, &map, &what);
             }
@@ -218,13 +218,13 @@ fn large_sites_scroll_one_way_only() {
         let screen = screen_with(devices);
         for level in EVERY_LEVEL {
             for columns in [76, 116, 181] {
-                let map = lay_out(&screen.site, level, None, columns);
+                let map = lay_out(&screen.site, level, columns);
                 assert!(map.width <= columns, "{} in {columns}", level.label());
             }
         }
     }
     // Where the levels nest too deep for that, bare names still fit.
-    let map = lay_out(&screen_with(deep(32)).site, Level::Names, None, 76);
+    let map = lay_out(&screen_with(deep(32)).site, Level::Names, 76);
     assert!(map.width <= 76, "{}", map.width);
 }
 
@@ -344,6 +344,33 @@ async fn the_demo_fleet_shows_every_device_at_common_sizes() {
             assert!(text.contains(name), "{name} at {width}x{height}:\n{text}");
         }
     }
+}
+
+#[test]
+fn the_map_follows_a_refresh() {
+    let bare = json!({ "client_count": null });
+    let site = |ap: &str| {
+        vec![
+            node(1, "gw", GATEWAY, None, &bare),
+            node(2, ap, ACCESS_POINT, Some(1), &bare),
+        ]
+    };
+    let mut screen = at(Level::Cards, "", screen_with(site("ap")));
+    assert!(!drawing(&screen, 100, 30).contains("client"));
+
+    let clients = vec![wired(1, "nas", 2), wired(2, "desk", 2)];
+    screen = with_clients(screen, clients);
+    assert!(drawing(&screen, 100, 30).contains("2 clients"));
+
+    // A longer name takes a wider box, which the same map had no room for.
+    let name = "ap-over-the-harbor";
+    screen.apply_action(&Action::DevicesUpdated(Arc::new(site(name))));
+    let map = drawing(&screen, 100, 30);
+    let row = map.lines().find(|row| row.contains(name));
+    assert!(
+        row.is_some_and(|row| row.trim_end().ends_with('\u{2502}')),
+        "{map}"
+    );
 }
 
 #[test]

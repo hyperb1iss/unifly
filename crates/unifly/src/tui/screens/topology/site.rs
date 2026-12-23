@@ -7,6 +7,7 @@
 //! usable uplink is a stray: it is kept apart instead of being guessed
 //! under the gateway.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -15,6 +16,9 @@ use unifly_api::{
     UplinkMedium,
 };
 
+use super::face::Level;
+use super::layout::{Map, lay_out};
+use super::panel;
 use crate::tui::search::address_matches;
 
 /// How a device reaches its parent.
@@ -42,6 +46,10 @@ pub(super) struct Site {
     /// Whether some connected client is on no device known here, so a
     /// device that shows none may still have it.
     unplaced: bool,
+    /// Columns the widest client on any device takes in the panel.
+    pub client_width: usize,
+    /// The maps of this very site drawn so far, by level and width.
+    maps: RefCell<Vec<(Level, i32, Arc<Map>)>>,
 }
 
 impl Site {
@@ -81,7 +89,7 @@ impl Site {
     fn attach_clients(&mut self) {
         let (by_mac, by_id) = lookups(&self.devices);
         let mut attached = vec![Vec::new(); self.devices.len()];
-        let mut unplaced = false;
+        let (mut unplaced, mut client_width) = (false, 1);
         for (index, client) in self.clients.iter().enumerate() {
             let bssid = || client.wireless.as_ref()?.bssid.as_ref();
             let device = match (&client.uplink_device_mac, &client.uplink_device_id) {
@@ -91,6 +99,7 @@ impl Site {
             };
             if let Some(device) = device {
                 attached[*device].push(index);
+                client_width = client_width.max(panel::client_width(client));
             } else {
                 // A VPN client is on no device, and neither is a blocked
                 // one the controller only remembers.
@@ -106,6 +115,21 @@ impl Site {
         }
         self.attached = attached;
         self.unplaced = unplaced;
+        self.client_width = client_width;
+        self.maps.get_mut().clear();
+    }
+
+    /// The map at `level` in at most `columns` columns. It is laid out once
+    /// and lasts until the site changes or the map gets another width.
+    pub(super) fn map(&self, level: Level, columns: i32) -> Arc<Map> {
+        let mut maps = self.maps.borrow_mut();
+        maps.retain(|(_, width, _)| *width == columns);
+        if let Some((.., map)) = maps.iter().find(|(at, ..)| *at == level) {
+            return Arc::clone(map);
+        }
+        let map = Arc::new(lay_out(self, level, columns));
+        maps.push((level, columns, Arc::clone(&map)));
+        map
     }
 
     pub(super) fn uplink(&self, index: usize) -> Option<(usize, LinkKind)> {

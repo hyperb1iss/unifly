@@ -91,6 +91,13 @@ fn client_link(client: &Client) -> Span<'static> {
     Span::styled(link, Style::default().fg(theme::text_muted()))
 }
 
+/// Columns a client takes in the list: its name, cut where it is long, and
+/// how it is connected.
+pub(super) fn client_width(client: &Client) -> usize {
+    let name = cell_width(&client_name(client)).min(CLIENT_NAME_MAX);
+    name + 1 + client_link(client).width()
+}
+
 impl TopologyScreen {
     /// Rows the panel takes inside `area`, with its client list when
     /// `open`. The list is sized for the busiest device, so the map keeps
@@ -111,14 +118,7 @@ impl TopologyScreen {
 
     /// How many columns of clients fit `width`, and how wide each is.
     fn client_columns(&self, width: u16) -> (usize, usize) {
-        let widest = (0..self.site.devices.len())
-            .flat_map(|index| self.site.clients_of(index))
-            .map(|client| {
-                let name = cell_width(&client_name(client)).min(CLIENT_NAME_MAX);
-                name + 1 + client_link(client).width()
-            })
-            .max()
-            .unwrap_or(1);
+        let widest = self.site.client_width;
         let room = usize::from(width).saturating_sub(2 * INDENT) + GAP;
         ((room / (widest + GAP)).max(1), widest)
     }
@@ -321,7 +321,7 @@ impl TopologyScreen {
                 .as_ref()
                 .is_none_or(|query| client_matches(client, query))
         };
-        clients.sort_by_key(|client| !sought(client));
+        clients.sort_by_cached_key(|client| !sought(client));
         let total = clients.len();
         if total == 0 {
             let note = Line::from(vec![
