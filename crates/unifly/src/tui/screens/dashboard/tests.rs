@@ -716,3 +716,30 @@ fn an_access_point_out_of_service_says_so_instead_of_showing_figures() {
     let small = draw(&screen, 80, 22);
     assert!(small.contains("+2 more, 2 not online"), "{small}");
 }
+
+#[test]
+fn events_from_an_earlier_day_say_which() {
+    let mut screen = connected();
+    let now = jiff::Timestamp::now();
+    for (index, hours, message) in [
+        (1, 72, "old news"),
+        (2, 71, "older still"),
+        (3, 0, "just happened"),
+    ] {
+        let event = crate::tui::screens::events::feed::tests::event(index);
+        let mut event = Arc::unwrap_or_clone(event);
+        event.timestamp = now - jiff::SignedDuration::from_hours(hours);
+        event.message = message.into();
+        screen
+            .update(&Action::EventReceived(Arc::new(event)))
+            .expect("event");
+    }
+    let rows = render_lines(120, 40, |frame, area| screen.render(frame, area));
+    let row = |text: &str| rows.iter().position(|row| row.contains(text)).expect(text);
+    let day = jiff::tz::TimeZone::system()
+        .to_datetime(now - jiff::SignedDuration::from_hours(71))
+        .strftime("%A, %B %-d")
+        .to_string();
+    assert_eq!(row(&day), row("just happened") + 1, "{}", rows.join("\n"));
+    assert_eq!(row("older still"), row(&day) + 1);
+}
