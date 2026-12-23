@@ -51,8 +51,12 @@ fn dns_value_from_extra(policy_type: DnsPolicyType, extra: &HashMap<String, Valu
             if !server.is_empty() {
                 parts.push(server.to_owned());
             }
-            if !service.is_empty() || !protocol.is_empty() {
-                parts.push(format!("service={service}{protocol}"));
+            let service: Vec<_> = [service, protocol]
+                .into_iter()
+                .filter(|label| !label.is_empty())
+                .collect();
+            if !service.is_empty() {
+                parts.push(format!("service={}", service.join(".")));
             }
             if let Some(port) = port {
                 parts.push(format!("port={port}"));
@@ -180,6 +184,7 @@ mod tests {
         let dns = dns_policy_from_integration(record).expect("known record type");
 
         assert!(!dns.enabled);
+        assert!(dns.value.contains("service=_ldap._tcp "), "{}", dns.value);
         assert_eq!(dns.server_domain.as_deref(), Some("dc.example.com"));
         assert_eq!(dns.service.as_deref(), Some("_ldap"));
         assert_eq!(dns.protocol.as_deref(), Some("_tcp"));

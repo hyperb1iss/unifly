@@ -87,7 +87,7 @@ fn records_show_what_they_answer_with_and_a_disabled_one_is_marked() {
             "ldap",
             &json!({
                 "policy_type": "SrvRecord", "domain": "studio.example", "ttl_seconds": null,
-                "value": "dir.studio.example service=_ldap_tcp port=389",
+                "value": "dir.studio.example service=_ldap._tcp port=389",
                 "server_domain": "dir.studio.example", "service": "_ldap", "protocol": "_tcp",
                 "port": 389, "priority": 10, "weight": 5,
             }),
