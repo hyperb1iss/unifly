@@ -77,6 +77,17 @@ pub(super) fn nat_rule(name: &str, origin: &str) -> Arc<NatPolicy> {
     )
 }
 
+/// Some of every kind of rule, as the data bridge would deliver them.
+pub(in crate::tui::screens) fn rules() -> Vec<Action> {
+    let policies = (0..12).map(|index| user(&format!("rule-{index}"), ("lan", "wan"), index));
+    vec![
+        Action::FirewallZonesUpdated(Arc::new(vec![zone("lan", &["net-1"]), zone("wan", &[])])),
+        Action::FirewallPoliciesUpdated(Arc::new(policies.collect())),
+        Action::AclRulesUpdated(Arc::new(vec![acl_rule("acl", true)])),
+        Action::NatPoliciesUpdated(Arc::new(vec![nat_rule("nat", "UserDefined")])),
+    ]
+}
+
 /// A screen holding the `lan` and `wan` zones and these policies, as the
 /// data bridge would deliver them.
 pub(super) fn screen_with(policies: Vec<Arc<FirewallPolicy>>) -> FirewallScreen {

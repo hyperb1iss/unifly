@@ -128,13 +128,21 @@ pub(super) fn attention_width(width: u16) -> u16 {
     panel.width.saturating_sub(FRAME)
 }
 
-/// Place every panel this size has room for, in reading order.
+/// Place every panel this size has room for, in reading order. One left
+/// without a row or a column is not placed, so nothing can focus it.
 pub(super) fn place(area: Rect, content: &Content) -> Vec<(Panel, Rect)> {
-    if area.width >= RAIL_FROM {
+    let mut placed = if area.width >= RAIL_FROM {
         rail(area, content)
     } else {
         bands(area, content)
-    }
+    };
+    placed.retain(|(_, area)| !area.is_empty());
+    placed
+}
+
+/// So many tenths of `rows`, for up to ten.
+const fn tenths(rows: u16, tenths: u16) -> u16 {
+    rows / 10 * tenths + rows % 10 * tenths / 10
 }
 
 /// Access points over networks in one column, and top clients beside them.
@@ -176,7 +184,7 @@ fn rail(area: Rect, content: &Content) -> Vec<(Panel, Rect)> {
     let chart = main
         .height
         .saturating_sub(status + lists_full)
-        .clamp(main.height * 3 / 10, main.height * 2 / 5);
+        .clamp(tenths(main.height, 3), tenths(main.height, 4));
     let main = stack(
         main,
         &[
@@ -188,7 +196,7 @@ fn rail(area: Rect, content: &Content) -> Vec<(Panel, Rect)> {
     let side = stack(
         side,
         &[
-            band(3, (content.attention + FRAME).min(side.height * 3 / 5)),
+            band(3, (content.attention + FRAME).min(tenths(side.height, 6))),
             band(4, side.height).growing(),
         ],
     );
@@ -212,7 +220,7 @@ fn bands(area: Rect, content: &Content) -> Vec<(Panel, Rect)> {
     } else {
         band(4, 6).growing()
     };
-    let chart = area.height * 3 / 10;
+    let chart = tenths(area.height, 3);
     let list = band(LIST_MIN, list_rows(content, !paired));
     let mut placed = Vec::new();
     if paired {

@@ -42,3 +42,6 @@ pub fn create_screens() -> Vec<(ScreenId, Box<dyn Component>)> {
         (ScreenId::Wifi, Box::new(wifi::WifiScreen::new())),
     ]
 }
+
+#[cfg(test)]
+mod tests;
