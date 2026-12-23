@@ -86,7 +86,11 @@ pub(super) async fn handle(
             if !util::confirm(&format!("End guest access for {id}?"), global.yes)? {
                 return Ok(());
             }
-            ended(&controller.end_guest(&id).await?, global)
+            output::print_after_write(
+                &ended(&controller.end_guest(&id).await?, global),
+                global.quiet,
+            );
+            return Ok(());
         }
         GuestCommand::EndMatching { filter } => {
             if filter.trim().is_empty() {
@@ -101,7 +105,11 @@ pub(super) async fn handle(
             )? {
                 return Ok(());
             }
-            ended(&controller.end_guests(&filter).await?, global)
+            output::print_after_write(
+                &ended(&controller.end_guests(&filter).await?, global),
+                global.quiet,
+            );
+            return Ok(());
         }
         GuestCommand::IssuePassword { id } => {
             let id = parse_id(id)?;
@@ -167,6 +175,6 @@ async fn issue(
         },
         |_| key.clone(),
     );
-    output::print_output(&out, global.quiet)?;
+    output::print_after_write(&out, global.quiet);
     Ok(())
 }

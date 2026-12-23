@@ -46,9 +46,22 @@ pub async fn handle(
         OutputFormat::Yaml => output::render_yaml(&result),
         _ => output::render_json_pretty(&result),
     };
-    match args.method {
-        ApiMethod::Get => output::print_output(&out, global.quiet)?,
-        _ => output::print_after_write(&out, global.quiet),
+    if is_query(args.method, &args.path) {
+        output::print_output(&out, global.quiet)?;
+    } else {
+        output::print_after_write(&out, global.quiet);
     }
     Ok(())
+}
+
+/// Whether a call only reads. The statistics and system log endpoints take
+/// their query as a POST body.
+fn is_query(method: ApiMethod, path: &str) -> bool {
+    match method {
+        ApiMethod::Get => true,
+        ApiMethod::Post => path
+            .split('/')
+            .any(|segment| matches!(segment, "stat" | "stats" | "system-log")),
+        ApiMethod::Put | ApiMethod::Patch | ApiMethod::Delete => false,
+    }
 }

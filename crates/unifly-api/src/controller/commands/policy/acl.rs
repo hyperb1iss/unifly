@@ -3,6 +3,7 @@ use crate::controller::payloads::acl;
 use crate::core_error::CoreError;
 
 use super::super::{CommandContext, require_integration, require_uuid};
+use super::{ensure_reordered, same_order};
 
 pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandResult, CoreError> {
     let integration = ctx.integration.as_ref();
@@ -35,7 +36,11 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             let body = crate::integration_types::AclRuleOrdering {
                 ordered_acl_rule_ids: uuids?,
             };
-            ic.set_acl_rule_ordering(&sid, &body).await?;
+            let kept = ic.set_acl_rule_ordering(&sid, &body).await?;
+            ensure_reordered(same_order(
+                &body.ordered_acl_rule_ids,
+                &kept.ordered_acl_rule_ids,
+            ))?;
             Ok(CommandResult::Ok)
         }
         _ => unreachable!("acl::route received non-acl command"),

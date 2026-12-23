@@ -132,7 +132,9 @@ fn init_tracing(verbosity: u8) {
     };
 
     tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
+        // It reports a failed write with `eprintln!`, which panics when
+        // stderr is what failed.
+        .log_internal_errors(false)
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(filter)),
         )

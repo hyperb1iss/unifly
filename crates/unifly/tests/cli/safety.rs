@@ -257,14 +257,28 @@ fn output_that_cannot_be_written_fails_the_command() {
 }
 
 /// The change is made by the time its answer is printed, so a full disk
-/// must not read as a failed write that is safe to send again.
+/// must not read as a failed write that is safe to send again. A query sent
+/// by POST changed nothing, and losing its answer is a failure.
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn a_raw_write_whose_answer_cannot_be_printed_still_succeeds() {
+async fn a_write_whose_answer_cannot_be_printed_still_succeeds() {
+    const GUEST: &str = "fcea2002-9b13-4eaa-88e5-146fd9db47fa";
     let server = mock_api_key_controller().await;
-    Mock::given(method("POST"))
-        .and(path("/proxy/network/api/s/default/cmd/devmgr"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
+    for route in ["cmd/devmgr", "stat/stadpi"] {
+        Mock::given(method("POST"))
+            .and(path(format!("/proxy/network/api/s/default/{route}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("DELETE"))
+        .and(path(format!(
+            "/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/hotspot/guests/{GUEST}"
+        )))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "unauthorizedGuestDeviceCount": 1 })),
+        )
         .expect(1)
         .mount(&server)
         .await;
@@ -274,16 +288,23 @@ async fn a_raw_write_whose_answer_cannot_be_printed_still_succeeds() {
             .open("/dev/full")
             .expect("/dev/full opens")
     };
-    let status = std::process::Command::new(assert_cmd::cargo::cargo_bin!("unifly"))
-        .env("HOME", "/tmp/unifly-test-nonexistent")
-        .env("XDG_CONFIG_HOME", "/tmp/unifly-test-nonexistent")
-        .args(["--controller", &server.uri(), "--api-key", "key"])
-        .args(["api", "api/s/default/cmd/devmgr", "-m", "post", "-d", "{}"])
-        .stdout(full())
-        .stderr(full())
-        .status()
-        .expect("unifly runs");
-    assert_eq!(status.code(), Some(0));
+    let raw = |route: &'static str| vec!["api", route, "-m", "post", "-d", "{}"];
+    for (args, code) in [
+        (raw("api/s/default/cmd/devmgr"), 0),
+        (raw("api/s/default/stat/stadpi"), 1),
+        (vec!["hotspot", "guests", "end", GUEST, "--yes"], 0),
+    ] {
+        let status = std::process::Command::new(assert_cmd::cargo::cargo_bin!("unifly"))
+            .env("HOME", "/tmp/unifly-test-nonexistent")
+            .env("XDG_CONFIG_HOME", "/tmp/unifly-test-nonexistent")
+            .args(["--controller", &server.uri(), "--api-key", "key", "-vv"])
+            .args(&args)
+            .stdout(full())
+            .stderr(full())
+            .status()
+            .expect("unifly runs");
+        assert_eq!(status.code(), Some(code), "{args:?}");
+    }
     server.verify().await;
 }
 

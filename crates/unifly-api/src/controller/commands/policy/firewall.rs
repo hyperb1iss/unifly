@@ -10,24 +10,17 @@ use crate::integration_types::{
 use crate::model::{EntityId, FirewallAction};
 
 use super::super::{CommandContext, build_endpoint_json, require_integration, require_uuid};
+use super::{ensure_reordered, same_order};
 
-/// Refuse to call a reorder done when the controller answers it with the
-/// policies somewhere else. It may list policies the request did not name.
-fn ensure_ordered(
-    asked: &FirewallPolicyOrdering,
-    kept: &FirewallPolicyOrdering,
-) -> Result<(), CoreError> {
-    let same = |asked: &[uuid::Uuid], kept: &[uuid::Uuid]| {
-        kept.iter().filter(|id| asked.contains(id)).eq(asked)
-    };
-    if same(&asked.before_system_defined, &kept.before_system_defined)
-        && same(&asked.after_system_defined, &kept.after_system_defined)
-    {
-        return Ok(());
-    }
-    Err(CoreError::Rejected {
-        message: "the controller accepted the new policy order but did not apply it".into(),
-    })
+/// Whether the controller answered with the policies where they were asked
+/// for, each in one half only.
+fn ordered_as_asked(asked: &FirewallPolicyOrdering, kept: &FirewallPolicyOrdering) -> bool {
+    let misplaced =
+        |asked: &[uuid::Uuid], other: &[uuid::Uuid]| asked.iter().any(|id| other.contains(id));
+    same_order(&asked.before_system_defined, &kept.before_system_defined)
+        && same_order(&asked.after_system_defined, &kept.after_system_defined)
+        && !misplaced(&asked.before_system_defined, &kept.after_system_defined)
+        && !misplaced(&asked.after_system_defined, &kept.before_system_defined)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -111,7 +104,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
                     &body,
                 )
                 .await?;
-            ensure_ordered(&body, &kept)?;
+            ensure_reordered(ordered_as_asked(&body, &kept))?;
             Ok(CommandResult::Ok)
         }
         Command::CreateFirewallZone(req) => {

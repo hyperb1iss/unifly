@@ -227,33 +227,36 @@ async fn a_policy_that_lands_ahead_of_the_system_rules_fails_even_when_quiet() {
 
 #[tokio::test]
 async fn an_order_the_controller_did_not_keep_is_a_failure() {
-    let server = mock_api_key_controller().await;
-    inventory(&server, &[NETWORK_ID]).await;
-    let base = format!("/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/firewall/policies");
-    let unmoved = json!({ "orderedFirewallPolicyIds": {
-        "beforeSystemDefined": [POLICY_ID], "afterSystemDefined": [],
-    }});
-    Mock::given(method("POST"))
-        .and(path(base.clone()))
-        .respond_with(ResponseTemplate::new(200).set_body_json(policy()))
-        .mount(&server)
-        .await;
-    for verb in ["GET", "PUT"] {
-        Mock::given(method(verb))
-            .and(path(format!("{base}/ordering")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(unmoved.clone()))
-            .with_priority(1)
-            .expect(1..)
+    // Left where it was, and then listed on both sides of the system rules.
+    for after in [json!([]), json!([POLICY_ID])] {
+        let server = mock_api_key_controller().await;
+        inventory(&server, &[NETWORK_ID]).await;
+        let base = format!("/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/firewall/policies");
+        let unmoved = json!({ "orderedFirewallPolicyIds": {
+            "beforeSystemDefined": [POLICY_ID], "afterSystemDefined": after,
+        }});
+        Mock::given(method("POST"))
+            .and(path(base.clone()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(policy()))
             .mount(&server)
             .await;
+        for verb in ["GET", "PUT"] {
+            Mock::given(method(verb))
+                .and(path(format!("{base}/ordering")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(unmoved.clone()))
+                .with_priority(1)
+                .expect(1..)
+                .mount(&server)
+                .await;
+        }
+        let output = command(&server, "create")
+            .args(["--after-system", "-o", "plain"])
+            .output()
+            .expect("unifly runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains("did not apply it"), "{stderr}");
+        assert!(stderr.contains("do not create it again"), "{stderr}");
+        server.verify().await;
     }
-    let output = command(&server, "create")
-        .args(["--after-system", "-o", "plain"])
-        .output()
-        .expect("unifly runs");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("did not apply it"), "{stderr}");
-    assert!(stderr.contains("do not create it again"), "{stderr}");
-    server.verify().await;
 }

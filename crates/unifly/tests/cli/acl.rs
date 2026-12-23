@@ -285,3 +285,29 @@ async fn get_and_list_display_scope() {
     assert!(table.contains("aa:bb:cc:00:11:22"), "{table}");
     assert!(table.contains("TCP"), "{table}");
 }
+
+#[tokio::test]
+async fn an_acl_order_the_controller_did_not_keep_is_a_failure() {
+    const RULES: [&str; 2] = [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+    ];
+    for (kept, code) in [([RULES[0], RULES[1]], 0), ([RULES[1], RULES[0]], 1)] {
+        let server = mock_api_key_controller().await;
+        Mock::given(method("PUT"))
+            .and(path(format!(
+                "/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/acl-rules/ordering"
+            )))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "orderedAclRuleIds": kept })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        mock_cmd(&server)
+            .args(["acl", "reorder", "--set", &RULES.join(",")])
+            .assert()
+            .code(code);
+        server.verify().await;
+    }
+}
