@@ -12,11 +12,11 @@ use unifly_api::model::Voucher;
 use crate::tui::action::{Action, ConfirmRequest, Notification, ServiceWrite};
 use crate::tui::copy::Copyable;
 use crate::tui::widgets::bytes_fmt::fmt_uptime;
-use crate::tui::widgets::click::{self, Hint};
 
 use super::NetworksScreen;
 use super::form::OpenForm;
 use super::list::Listed;
+use super::offer::Offer;
 
 use self::form::VoucherForm;
 
@@ -152,15 +152,15 @@ impl NetworksScreen {
         ))
     }
 
-    pub(super) fn voucher_hints(&self) -> Vec<(u8, Hint)> {
-        let mut hints = Vec::new();
+    pub(super) fn voucher_offers(&self) -> Vec<Offer> {
+        let mut offers = Vec::new();
         if self.vouchers_reachable() == Some(true) {
-            hints.push((1, Hint::button("c", "new", click::char_key('c'))));
+            offers.push(Offer::letter(1, "c", "new", "Create vouchers"));
         }
         if self.vouchers.selected().is_some() {
-            hints.push((3, Hint::button("D", "delete", click::char_key('D'))));
+            offers.push(Offer::letter(3, "D", "delete", "Delete the voucher"));
         }
-        hints
+        offers
     }
 
     pub(super) fn vouchers_empty_reason(&self) -> &'static str {

@@ -7,6 +7,7 @@ mod edit;
 mod form;
 mod input;
 mod list;
+mod offer;
 mod render;
 mod state;
 mod subnet;
@@ -35,6 +36,7 @@ use crate::tui::widgets::click::{Click, Hint, HitMap};
 
 use self::form::OpenForm;
 use self::list::List;
+use self::offer::Offer;
 use self::usage::Usage;
 use self::vpn::VpnTab;
 
@@ -117,7 +119,7 @@ impl Component for NetworksScreen {
     }
 
     fn hints(&self) -> Vec<(u8, Hint)> {
-        self.status_hints()
+        self.offers().iter().filter_map(Offer::hint).collect()
     }
 
     fn copyable(&self) -> Vec<Copyable> {
@@ -144,26 +146,8 @@ impl Component for NetworksScreen {
             return form.help();
         }
         let mut keys = LIST_HELP.to_vec();
-        keys.extend([
-            ("h/l \u{2190}/\u{2192}", "Previous / next sub-tab"),
-            ("Enter", "Show / hide the detail"),
-            ("Esc", "Hide the detail"),
-        ]);
-        let own: &[_] = match self.sub_tab {
-            NetworksSubTab::Networks => &[
-                ("e", "Edit the network"),
-                ("c", "Create a network"),
-                ("D", "Delete the network"),
-            ],
-            NetworksSubTab::Dns => &[
-                ("E", "Enable / disable"),
-                ("c", "Add a DNS record"),
-                ("D", "Delete the record"),
-            ],
-            NetworksSubTab::Vpn => &[("R", "Restart a connection")],
-            NetworksSubTab::Vouchers => &[("c", "Create vouchers"), ("D", "Delete the voucher")],
-        };
-        keys.extend(own);
+        keys.push(("h/l \u{2190}/\u{2192}", "Previous / next sub-tab"));
+        keys.extend(self.offers().iter().map(Offer::help));
         keys
     }
 
@@ -179,3 +163,6 @@ impl Component for NetworksScreen {
         "Networks"
     }
 }
+
+#[cfg(test)]
+mod tests;

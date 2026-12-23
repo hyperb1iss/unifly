@@ -12,11 +12,11 @@ use unifly_api::model::{DnsPolicy, DnsPolicyType, EntityOrigin};
 
 use crate::tui::action::{Action, ConfirmRequest, Notification, ServiceWrite};
 use crate::tui::copy::Copyable;
-use crate::tui::widgets::click::{self, Hint};
 
 use super::NetworksScreen;
 use super::form::OpenForm;
 use super::list::Listed;
+use super::offer::Offer;
 use super::state::format_lease_time;
 
 use self::form::DnsForm;
@@ -173,23 +173,23 @@ impl NetworksScreen {
         ))
     }
 
-    /// What the status bar offers for the selected record.
-    pub(super) fn dns_hints(&self) -> Vec<(u8, Hint)> {
-        let mut hints = Vec::new();
+    /// What the keys do for the selected record.
+    pub(super) fn dns_offers(&self) -> Vec<Offer> {
+        let mut offers = Vec::new();
         let ours = self.dns.selected().filter(|record| fixed(record).is_none());
         if let Some(record) = ours {
             let label = if record.enabled { "disable" } else { "enable" };
-            hints.push((1, Hint::button("E", label, click::char_key('E'))));
+            offers.push(Offer::letter(1, "E", label, "Enable / disable"));
         }
         let can_create =
             !self.dns.all().is_empty() || self.access.is_some_and(|access| access.integration);
         if can_create {
-            hints.push((2, Hint::button("c", "new", click::char_key('c'))));
+            offers.push(Offer::letter(2, "c", "new", "Add a DNS record"));
         }
         if ours.is_some() {
-            hints.push((3, Hint::button("D", "delete", click::char_key('D'))));
+            offers.push(Offer::letter(3, "D", "delete", "Delete the record"));
         }
-        hints
+        offers
     }
 
     pub(super) fn dns_empty_reason(&self) -> &'static str {

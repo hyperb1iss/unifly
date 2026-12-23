@@ -14,7 +14,7 @@ use super::list::{Cursor, List, Listed};
 use crate::tui::action::NetworksSubTab;
 use crate::tui::table::{Sheet, marker, place_detail};
 use crate::tui::theme;
-use crate::tui::widgets::click::{Click, ClickLine, Hint};
+use crate::tui::widgets::click::{Click, ClickLine};
 use crate::tui::widgets::detail_grid::{render_empty, render_panel};
 use crate::tui::widgets::{sub_tabs, toolbar};
 
@@ -195,29 +195,5 @@ impl NetworksScreen {
             NetworksSubTab::Vpn => self.vpn_empty_reason(),
             NetworksSubTab::Vouchers => self.vouchers_empty_reason().to_owned(),
         }
-    }
-
-    /// What the status bar offers: what works on the selected entry,
-    /// behind the way into its detail or out of it. A form has the
-    /// keyboard while it is open and shows its own keys.
-    pub(super) fn status_hints(&self) -> Vec<(u8, Hint)> {
-        if self.form.is_some() {
-            return Vec::new();
-        }
-        let list = self.active();
-        let mut hints = Vec::new();
-        if list.len() > 0 && !list.detail_open() {
-            hints.push((0, Hint::button("Enter", "detail", KeyCode::Enter)));
-        }
-        hints.extend(match self.sub_tab {
-            NetworksSubTab::Networks => self.network_hints(),
-            NetworksSubTab::Dns => self.dns_hints(),
-            NetworksSubTab::Vpn => self.vpn_hints(),
-            NetworksSubTab::Vouchers => self.voucher_hints(),
-        });
-        if list.detail_open() {
-            hints.push((0, Hint::button("Esc", "close", KeyCode::Esc)));
-        }
-        hints
     }
 }
