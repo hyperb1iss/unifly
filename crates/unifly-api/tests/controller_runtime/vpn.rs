@@ -312,7 +312,13 @@ async fn an_id_of_another_kind_of_network_is_neither_updated_nor_deleted() {
 
 #[tokio::test]
 async fn an_update_leaves_a_vpn_off_and_a_new_type_without_the_old_key() {
-    for (vpn_type, key) in [("ipsec-vpn", Some("tunnel-key")), ("openvpn-vpn", None)] {
+    let ipsec = json!("ipsec-vpn");
+    // Whose the key is cannot be told when the record has no type.
+    for (held, vpn_type, key) in [
+        (&ipsec, "ipsec-vpn", Some("tunnel-key")),
+        (&ipsec, "openvpn-vpn", None),
+        (&serde_json::Value::Null, "openvpn-vpn", None),
+    ] {
         let server = MockServer::start().await;
         let controller = connected(&server).await;
         answer(
@@ -320,7 +326,7 @@ async fn an_update_leaves_a_vpn_off_and_a_new_type_without_the_old_key() {
             "api/s/default/rest/networkconf",
             json!({ "meta": { "rc": "ok" }, "data": [{
                 "_id": "branch", "purpose": "site-vpn", "name": "Branch", "enabled": false,
-                "vpn_type": "ipsec-vpn", "x_ipsec_pre_shared_key": "tunnel-key",
+                "vpn_type": held, "x_ipsec_pre_shared_key": "tunnel-key",
             }]}),
         )
         .await;
@@ -379,6 +385,30 @@ async fn a_new_vpn_is_on_unless_the_request_turns_it_off() {
             .expect("created");
         controller.disconnect().await;
     }
+}
+
+/// Every kind is made in the same collection, so a file that names another
+/// purpose would make another kind of VPN.
+#[tokio::test]
+async fn a_new_vpn_is_of_the_kind_asked_for() {
+    let server = MockServer::start().await;
+    let controller = connected(&server).await;
+    let file = |purpose: &str| json!({ "name": "Post", "vpn_type": "x", "purpose": purpose });
+    for create in [
+        Command::CreateSiteToSiteVpn(serde_json::from_value(file("vpn-client")).unwrap()),
+        Command::CreateRemoteAccessVpnServer(serde_json::from_value(file("site-vpn")).unwrap()),
+        Command::CreateVpnClientProfile(serde_json::from_value(file("corporate")).unwrap()),
+    ] {
+        let refused = controller.execute(create).await.expect_err("refused");
+        assert!(refused.to_string().contains("has the purpose"), "{refused}");
+    }
+    let requests = server.received_requests().await.unwrap();
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.method != wiremock::http::Method::POST)
+    );
+    controller.disconnect().await;
 }
 
 #[tokio::test]

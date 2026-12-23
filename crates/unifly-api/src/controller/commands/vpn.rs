@@ -31,8 +31,14 @@ fn serialize_body<T: Serialize>(value: T, label: &str) -> Result<Value, CoreErro
 }
 
 /// The body of a new VPN, which is on unless the request says otherwise.
-fn new_vpn_body<T: Serialize>(request: T, label: &str) -> Result<Value, CoreError> {
-    let mut body = serialize_body(request, label)?;
+/// All kinds go to one collection, so it has to be of the kind asked for.
+fn new_vpn_body<T: Serialize>(request: T, kind: &Kind) -> Result<Value, CoreError> {
+    let mut body = serialize_body(request, kind.name)?;
+    if body["purpose"] != kind.purpose {
+        return Err(CoreError::ValidationFailed {
+            message: format!("a {} has the purpose {}", kind.name, kind.purpose),
+        });
+    }
     if body.get("enabled").is_none() {
         body["enabled"] = json!(true);
     }
@@ -50,19 +56,23 @@ fn created_record_result(records: &[Value]) -> CommandResult {
 /// how its records are told from LANs and other VPNs.
 struct Kind {
     name: &'static str,
+    purpose: &'static str,
     holds: fn(&Value) -> bool,
 }
 
 const SITE_TO_SITE: Kind = Kind {
     name: "site-to-site VPN",
+    purpose: "site-vpn",
     holds: is_site_to_site_vpn,
 };
 const REMOTE_ACCESS: Kind = Kind {
     name: "remote-access VPN server",
+    purpose: "remote-user-vpn",
     holds: is_remote_access_vpn_server,
 };
 const CLIENT_PROFILE: Kind = Kind {
     name: "VPN client profile",
+    purpose: "vpn-client",
     holds: is_vpn_client_profile,
 };
 
@@ -103,15 +113,16 @@ fn keep_omitted(
 ) -> Result<(), CoreError> {
     let live = live_record(entity, id, records)?;
     // A key belongs to its VPN type, and a private key to its public key.
-    // Whose private key it is when the record does not say is unknown.
+    // Whose either is when the record does not say is unknown.
     let changes = |key: &str| {
         update
             .get(key)
             .is_some_and(|sent| live.get(key) != Some(sent))
     };
-    let retyped = first_non_empty_string(live, &["vpn_type", "type"])
-        .zip(update.get("vpn_type"))
-        .is_some_and(|(held, sent)| sent != held.as_str());
+    let held_type = first_non_empty_string(live, &["vpn_type", "type"]);
+    let retyped = update
+        .get("vpn_type")
+        .is_some_and(|sent| sent.as_str() != held_type.as_deref());
     let rekeyed = changes("public_key");
     for (key, held) in live {
         let keep = key == "enabled"
@@ -186,7 +197,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
     match cmd {
         Command::CreateSiteToSiteVpn(req) => {
             let session = require_session(session)?;
-            let body = new_vpn_body(req, "site-to-site VPN")?;
+            let body = new_vpn_body(req, &SITE_TO_SITE)?;
             let created = accepted(session.create_network_conf(&body).await)?;
             Ok(created_record_result(&created.unwrap_or_default()))
         }
@@ -195,7 +206,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         }
         Command::CreateRemoteAccessVpnServer(req) => {
             let session = require_session(session)?;
-            let body = new_vpn_body(req, "remote-access VPN server")?;
+            let body = new_vpn_body(req, &REMOTE_ACCESS)?;
             let created = accepted(session.create_network_conf(&body).await)?;
             Ok(created_record_result(&created.unwrap_or_default()))
         }
@@ -204,7 +215,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         }
         Command::CreateVpnClientProfile(req) => {
             let session = require_session(session)?;
-            let body = new_vpn_body(req, "VPN client profile")?;
+            let body = new_vpn_body(req, &CLIENT_PROFILE)?;
             let created = accepted(session.create_network_conf(&body).await)?;
             Ok(created_record_result(&created.unwrap_or_default()))
         }
