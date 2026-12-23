@@ -24,6 +24,9 @@ const STATS_CLIENT_GUTTER: u16 = 6;
 /// frame and the seven rows from which it draws a time axis.
 const CLIENT_CHART_ROWS: u16 = 9;
 
+/// Narrowest body that has room for the three lower panels side by side.
+const THREE_ACROSS: u16 = 140;
+
 impl StatsScreen {
     #[allow(
         clippy::cast_precision_loss,
@@ -239,19 +242,45 @@ impl StatsScreen {
     }
 
     fn render_charts(&self, frame: &mut Frame, area: Rect) {
-        let layout = Layout::vertical([Constraint::Percentage(47), Constraint::Min(8)]).split(area);
-        self.render_bandwidth_chart(frame, layout[0]);
+        let framed = |rows: usize| u16::try_from(rows.max(1) + 2).unwrap_or(u16::MAX);
+        let categories = framed(self.dpi_categories.len());
+        let applications = framed(self.dpi_apps.len());
+        let three_across = area.width >= THREE_ACROSS;
+        // The lower panels take the rows their lists fill, within half the
+        // screen or so, and the bandwidth chart takes the rest.
+        let wanted = applications.max(if three_across {
+            categories
+        } else {
+            categories.saturating_add(CLIENT_CHART_ROWS)
+        });
+        let most = area.height - area.height.saturating_mul(47) / 100;
+        let [bandwidth, lower] = Layout::vertical([
+            Constraint::Min(0),
+            Constraint::Length(wanted.clamp(area.height / 3, most)),
+        ])
+        .areas(area);
+        self.render_bandwidth_chart(frame, bandwidth);
+
+        if three_across {
+            let [clients, categories, applications] = Layout::horizontal([
+                Constraint::Percentage(34),
+                Constraint::Percentage(26),
+                Constraint::Percentage(40),
+            ])
+            .areas(lower);
+            self.render_client_chart(frame, clients);
+            self.render_categories(frame, categories);
+            self.render_top_apps(frame, applications);
+            return;
+        }
 
         let bottom = Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)])
-            .split(layout[1]);
+            .split(lower);
         // The category list takes the rows it has, down to what leaves
         // the client chart its plot, and the chart takes the rest.
         let column = bottom[0].height;
         let chart_floor = CLIENT_CHART_ROWS.min(column.div_ceil(2));
-        let listed = u16::try_from(self.dpi_categories.len().max(1)).unwrap_or(u16::MAX);
-        let categories = listed
-            .saturating_add(2)
-            .min(column.saturating_sub(chart_floor));
+        let categories = categories.min(column.saturating_sub(chart_floor));
         let left_col =
             Layout::vertical([Constraint::Min(0), Constraint::Length(categories)]).split(bottom[0]);
 

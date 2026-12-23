@@ -16,6 +16,10 @@ mod fetch_tests;
 /// reuses one snapshot.
 const DPI_REUSE: Duration = Duration::from_mins(2);
 
+/// Applications kept for the Statistics screen, which shows as many of the
+/// busiest as it has rows for.
+const LISTED_APPS: usize = 30;
+
 /// Application and category totals, with the reason either is missing.
 #[derive(Debug, Clone, Default)]
 pub(super) struct DpiSnapshot {
@@ -169,7 +173,7 @@ async fn fetch_dpi(controller: &unifly_api::Controller) -> DpiSnapshot {
         }
     }
     apps.sort_by_key(|item| std::cmp::Reverse(item.1));
-    apps.truncate(10);
+    apps.truncate(LISTED_APPS);
     snapshot.apps = apps;
 
     let mut categories: Vec<(String, u64)> = categories_res

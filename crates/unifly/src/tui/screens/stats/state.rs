@@ -339,19 +339,38 @@ mod tests {
         assert_eq!(listed(40), 9, "the chart keeps its time axis");
         assert_eq!(listed(22), 3, "a short screen splits the column in half");
 
-        // A short list hands its rows to the chart.
+        // Short lists hand their rows to the bandwidth chart.
+        let start = |screen: &StatsScreen| {
+            let rows = frame_rows(screen, 103, 40);
+            let chart = rows.iter().position(|row| row.contains("Client Count"));
+            let list = rows.iter().position(|row| row.contains("Categories"));
+            chart.zip(list).unwrap_or_else(|| panic!("{rows:#?}"))
+        };
+        let (crowded, _) = start(&screen);
         let mut data = sample_stats_data(4_000_000.0, 12.0);
         data.dpi_categories.truncate(1);
         screen.apply_action(&Action::StatsUpdated(data));
-        let rows = frame_rows(&screen, 103, 40);
-        let chart = rows.iter().position(|row| row.contains("Client Count"));
-        let list = rows.iter().position(|row| row.contains("Categories"));
-        assert_eq!(list, Some(rows.len() - 4), "{rows:#?}");
-        assert!(
-            chart
-                .zip(list)
-                .is_some_and(|(chart, list)| list - chart > 12)
-        );
+        let (chart, list) = start(&screen);
+        assert!(chart > crowded, "{chart} rows of bandwidth, was {crowded}");
+        assert_eq!(list, 40 - 4, "the list ends the screen");
+        assert!(list - chart >= 9, "the client chart keeps its time axis");
+    }
+
+    #[test]
+    fn a_wide_screen_sets_the_lower_panels_side_by_side_and_fills_them() {
+        let mut screen = connected();
+        let mut data = sample_stats_data(4_000_000.0, 12.0);
+        data.dpi_apps = (0..14_u64)
+            .map(|index| (format!("app-{index:02}"), 100 - index))
+            .collect();
+        screen.apply_action(&Action::StatsUpdated(data));
+
+        let rows = frame_rows(&screen, 183, 50);
+        let top = rows.iter().find(|row| row.contains("Client Count"));
+        let top = top.unwrap_or_else(|| panic!("{rows:#?}"));
+        assert!(top.contains("Categories") && top.contains("Top Applications"));
+        // The last application sits on the panel's bottom border.
+        assert!(rows[47].contains("app-13"), "{rows:#?}");
     }
 
     #[test]
