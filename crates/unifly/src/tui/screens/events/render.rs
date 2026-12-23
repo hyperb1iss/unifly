@@ -10,6 +10,7 @@ use unifly_api::model::{EventCategory, EventSeverity};
 
 use super::punchcard::{PUNCHCARD_HEIGHT, render_punchcard};
 use super::{EventsScreen, View};
+use crate::tui::table::place_detail;
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Click};
 pub(in crate::tui::screens) use crate::tui::widgets::wrap::truncate as clip;
@@ -88,38 +89,42 @@ impl EventsScreen {
             .title_bottom(self.position_line(&view));
         frame.render_widget(block, area);
 
-        let detail = self
-            .detail_open
-            .then(|| self.detail_lines(inner.width))
-            .flatten();
-        // The toolbar is always drawn; the heatmap and the detail pane
-        // share what is left with the list.
-        let free = inner.height.saturating_sub(1);
-        let detail_height = detail.as_ref().map_or(0, |lines| {
-            u16::try_from(lines.len() + 2)
-                .unwrap_or(u16::MAX)
-                .min(free.saturating_sub(MIN_LIST_ROWS))
-        });
-        let heatmap_height = self.heatmap_height(free, detail_height, inner.width);
+        let [toolbar, body] =
+            Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
+        self.render_toolbar(frame, toolbar);
+
+        let detail = self.detail_open && self.selected().is_some();
+        let list_rows = u16::try_from(view.len() + 1).unwrap_or(u16::MAX);
+        let place = |area: Rect| {
+            place_detail(area, list_rows, |width, _| {
+                let lines = self.detail_lines(width).map_or(0, |lines| lines.len() + 2);
+                u16::try_from(lines).unwrap_or(u16::MAX)
+            })
+        };
+        // The heatmap takes rows from the list, and from a detail that is
+        // under the list rather than beside it.
+        let under = place(body).detail;
+        let taken = if detail && under.x == body.x {
+            under.height
+        } else {
+            0
+        };
+        let heatmap_height = self.heatmap_height(body.height, taken, inner.width);
         self.heatmap_shown.set(heatmap_height > 0);
-
-        let layout = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(heatmap_height),
-            Constraint::Min(1),
-            Constraint::Length(detail_height),
-        ])
-        .split(inner);
-
-        self.render_toolbar(frame, layout[0]);
+        let [heatmap, body] =
+            Layout::vertical([Constraint::Length(heatmap_height), Constraint::Min(0)]).areas(body);
         if heatmap_height > 0 {
-            render_punchcard(self.feed.events(), frame, layout[1]);
+            render_punchcard(self.feed.events(), frame, heatmap);
         }
-        self.render_event_list(frame, layout[2], &view);
-        if let Some(lines) = detail
-            && detail_height > 2
-        {
-            Self::render_detail(frame, layout[3], lines);
+
+        if !detail {
+            self.render_event_list(frame, body, &view);
+            return;
+        }
+        let place = place(body);
+        self.render_event_list(frame, place.list, &view);
+        if let Some(lines) = self.detail_lines(place.detail.width) {
+            Self::render_detail(frame, place.detail, lines);
         }
     }
 
@@ -151,6 +156,9 @@ impl EventsScreen {
     }
 
     fn render_event_list(&self, frame: &mut Frame, area: Rect, view: &[usize]) {
+        if area.is_empty() {
+            return;
+        }
         if view.is_empty() {
             self.render_empty(frame, area);
             return;

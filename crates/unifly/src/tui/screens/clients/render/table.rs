@@ -18,7 +18,7 @@ use crate::tui::screens::clients::commands::is_authorized;
 use crate::tui::screens::clients::state::Fetch;
 use crate::tui::screens::clients::view::{FILTER_LABELS, client_name, empty_note};
 use crate::tui::screens::devices::grid;
-use crate::tui::table::{Sheet, known, marker};
+use crate::tui::table::{Sheet, known, marker, place_detail};
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Hint};
 use crate::tui::widgets::{bytes_fmt, signal_bars, sub_tabs, toolbar};
@@ -40,38 +40,27 @@ pub(super) fn render_screen(screen: &ClientsScreen, frame: &mut Frame, area: Rec
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    // An open detail takes the rows its fields need and the table keeps
-    // the rest. On a very short screen the pane takes all of it.
-    let detail_client = screen.detail_client(&filtered);
-    let (table_area, detail_area) = if let Some(client) = detail_client {
-        let room = inner
-            .height
-            .saturating_sub(grid::list_rows_beside_detail(inner.height));
-        let detail = detail_height(screen, client, inner.width, room);
-        let list = grid::list_rows_above_detail(inner.height, detail);
-        let chunks = Layout::vertical([Constraint::Length(list), Constraint::Min(0)]).split(inner);
-        (chunks[0], Some(chunks[1]))
-    } else {
-        (inner, None)
-    };
+    let [toolbar, body] =
+        Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
+    render_filter_bar(screen, frame, toolbar);
 
-    let layout = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(table_area);
-
-    render_filter_bar(screen, frame, layout[0]);
-
-    let selected_idx = screen
-        .detail_client_index(&filtered)
-        .filter(|_| screen.detail_open)
-        .unwrap_or_else(|| screen.selected_index());
     if filtered.is_empty() {
-        grid::note(frame, layout[1], &empty_state(screen));
-    } else {
-        render_client_table(screen, frame, layout[1], &filtered, selected_idx);
+        grid::note(frame, body, &empty_state(screen));
+        return;
     }
-
-    if let (Some(detail_area), Some(client)) = (detail_area, detail_client) {
-        render_detail(screen, frame, detail_area, client);
-    }
+    let Some(client) = screen.detail_client(&filtered) else {
+        render_client_table(screen, frame, body, &filtered, screen.selected_index());
+        return;
+    };
+    let rows = u16::try_from(filtered.len() + 1).unwrap_or(u16::MAX);
+    let place = place_detail(body, rows, |width, room| {
+        detail_height(screen, client, width, room)
+    });
+    let selected = screen
+        .detail_client_index(&filtered)
+        .unwrap_or_else(|| screen.selected_index());
+    render_client_table(screen, frame, place.list, &filtered, selected);
+    render_detail(screen, frame, place.detail, client);
 }
 
 /// What the status bar offers: the commands the selected client can take,
@@ -717,6 +706,27 @@ mod tests {
             column("Network ", "Render"),
             column("Uplink ", "sw-core port 14"),
             "values start in different columns:\n{text}"
+        );
+    }
+
+    #[test]
+    fn the_detail_opens_beside_the_table_where_there_is_room_and_under_it_otherwise() {
+        let mut screen = screen_of(vec![station(), client(41, "edit-bay", &json!({}))]);
+        press(&mut screen, KeyCode::Enter);
+        let title = |rows: &[String]| {
+            let found = rows
+                .iter()
+                .position(|row| row.contains("  ·  Wired \u{2500}"));
+            found.unwrap_or_else(|| panic!("no detail: {rows:#?}"))
+        };
+
+        let wide = draw(&screen, 183, 30);
+        assert!(wide[title(&wide)].contains(" Type "), "{wide:#?}");
+        // Under the last client, with nothing between them.
+        let narrow = draw(&screen, 118, 30);
+        assert!(
+            narrow[title(&narrow) - 1].contains("edit-bay"),
+            "{narrow:#?}"
         );
     }
 

@@ -10,7 +10,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use unifly_api::DeviceState;
 
 use crate::tui::action::{Action, WifiSubTab};
-use crate::tui::screens::devices::grid;
+use crate::tui::table::place_detail;
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Click, ClickLine};
 use crate::tui::widgets::wrap::wrap;
@@ -18,35 +18,12 @@ use crate::tui::widgets::{sub_tabs, toolbar};
 
 use super::{OverviewPanel, WifiScreen};
 
-/// Panel size from which a detail sits beside its table instead of under it.
-const SIDE_PANEL_MIN: (u16, u16) = (110, 18);
-
 /// Rows a panel takes, frame included, when all it has to say is one
 /// note: that nothing is selected, or why it cannot be read.
 const NOTE_PANEL_ROWS: u16 = 5;
 
 /// Rows a table keeps for its header and the note that it has no rows.
 const EMPTY_TABLE_ROWS: u16 = 3;
-
-/// Rows a table keeps above a panel that wants `panel` rows, in `height`
-/// rows of screen: what the panel leaves, never more than the `table`
-/// has rows for, and its share when the panel would take everything. A
-/// screen too short to share goes to the panel whole.
-fn rows_above_panel(height: u16, table: u16, panel: u16) -> u16 {
-    let share = grid::list_rows_beside_detail(height).min(table);
-    height.saturating_sub(panel).clamp(share, table)
-}
-
-/// Where a table's panel goes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PanelPlace {
-    /// Nowhere: the table has the screen.
-    Closed,
-    /// Under the table.
-    Under,
-    /// Beside the table on a screen with room, and under it otherwise.
-    BesideOrUnder,
-}
 
 impl WifiScreen {
     pub(super) fn render_screen(&self, frame: &mut Frame, area: Rect) {
@@ -113,11 +90,7 @@ impl WifiScreen {
         self.render_with_panel(
             frame,
             area,
-            if panel == OverviewPanel::None {
-                PanelPlace::Closed
-            } else {
-                PanelPlace::BesideOrUnder
-            },
+            panel != OverviewPanel::None,
             |width, _| match panel {
                 OverviewPanel::None => 0,
                 OverviewPanel::Detail => self.ap_detail_height(),
@@ -136,14 +109,8 @@ impl WifiScreen {
         self.render_with_panel(
             frame,
             area,
-            if self.ssid_detail_open {
-                PanelPlace::BesideOrUnder
-            } else {
-                PanelPlace::Closed
-            },
-            // Under its table the panel is wide and the table wants the
-            // rows, so the record folds into two columns there.
-            |width, beside| self.ssid_detail_height(width, !beside),
+            self.ssid_detail_open,
+            |width, room| self.ssid_detail_height(width, room),
             |frame, area| self.render_ssid_table(frame, area),
             |frame, area| self.render_ssid_detail(frame, area),
         );
@@ -153,57 +120,33 @@ impl WifiScreen {
         self.render_with_panel(
             frame,
             area,
-            if self.client_detail_open {
-                PanelPlace::Under
-            } else {
-                PanelPlace::Closed
-            },
+            self.client_detail_open,
             |_, _| self.client_detail_height(),
             |frame, area| self.render_client_table(frame, area),
             |frame, area| self.render_client_detail(frame, area),
         );
     }
 
-    /// Draw a table and its panel where `place` puts it, so the table
-    /// stays in view either way. The panel takes the rows `wanted` says
-    /// its content needs at the width it is given, beside the table or
-    /// not, and no more.
+    /// Draw a table and, while it is `open`, its panel, which takes the
+    /// rows `wanted` says its content needs.
     fn render_with_panel(
         &self,
         frame: &mut Frame,
         area: Rect,
-        place: PanelPlace,
-        wanted: impl Fn(u16, bool) -> u16,
+        open: bool,
+        wanted: impl Fn(u16, u16) -> u16,
         table: impl FnOnce(&mut Frame, Rect),
         panel: impl FnOnce(&mut Frame, Rect),
     ) {
-        if place == PanelPlace::Closed {
+        if !open {
             table(frame, area);
             return;
         }
-        let roomy = area.width >= SIDE_PANEL_MIN.0 && area.height >= SIDE_PANEL_MIN.1;
-        if place == PanelPlace::BesideOrUnder && roomy {
-            // A column of air stands in for the frame the table lacks.
-            let [left, _, right] = Layout::horizontal([
-                Constraint::Percentage(56),
-                Constraint::Length(1),
-                Constraint::Min(0),
-            ])
-            .areas(area);
-            table(frame, left);
-            let height = right.height.min(wanted(right.width, true));
-            panel(frame, Rect { height, ..right });
-            return;
+        let place = place_detail(area, self.table_rows(), wanted);
+        if !place.list.is_empty() {
+            table(frame, place.list);
         }
-        let wanted = wanted(area.width, false);
-        let rows = rows_above_panel(area.height, self.table_rows(), wanted);
-        let [above, below] =
-            Layout::vertical([Constraint::Length(rows), Constraint::Min(0)]).areas(area);
-        if !above.is_empty() {
-            table(frame, above);
-        }
-        let height = below.height.min(wanted);
-        panel(frame, Rect { height, ..below });
+        panel(frame, place.detail);
     }
 
     /// The screen title, with the search narrowing the active table. A

@@ -11,7 +11,7 @@ use unifly_api::model::PortState;
 
 use crossterm::event::KeyCode;
 
-use crate::tui::table::{Sheet, known, marker};
+use crate::tui::table::{Sheet, known, marker, place_detail};
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Click, Hint};
 use crate::tui::widgets::{bytes_fmt, status_indicator, sub_tabs, toolbar};
@@ -41,56 +41,29 @@ pub(super) fn render_screen(screen: &DevicesScreen, frame: &mut Frame, area: Rec
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    // An open detail takes the rows its tab needs, and sits right under
-    // the table where the table is shorter than its share, so the tab
-    // strip stays on one row as the tabs change. The table keeps at least
-    // a third of the screen; on a very short one the pane takes all of it.
-    let detail_device = screen.detail_device();
-    let (table_area, detail_area) = if let Some(device) = detail_device {
-        let table = table_rows(filtered.len());
-        let room = inner
-            .height
-            .saturating_sub(grid::list_rows_beside_detail(inner.height).min(table));
-        let pane = detail_height(screen, device, inner.width, room).min(room);
-        let list = (inner.height - pane).min(table);
-        // A filter bar and a header with no device under them say nothing.
-        let list = if list < MIN_TABLE_ROWS { 0 } else { list };
-        let table_area = Rect {
-            height: list,
-            ..inner
-        };
-        let detail_area = Rect {
-            y: inner.y + list,
-            height: pane,
-            ..inner
-        };
-        (table_area, Some(detail_area))
-    } else {
-        (inner, None)
+    let [toolbar, body] =
+        Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
+    render_filter_bar(screen, frame, toolbar);
+
+    let detail = screen.detail_device();
+    let (list, pane) = match detail {
+        Some(device) => {
+            let rows = u16::try_from(filtered.len() + 1).unwrap_or(u16::MAX);
+            let place = place_detail(body, rows, |width, room| {
+                detail_height(screen, device, width, room)
+            });
+            (place.list, place.detail)
+        }
+        None => (body, Rect::default()),
     };
-
-    let layout = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(table_area);
-
-    render_filter_bar(screen, frame, layout[0]);
     if filtered.is_empty() {
-        grid::note(frame, layout[1], &empty_note(screen));
+        grid::note(frame, list, &empty_note(screen));
     } else {
-        render_device_table(screen, frame, layout[1], &filtered, selected_index);
+        render_device_table(screen, frame, list, &filtered, selected_index);
     }
-
-    if let (Some(detail_area), Some(device)) = (detail_area, detail_device) {
-        render_detail(screen, frame, detail_area, device);
+    if let Some(device) = detail {
+        render_detail(screen, frame, pane, device);
     }
-}
-
-/// Fewest rows worth giving the table beside an open detail: the filter
-/// bar, the header, and one device.
-const MIN_TABLE_ROWS: u16 = 3;
-
-/// Rows the table takes to show `devices` of them: the filter bar, the
-/// header, and a row each.
-fn table_rows(devices: usize) -> u16 {
-    u16::try_from(devices).unwrap_or(u16::MAX).saturating_add(2)
 }
 
 /// What the status bar offers: the way into the selected device's detail
@@ -1237,11 +1210,11 @@ mod tests {
         press(&mut screen, KeyCode::Enter);
         screen.set_detail_tab(DeviceDetailTab::Ports);
 
-        // 38 rows inside the border: the table keeps twelve of them, the
-        // filter bar and header among them, however long the port list.
+        // The table keeps a third of the rows under the filter bar, its
+        // header among them, however long the port list.
         let rows = draw(&screen, 120, 40);
-        assert_eq!(tab_row(&rows), 14, "{}", rows.join("\n"));
-        assert!(rows[12].contains("sw-big"), "the open device is in view");
+        assert_eq!(tab_row(&rows), 15, "{}", rows.join("\n"));
+        assert!(rows[13].contains("sw-big"), "the open device is in view");
 
         // On the Overview the table takes back what the pane does not use.
         screen.set_detail_tab(DeviceDetailTab::Overview);
@@ -1289,15 +1262,17 @@ mod tests {
             on_switch(2, "render-01"),
         ])));
 
-        // Seven rows inside the border and a pane of six: the one row
-        // left would hold the filter bar and no device.
-        let rows = draw(&screen, 100, 9);
-        let text = rows.join("\n");
-        assert!(rows[1].contains("sw-core  \u{b7}  USW"), "{text}");
-        assert!(!text.contains("Gateways"), "a bare filter bar:\n{text}");
-        assert!(text.contains("render-01"), "{text}");
+        // A pane of six leaves nothing under the filter bar, and one more
+        // row would hold a header with no device under it.
+        for height in [9, 10] {
+            let rows = draw(&screen, 100, height);
+            let text = rows.join("\n");
+            assert!(rows[2].contains("sw-core  \u{b7}  USW"), "{text}");
+            assert!(!text.contains("Uptime"), "a bare header:\n{text}");
+            assert!(text.contains("render-01"), "{text}");
+        }
 
-        // Two more rows make room for the header and the open device.
+        // The next one makes room for the open device too.
         let rows = draw(&screen, 100, 11);
         assert!(rows[3].contains("sw-core"), "{}", rows.join("\n"));
         assert!(

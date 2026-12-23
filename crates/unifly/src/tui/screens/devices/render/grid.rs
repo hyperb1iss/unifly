@@ -166,33 +166,6 @@ fn cell(field: &Field, label_width: usize, column_width: usize) -> Vec<Span<'sta
     spans
 }
 
-/// Screen height below which an open detail takes the whole screen: the
-/// pane needs its tabs and a few lines more than the table needs two rows.
-const SHARE_FROM: u16 = 12;
-
-/// Rows the table keeps above an open detail in a screen `height` rows
-/// tall: a third, between four and twelve, or none on a very short screen.
-pub fn list_rows_beside_detail(height: u16) -> u16 {
-    if height < SHARE_FROM {
-        0
-    } else {
-        (height / 3).clamp(4, 12)
-    }
-}
-
-/// Rows the table keeps above a detail that wants `detail` rows, borders
-/// included, in a screen `height` rows tall. The detail takes what it
-/// needs and no more, so the list stays in view; the table still keeps
-/// its share when the detail would take everything.
-pub fn list_rows_above_detail(height: u16, detail: u16) -> u16 {
-    let floor = list_rows_beside_detail(height);
-    if floor == 0 {
-        0
-    } else {
-        height.saturating_sub(detail).max(floor)
-    }
-}
-
 /// Draw one muted line in the middle of `area`: the empty, loading, and
 /// no-match states of a list.
 pub fn note(frame: &mut Frame, area: Rect, text: &str) {

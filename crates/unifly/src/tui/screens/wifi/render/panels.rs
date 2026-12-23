@@ -386,14 +386,15 @@ impl WifiScreen {
         rows
     }
 
-    /// Rows the SSID detail takes in a panel `width` wide, frame
-    /// included: its record in one column, or `folded` into two where
-    /// the panel has the width for them.
-    pub(super) fn ssid_detail_height(&self, width: u16, folded: bool) -> u16 {
+    /// Rows the SSID detail takes in a panel `width` wide that may have
+    /// up to `room` of them, frame included.
+    pub(super) fn ssid_detail_height(&self, width: u16, room: u16) -> u16 {
         self.selected_ssid().map_or(NOTE_PANEL_ROWS, |ssid| {
-            let inner = usize::from(width.saturating_sub(2));
-            let rows = if folded { 0 } else { usize::MAX };
-            framed(self.ssid_detail_lines(ssid, inner, rows).len())
+            let inside = |cells: u16| usize::from(cells.saturating_sub(2));
+            framed(
+                self.ssid_detail_lines(ssid, inside(width), inside(room))
+                    .len(),
+            )
         })
     }
 
@@ -439,10 +440,10 @@ impl WifiScreen {
             )));
         }
         // A short panel folds the record into two columns, so none of it
-        // falls off the bottom.
+        // falls off the bottom, and a wide one reads better folded.
         let room = height.saturating_sub(lines.len() + 1);
         let half = width / 2;
-        if rows.len() > room && half >= 28 {
+        if (rows.len() > room && half >= 28) || half >= 48 {
             let (left, right) = rows.split_at(rows.len().div_ceil(2));
             for (index, left) in left.iter().enumerate() {
                 let mut spans = pair(left).to_vec();

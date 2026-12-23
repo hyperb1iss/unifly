@@ -1179,6 +1179,35 @@ fn the_heatmap_yields_to_the_list_on_short_terminals_and_p_toggles_it() {
 }
 
 #[test]
+fn a_detail_beside_the_list_leaves_the_heatmap_and_the_rows_in_place() {
+    let mut screen = connected(FULL);
+    receive(&mut screen, 0..40);
+    let draw = |screen: &EventsScreen, width| {
+        render_lines(width, 50, |frame, area| screen.render(frame, area))
+    };
+    let events = |rows: &[String]| rows.iter().filter(|row| row.contains(" connected")).count();
+    let list = events(&draw(&screen, 183));
+
+    press(&mut screen, KeyCode::Enter);
+    let wide = draw(&screen, 183);
+    let header = wide
+        .iter()
+        .find(|row| row.contains("Category  Message"))
+        .unwrap_or_else(|| panic!("no header: {wide:#?}"));
+    assert!(header.contains("\u{256d} Event "), "{header}");
+    assert!(wide.iter().any(|row| row.contains("  Mon ")), "{wide:#?}");
+    assert!(events(&wide) >= list, "{wide:#?}");
+
+    let narrow = draw(&screen, 100);
+    assert!(!narrow.iter().any(|row| row.contains("  Mon ")));
+    let pane = narrow
+        .iter()
+        .position(|row| row.contains("\u{256d} Event "))
+        .unwrap_or_else(|| panic!("no detail: {narrow:#?}"));
+    assert!(narrow[pane - 1].contains(" connected"), "{narrow:#?}");
+}
+
+#[test]
 fn the_heatmap_takes_one_row_above_its_weekdays() {
     let mut screen = connected(FULL);
     receive(&mut screen, 0..40);

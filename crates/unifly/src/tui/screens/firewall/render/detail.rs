@@ -55,6 +55,8 @@ fn ports_text(ports: &PortSpec) -> String {
         } => {
             let lead = if *match_opposite {
                 "every port except"
+            } else if items.len() == 1 {
+                "port"
             } else {
                 "ports"
             };

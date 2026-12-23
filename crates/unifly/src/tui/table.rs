@@ -4,6 +4,7 @@
 
 mod columns;
 mod groups;
+mod placement;
 mod selection;
 mod sheet;
 
@@ -16,6 +17,7 @@ use ratatui::widgets::{Row, Table, TableState};
 
 pub use columns::{Column, plan_columns};
 pub use groups::{day_label, group_row};
+pub use placement::place_detail;
 pub use selection::reselect;
 pub use sheet::{Laid, Sheet, known};
 

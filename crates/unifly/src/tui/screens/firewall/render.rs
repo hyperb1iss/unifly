@@ -9,18 +9,17 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders};
 
+use unifly_api::model::{FirewallPolicy, PolicyEndpoint};
+
 use crate::tui::action::FirewallSubTab;
+use crate::tui::table::place_detail;
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Click, ClickLine, Hint};
-use crate::tui::widgets::detail_grid::{render_empty, render_panel, split_detail};
+use crate::tui::widgets::detail_grid::{render_empty, render_panel};
 use crate::tui::widgets::{sub_tabs, toolbar};
 
 use super::FirewallScreen;
 use super::reorder::Stage;
-
-/// Rows a table keeps when the detail panel opens: its header and four
-/// rules.
-const MIN_TABLE_ROWS: u16 = 5;
 
 impl FirewallScreen {
     pub(super) fn render_screen(&self, frame: &mut Frame, area: Rect) {
@@ -60,13 +59,15 @@ impl FirewallScreen {
         if self.active_len() == 0 {
             render_empty(frame, layout[1], self.empty_reason());
         } else {
-            let detail = self
-                .detail_open
-                .then(|| self.detail(layout[1].width.saturating_sub(2)))
-                .flatten();
-            let (table, panel) = match &detail {
-                Some((_, lines)) => split_detail(layout[1], lines.len(), MIN_TABLE_ROWS),
-                None => (layout[1], Rect::default()),
+            let detail = |width: u16| self.detail(width.saturating_sub(2));
+            let place = place_detail(layout[1], self.table_rows(), |width, _| {
+                let lines = detail(width).map_or(0, |(_, lines)| lines.len() + 2);
+                u16::try_from(lines).unwrap_or(u16::MAX)
+            });
+            let table = if self.detail_open {
+                place.list
+            } else {
+                layout[1]
             };
             match self.sub_tab {
                 FirewallSubTab::Policies => self.render_policies(frame, table),
@@ -74,10 +75,29 @@ impl FirewallScreen {
                 FirewallSubTab::AclRules => self.render_acl_rules(frame, table),
                 FirewallSubTab::NatPolicies => self.render_nat_policies(frame, table),
             }
-            if let Some((title, lines)) = detail {
-                render_panel(frame, panel, &title, lines);
+            if self.detail_open
+                && let Some((title, lines)) = detail(place.detail.width)
+            {
+                render_panel(frame, place.detail, &title, lines);
             }
         }
+    }
+
+    /// Rows the active table draws: its header, its rules, and the zone
+    /// pairs that head the policies.
+    fn table_rows(&self) -> u16 {
+        let pairs = if self.sub_tab == FirewallSubTab::Policies {
+            let zones = |policy: &FirewallPolicy| {
+                let zone = |end: &PolicyEndpoint| end.zone_id.clone();
+                (zone(&policy.source), zone(&policy.destination))
+            };
+            self.policy_view()
+                .chunk_by(|a, b| zones(a) == zones(b))
+                .count()
+        } else {
+            0
+        };
+        u16::try_from(self.active_len() + pairs + 1).unwrap_or(u16::MAX)
     }
 
     /// A policy move under way, for the right of the toolbar: how far the
