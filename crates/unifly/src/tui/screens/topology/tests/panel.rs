@@ -1,5 +1,6 @@
 //! The panel under the map.
 
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use pretty_assertions::assert_eq;
 
 use super::*;
@@ -126,7 +127,22 @@ fn a_long_client_list_says_how_many_it_leaves_out() {
     let text = panel(&screen, 80, 24).join("\n");
     let shown = text.matches("desk-").count();
     assert!(shown > 10, "{text}");
-    assert!(text.contains(&format!("+{} more", 60 - shown)), "{text}");
+    let more = format!("+{} more", 60 - shown);
+    assert!(text.contains(&more), "{text}");
+
+    // The rest are a tap away, on the device's own screen.
+    let rows = draw(&screen, 80, 24);
+    let click = click_label(&rows, &more, &more);
+    screen.handle_mouse_input(click);
+    let lift = MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        ..click
+    };
+    let action = screen.handle_mouse_input(lift);
+    assert!(
+        matches!(&action, Some(Action::ShowDevice(id)) if id.to_string() == "device-2"),
+        "{action:?}"
+    );
 }
 
 #[test]

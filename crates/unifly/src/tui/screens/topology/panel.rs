@@ -10,13 +10,11 @@ use ratatui::widgets::Paragraph;
 
 use unifly_api::{Client, Device, DeviceState, DeviceType};
 
-use super::TopologyScreen;
 use super::face::{cell_width, fit_cells, speed_label, state_style, traffic};
 use super::site::{LinkKind, client_matches, client_name, full_name, kind_label, trouble};
-use crate::tui::action::Action;
+use super::{Target, TopologyScreen};
 use crate::tui::theme;
 use crate::tui::widgets::bytes_fmt::{fmt_rate, fmt_uptime};
-use crate::tui::widgets::click::Click;
 use crate::tui::widgets::status_indicator::status_span;
 
 /// Width from which one row holds a device's facts; below it they take two.
@@ -308,7 +306,8 @@ impl TopologyScreen {
     }
 
     /// The device's clients in columns, read down and then across. A click
-    /// on one opens it.
+    /// on one opens it, and one on the count of those left out opens the
+    /// device.
     fn render_clients(&self, frame: &mut Frame, area: Rect, index: usize) {
         if area.is_empty() {
             return;
@@ -365,10 +364,7 @@ impl TopologyScreen {
             });
             let entry = Line::from(vec![Span::styled(name, style), Span::raw(pad), link]);
             frame.render_widget(Paragraph::new(entry), cell(at));
-            hits.push(
-                cell(at),
-                Click::Action(Action::ShowClient(client.id.clone())),
-            );
+            hits.push(cell(at), Target::Client(client.id.clone()));
         }
         if shown < total {
             let more = Span::styled(
@@ -378,6 +374,9 @@ impl TopologyScreen {
                     .add_modifier(Modifier::BOLD),
             );
             frame.render_widget(Paragraph::new(more), cell(shown));
+            // The device's own screen lists every one of them.
+            let device = self.site.devices[index].id.clone();
+            hits.push(cell(shown), Target::Device(device));
         }
     }
 

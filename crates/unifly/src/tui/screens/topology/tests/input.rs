@@ -278,6 +278,35 @@ fn a_tap_selects_a_device_and_a_second_tap_opens_it() {
 }
 
 #[test]
+fn a_refresh_during_a_tap_cannot_change_what_it_lands_on() {
+    let refresh = |screen: &mut TopologyScreen, devices: Vec<Arc<Device>>| {
+        screen.apply_action(&Action::DevicesUpdated(Arc::new(devices)));
+    };
+    let down = |(column, row)| mouse(MouseEventKind::Down(MouseButton::Left), column, row);
+
+    // The device under the finger leaves the site before it lifts.
+    let mut screen = at(Level::Compact, "core", screen_with(harbor()));
+    let (column, row) = place(&screen, "edge");
+    screen.handle_mouse_input(down((column, row)));
+    let mut devices = harbor();
+    devices.retain(|device| device.name.as_deref() != Some("edge"));
+    refresh(&mut screen, devices);
+    let action = release(&mut screen, column, row);
+    assert!(action.is_none(), "{action:?}");
+    assert_eq!(selected(&screen), "core");
+
+    // The list comes back in another order, before the press and again
+    // before the release, with no frame drawn in between.
+    let mut screen = at(Level::Compact, "core", screen_with(harbor()));
+    let (column, row) = place(&screen, "ap-hall");
+    refresh(&mut screen, harbor().into_iter().rev().collect());
+    screen.handle_mouse_input(down((column, row)));
+    refresh(&mut screen, harbor());
+    release(&mut screen, column, row);
+    assert_eq!(selected(&screen), "ap-hall");
+}
+
+#[test]
 fn a_cursor_whose_device_leaves_the_site_goes_with_it() {
     let mut screen = at(Level::Compact, "ap-hall", screen_with(harbor()));
     let mut devices = harbor();

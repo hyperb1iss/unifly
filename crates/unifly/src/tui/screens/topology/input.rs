@@ -1,10 +1,11 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
+use unifly_api::EntityId;
+
 use super::nav::{Direction, neighbor};
 use super::site::trouble;
-use super::{Press, TopologyScreen};
+use super::{Press, Target, TopologyScreen};
 use crate::tui::action::Action;
-use crate::tui::widgets::click::Click;
 
 /// Cells one pan step moves the map, across and down.
 const PAN: (i32, i32) = (8, 3);
@@ -195,8 +196,9 @@ impl TopologyScreen {
 
     /// A tap selects the device under it, and a tap on the selected device
     /// opens it, like `Enter`.
-    fn tap(&mut self, index: usize) -> Option<Action> {
-        let id = self.site.devices.get(index)?.id.clone();
+    fn tap(&mut self, id: EntityId) -> Option<Action> {
+        // It may have left the site since it was drawn.
+        self.site.devices.iter().find(|device| device.id == id)?;
         if self.selected.as_ref() == Some(&id) {
             return Some(Action::ShowDevice(id));
         }
@@ -210,14 +212,14 @@ impl TopologyScreen {
     pub(super) fn handle_mouse_input(&mut self, mouse: MouseEvent) -> Option<Action> {
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                let node = match self.hits.borrow().clicked(mouse) {
-                    Some(Click::Row(index)) => Some(index),
-                    Some(Click::Action(action)) => return Some(action),
-                    _ => None,
+                let device = match self.hits.borrow().clicked(mouse) {
+                    Some(Target::Device(id)) => Some(id),
+                    Some(Target::Client(id)) => return Some(Action::ShowClient(id)),
+                    None => None,
                 };
                 self.press = Some(Press {
                     at: (mouse.column, mouse.row),
-                    node,
+                    device,
                     dragged: false,
                 });
                 None
@@ -243,7 +245,7 @@ impl TopologyScreen {
                 if press.dragged {
                     return None;
                 }
-                self.tap(press.node?)
+                self.tap(press.device?)
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let up = mouse.kind == MouseEventKind::ScrollUp;

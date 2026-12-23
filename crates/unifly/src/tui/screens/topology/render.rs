@@ -7,14 +7,14 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use super::TopologyScreen;
 use super::face::{Level, cell_width, speed_label, state_style};
 use super::layout::{Map, STRAYS_HEADING, Wire, cells};
 use super::pen::{Arms, Pen, Stroke, Wiring, joint};
 use super::site::{LinkKind, trouble};
 use super::state::Scene;
+use super::{Target, TopologyScreen};
 use crate::tui::theme;
-use crate::tui::widgets::click::{self, Click, Hint};
+use crate::tui::widgets::click::{self, Hint};
 
 /// How the cursor changes a device's drawing.
 #[derive(Debug, Clone, Copy)]
@@ -60,9 +60,12 @@ impl TopologyScreen {
             origin: scene.origin,
         };
         self.draw_map(&mut pen, &scene.map);
-        for (index, node) in scene.map.nodes.iter().enumerate() {
+        for (device, node) in self.site.devices.iter().zip(&scene.map.nodes) {
             let shown = pen.clip(node.x, node.y, node.width, node.height);
-            self.hits.borrow_mut().push(shown, Click::Row(index));
+            if !shown.is_empty() {
+                let target = Target::Device(device.id.clone());
+                self.hits.borrow_mut().push(shown, target);
+            }
         }
         self.render_panel(frame, scene.panel, border_style);
     }
