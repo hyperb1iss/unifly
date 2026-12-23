@@ -74,6 +74,10 @@ impl App {
             return Ok(self.handle_prompt_key_event(key));
         }
 
+        if (self.help_visible || self.notices_visible) && self.overlay_scroll_key(key) {
+            return Ok(None);
+        }
+
         if self.help_visible {
             return Ok(match key.code {
                 KeyCode::Esc | KeyCode::Char('?' | 'q') if !is_chord(key) => {
@@ -217,6 +221,8 @@ impl App {
         if let Some(by) = click::wheel_delta(mouse) {
             if let Some(picker) = &mut self.theme_picker {
                 picker.step(by);
+            } else if self.help_visible || self.notices_visible {
+                self.scroll_overlay(by);
             } else {
                 self.step_palette(by);
             }
@@ -631,14 +637,14 @@ mod tests {
                 .is_none(),
             "a tap inside the overlay does nothing"
         );
-        let action = tap(&mut app, "to close", "Esc to close");
+        let action = tap(&mut app, "Esc close", "close");
         assert!(matches!(action, Some(Action::ToggleHelp)), "{action:?}");
         app.help_visible = false;
 
         app.about_visible = true;
-        let action = tap(&mut app, "onate", "onate");
+        let action = tap(&mut app, "d donate", "donate");
         assert!(matches!(action, Some(Action::OpenDonate)), "{action:?}");
-        let action = tap(&mut app, "to close", "Esc or a to close");
+        let action = tap(&mut app, "Esc close", "close");
         assert!(matches!(action, Some(Action::ToggleAbout)), "{action:?}");
         app.about_visible = false;
 
@@ -885,7 +891,7 @@ mod tests {
             "Notifications",
             "Refresh now, or retry",
             "Select text",
-            "Esc to close",
+            "Esc close",
         ] {
             assert!(text.contains(needed), "{needed}:\n{text}");
         }
@@ -903,16 +909,21 @@ mod tests {
         assert!(text.contains("Search this screen"), "{text}");
 
         // A description longer than its column continues on the next row.
-        let lines = super::super::render::help_column_text(
+        let lines: Vec<String> = super::super::overlays::help_column(
+            "Screen",
             &[("x", "Archive the selected alarm and reload the list")],
-            38,
-        );
+            36,
+        )
+        .iter()
+        .map(|line| line.to_string().trim_end().to_owned())
+        .collect();
         assert_eq!(
             lines,
             [
-                "  x           Archive the selected",
-                "              alarm and reload the",
-                "              list"
+                "Screen",
+                "x           Archive the selected",
+                "            alarm and reload the",
+                "            list"
             ]
         );
     }
@@ -1166,7 +1177,7 @@ mod tests {
         assert!(matches!(help, Some(Action::ToggleHelp)), "{help:?}");
         app.process_action(&Action::ToggleHelp).expect("open help");
         let text = render_lines(100, 30, |frame, _| app.render(frame)).join("\n");
-        assert!(text.contains("Keyboard Shortcuts"), "{text}");
+        assert!(text.contains("Keyboard shortcuts"), "{text}");
         assert!(text.contains("Setup screen"), "{text}");
         assert!(!text.contains("Jump to screen"), "{text}");
         let close = app

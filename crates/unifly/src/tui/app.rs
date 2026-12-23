@@ -11,6 +11,7 @@ mod monitor;
 mod navigation;
 mod networks_firewall;
 mod notify;
+mod overlays;
 mod palette;
 mod render;
 mod rule_switch;
@@ -89,6 +90,8 @@ pub struct App {
     recent_jumps: VecDeque<palette::Target>,
     /// The open theme picker.
     theme_picker: Option<ThemePicker>,
+    /// Rows the help or notifications overlay is scrolled by.
+    overlay_scroll: usize,
     /// Text on its way to the terminal's clipboard.
     clipboard: Option<String>,
     /// The toast that said what was last copied.
@@ -205,6 +208,7 @@ impl App {
             inventory: palette::Inventory::default(),
             recent_jumps: VecDeque::new(),
             theme_picker: None,
+            overlay_scroll: 0,
             clipboard: None,
             copy_toast: None,
             config_path: None,

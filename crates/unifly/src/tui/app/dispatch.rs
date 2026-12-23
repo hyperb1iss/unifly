@@ -67,9 +67,11 @@ impl App {
             Action::OpenThemePicker => self.open_theme_picker(),
             Action::ToggleHelp => {
                 self.help_visible = !self.help_visible;
+                self.overlay_scroll = 0;
             }
             Action::ToggleNotices => {
                 self.notices_visible = !self.notices_visible;
+                self.overlay_scroll = 0;
             }
             Action::ToggleAbout => {
                 self.about_visible = !self.about_visible;

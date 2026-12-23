@@ -9,6 +9,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -18,7 +19,8 @@ use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use super::App;
 use crate::tui::action::{Action, Notification, NotificationLevel};
 use crate::tui::theme;
-use crate::tui::widgets::click::Click;
+use crate::tui::widgets::click::{Click, Hint};
+use crate::tui::widgets::modal::Modal;
 use crate::tui::widgets::wrap::{wrap, wrap_clamped};
 
 /// Toasts drawn at once; older ones wait in the history.
@@ -235,7 +237,7 @@ fn level_style(level: NotificationLevel, progress: bool) -> (ratatui::style::Col
         NotificationLevel::Success => (theme::success(), "\u{2713}"),
         NotificationLevel::Error => (theme::error(), "\u{2717}"),
         NotificationLevel::Warning => (theme::warning(), "!"),
-        NotificationLevel::Info => (theme::accent_secondary(), "\u{00B7}"),
+        NotificationLevel::Info => (theme::accent_secondary(), "i"),
     }
 }
 
@@ -391,78 +393,65 @@ impl App {
     }
 
     /// Draw the notification history: everything shown this session,
-    /// newest first, in full.
+    /// newest first, in full. One longer than its box scrolls.
     pub(super) fn render_notices_overlay(&mut self, frame: &mut Frame, area: Rect) {
-        let width = 76u16.min(area.width.saturating_sub(4));
-        let text_width = usize::from(width.saturating_sub(16));
-        let wanted: usize = self
-            .notices
-            .history
-            .iter()
-            .map(|past| wrap(&past.notification.message, text_width).len())
-            .sum();
-        let height = u16::try_from(wanted.max(1) + 2)
-            .unwrap_or(u16::MAX)
-            .min(area.height.saturating_sub(4));
-        let overlay = Rect::new(
-            area.x + area.width.saturating_sub(width) / 2,
-            area.y + area.height.saturating_sub(height) / 2,
-            width,
-            height,
-        );
-        Self::register_modal(&mut self.hits, area, overlay);
-
-        frame.render_widget(Clear, overlay);
-        let block = Block::default()
-            .title(" Notifications ")
-            .title_style(theme::title_style())
-            .title_bottom(Line::from(Span::styled(
-                " Esc or n to close ",
+        let width = 76u16.min(area.width.saturating_sub(2));
+        let text_width = usize::from(width).saturating_sub(4 + STAMP_WIDTH);
+        let mut lines = history_lines(&self.notices.history, text_width);
+        if lines.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "Nothing yet. Results and errors from this session land here.",
                 theme::key_hint(),
-            )))
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(theme::border_focused())
-            .style(Style::default().bg(theme::bg_base()));
-        let inner = block.inner(overlay);
-        frame.render_widget(block, overlay);
-
-        if self.notices.history.is_empty() {
-            frame.render_widget(
-                Paragraph::new(Span::styled(
-                    "  Nothing yet. Results and errors from this session land here.",
-                    theme::key_hint(),
-                )),
-                inner,
-            );
-            return;
+            )));
         }
 
-        let text_width = inner.width.saturating_sub(14);
-        let mut y = inner.y;
-        for past in &self.notices.history {
-            let lines = wrap(&past.notification.message, usize::from(text_width));
-            let rows = u16::try_from(lines.len()).unwrap_or(u16::MAX);
-            if y.saturating_add(rows) > inner.bottom() {
-                break;
-            }
-            let (color, icon) = level_style(past.notification.level, false);
-            let stamp = Line::from(vec![
-                Span::styled(
-                    format!(" {} ", past.at.strftime("%H:%M:%S")),
-                    theme::key_hint(),
-                ),
-                Span::styled(format!("{icon} "), Style::default().fg(color)),
-            ]);
-            frame.render_widget(Paragraph::new(stamp), Rect::new(inner.x, y, 12, 1));
-            frame.render_widget(
-                Paragraph::new(text_lines(lines))
-                    .style(Style::default().fg(theme::text_secondary())),
-                Rect::new(inner.x.saturating_add(12), y, text_width, rows),
-            );
-            y = y.saturating_add(rows);
+        // Both borders and a blank row above and below.
+        let height = u16::try_from(lines.len() + 4).unwrap_or(u16::MAX);
+        let mut keys = vec![Hint::button("Esc", "close", KeyCode::Esc)];
+        if height > area.height.saturating_sub(2) {
+            keys.insert(0, Hint::info("\u{2191}/\u{2193}", "scroll"));
+        }
+        let inner = Modal::new("Notifications").footer(&keys).draw(
+            frame,
+            area,
+            (width, height),
+            &mut self.hits,
+        );
+        let inner = Rect {
+            y: inner.y.saturating_add(1),
+            height: inner.height.saturating_sub(2),
+            ..inner
+        };
+        let first = self.overlay_first_row(lines.len(), inner.height);
+        frame.render_widget(Paragraph::new(lines).scroll((first, 0)), inner);
+    }
+}
+
+/// Columns a history row spends on its time and icon.
+const STAMP_WIDTH: usize = 12;
+
+/// The history as rows of text, each message under its own time.
+fn history_lines(history: &VecDeque<Past>, text_width: usize) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    for past in history {
+        let (color, icon) = level_style(past.notification.level, false);
+        let mut lead = vec![
+            Span::styled(
+                format!("{}  ", past.at.strftime("%H:%M:%S")),
+                theme::key_hint(),
+            ),
+            Span::styled(format!("{icon} "), Style::default().fg(color)),
+        ];
+        for text in wrap(&past.notification.message, text_width) {
+            let mut line = std::mem::replace(&mut lead, vec![Span::raw(" ".repeat(STAMP_WIDTH))]);
+            line.push(Span::styled(
+                text,
+                Style::default().fg(theme::text_secondary()),
+            ));
+            lines.push(Line::from(line));
         }
     }
+    lines
 }
 
 #[cfg(test)]
@@ -603,5 +592,35 @@ mod tests {
         );
         let status = rows.last().expect("status bar drawn");
         assert!(status.contains("? help"), "{status}");
+    }
+    /// The history opens at its newest entry and scrolls to the oldest
+    /// when the terminal cannot show it all.
+    #[test]
+    fn a_history_longer_than_its_box_scrolls_to_the_end() {
+        let mut app = app();
+        for index in 0..30 {
+            app.show_notification(Notification::info(format!("result {index:02}")));
+        }
+        app.notices_visible = true;
+        let press = |app: &mut App, key| {
+            app.handle_key_event(KeyCode::Char(key).into())
+                .expect("key");
+        };
+        let shown = |app: &mut App| render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
+        let first = shown(&mut app);
+        assert!(
+            first.contains("result 29") && !first.contains("result 00"),
+            "{first}"
+        );
+        assert!(first.contains("scroll"), "{first}");
+
+        press(&mut app, 'G');
+        let last = shown(&mut app);
+        assert!(
+            last.contains("result 00") && !last.contains("result 29"),
+            "{last}"
+        );
+        press(&mut app, 'k');
+        assert!(shown(&mut app).contains("result 01"));
     }
 }
