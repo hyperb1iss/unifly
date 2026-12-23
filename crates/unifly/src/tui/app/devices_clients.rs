@@ -8,7 +8,7 @@ use color_eyre::eyre::Result;
 use tracing::warn;
 
 use unifly_api::model::{PoeMode, PortProfile};
-use unifly_api::{Client, Command, Controller, CoreError, EntityId, PortProfileUpdate};
+use unifly_api::{Client, Command, CoreError, EntityId, PortProfileUpdate};
 
 use super::App;
 use crate::sanitizer::Sanitizer;
@@ -298,18 +298,13 @@ impl App {
         });
     }
 
-    /// The address the client's screens show as `shown`: the prompt opens
-    /// on the one it holds, which a redacting session replaces.
-    fn real_client_ipv4(&self, id: &EntityId, shown: Ipv4Addr) -> Ipv4Addr {
-        let store = self.controller.as_ref().map(Controller::store);
-        let client = store.and_then(|store| store.client_by_id(id));
-        let (Some(sanitizer), Some(client)) = (&self.sanitizer, client) else {
-            return shown;
-        };
-        let held = client.fixed_ip.map(IpAddr::V4).into_iter().chain(client.ip);
-        match sanitizer.real_ip(IpAddr::V4(shown), held) {
-            IpAddr::V4(real) => real,
-            IpAddr::V6(_) => shown,
+    /// The address the screens show as `shown`: the prompt opens on the one
+    /// the client holds, which a redacting session replaces.
+    fn real_ipv4(&self, shown: Ipv4Addr) -> Ipv4Addr {
+        let sanitizer = self.sanitizer.as_ref();
+        match sanitizer.map(|sanitizer| sanitizer.real_ip(shown.into())) {
+            Some(IpAddr::V4(real)) => real,
+            _ => shown,
         }
     }
 
@@ -326,7 +321,7 @@ impl App {
             self.report_gone(&name);
             return;
         };
-        let ip = self.real_client_ipv4(id, ip);
+        let ip = self.real_ipv4(ip);
         let command = Command::SetClientFixedIp {
             mac: mac.clone(),
             ip,
@@ -551,6 +546,14 @@ mod tests {
         let held = store.client_by_id(&client.id).expect("still connected");
         let shown = sanitizer.sanitize_client(&held).fixed_ip.expect("reserved");
         assert_ne!(shown, real);
+        // Someone else moves it while the prompt is open.
+        demo.execute(Command::SetClientFixedIp {
+            mac: client.mac.clone(),
+            ip: Ipv4Addr::new(8, 8, 4, 6),
+            network_id: None,
+        })
+        .await
+        .expect("another reservation");
         let mut app = App::new(Some(demo), Some(sanitizer), false, true);
 
         app.process_action(&Action::RequestSetFixedIp {

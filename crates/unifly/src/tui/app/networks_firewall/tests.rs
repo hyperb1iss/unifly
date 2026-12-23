@@ -164,7 +164,8 @@ async fn a_refused_save_keeps_the_form_and_a_good_one_closes_it_on_fresh_data() 
 }
 
 /// A redacting form opens on stand-ins. Editing one part of a field must
-/// not send the controller the stand-in in the rest of it.
+/// not send the controller the stand-in in the rest of it, whatever the
+/// network's record has come to say while the form was open.
 #[tokio::test]
 async fn a_redacted_address_is_saved_as_the_real_one() {
     let (_, demo) = networks_app().await;
@@ -172,29 +173,26 @@ async fn a_redacted_address_is_saved_as_the_real_one() {
         id: network(&demo.networks_snapshot(), name).id.clone(),
         update,
     };
-    demo.execute(update(
-        "Studio",
-        UpdateNetworkRequest {
-            dhcp: Some(DhcpUpdate {
-                range_start: None,
-                range_stop: None,
-                dns_servers: Some(vec!["8.8.8.8".into()]),
-            }),
+    let public = |server: &str, subnet: &str| {
+        let dhcp = DhcpUpdate {
+            range_start: None,
+            range_stop: None,
+            dns_servers: Some(vec![server.into()]),
+        };
+        let studio = UpdateNetworkRequest {
+            dhcp: Some(dhcp),
             ..UpdateNetworkRequest::default()
-        },
-    ))
-    .await
-    .expect("a public DNS server");
-    demo.execute(update(
-        "Render",
-        UpdateNetworkRequest {
-            subnet: Some("8.8.4.1/28".into()),
+        };
+        let render = UpdateNetworkRequest {
+            subnet: Some(subnet.into()),
             dhcp_enabled: Some(false),
             ..UpdateNetworkRequest::default()
-        },
-    ))
-    .await
-    .expect("a public subnet");
+        };
+        [update("Studio", studio), update("Render", render)]
+    };
+    for command in public("8.8.8.8", "8.8.4.1/28") {
+        demo.execute(command).await.expect("a public address");
+    }
     let sanitizer = Arc::new(Sanitizer::new(&DemoConfig {
         enabled: true,
         ..DemoConfig::default()
@@ -223,6 +221,10 @@ async fn a_redacted_address_is_saved_as_the_real_one() {
         }
         let form = screen(&mut app);
         assert!(!form.contains("8.8."), "{form}");
+        let [studio, render] = public("9.9.9.9", "9.9.8.1/28");
+        demo.execute(if name == "Studio" { studio } else { render })
+            .await
+            .expect("another admin's change");
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Char('y'));
         run_until(&mut app, |action| matches!(action, Action::Notify(_))).await;

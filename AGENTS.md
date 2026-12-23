@@ -1046,7 +1046,9 @@ Check them by hand only when bumping the version outside `release.yml`.
 - **Never write a stand-in back.** Under redaction a prompt or a form opens
   on stand-in values. An answer equal to one is a no-op (the port rename), and
   an address goes through `Sanitizer::real_ip` before it is sent (network
-  saves and fixed IPs).
+  saves and fixed IPs). That looks it up in the sanitizer's own record of what
+  it handed out, never in the store: a refresh may have changed the network or
+  the client since the form opened.
 - **Firewall reordering is a draft.** `K`/`J` move the policy on screen
   only; `Enter` sends one `Action::MovePolicy` with the net steps and
   `Esc` drops the draft. Nothing is written per keypress.

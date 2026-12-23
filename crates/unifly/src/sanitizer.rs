@@ -53,7 +53,9 @@ pub struct Sanitizer {
     ssid_map: DashMap<String, String>,
     ip_map: DashMap<Ipv4Addr, Ipv4Addr>,
     ipv6_map: DashMap<Ipv6Addr, Ipv6Addr>,
-    ipv6_stand_ins: DashMap<Ipv6Addr, ()>,
+    /// The address each stand-in was handed out for, the first one should
+    /// the IPv4 stand-ins ever run out and repeat.
+    real_ips: DashMap<IpAddr, IpAddr>,
     mac_map: DashMap<String, String>,
     /// Every stand-in handed out, so text or values that already carry
     /// one are never mapped a second time.
@@ -122,7 +124,7 @@ impl Sanitizer {
             ssid_map: DashMap::new(),
             ip_map: DashMap::new(),
             ipv6_map: DashMap::new(),
-            ipv6_stand_ins: DashMap::new(),
+            real_ips: DashMap::new(),
             mac_map: DashMap::new(),
             name_stand_ins: DashMap::new(),
             ssid_stand_ins: DashMap::new(),
@@ -160,10 +162,11 @@ impl Sanitizer {
         if !self.redacts_ipv4(ip) {
             return ip;
         }
-        *self
-            .ip_map
-            .entry(ip)
-            .or_insert_with(|| ipv4_stand_in(self.wan_ip_counter.fetch_add(1, Ordering::Relaxed)))
+        *self.ip_map.entry(ip).or_insert_with(|| {
+            let stand_in = ipv4_stand_in(self.wan_ip_counter.fetch_add(1, Ordering::Relaxed));
+            self.real_ips.entry(stand_in.into()).or_insert(ip.into());
+            stand_in
+        })
     }
 
     pub fn sanitize_ip(&self, ip: IpAddr) -> IpAddr {
@@ -178,14 +181,12 @@ impl Sanitizer {
         ip.map(|ip| self.sanitize_ip(ip))
     }
 
-    /// The address a screen shows as `shown`, when it is one of `held`. A
-    /// form opened on stand-ins hands them back, and the controller has
-    /// never seen them.
+    /// The address that screens show as `shown`. A form opened on stand-ins
+    /// hands them back, and the controller has never seen them. One that
+    /// was never handed out is what the user typed.
     #[cfg(feature = "tui")]
-    pub(crate) fn real_ip(&self, shown: IpAddr, held: impl IntoIterator<Item = IpAddr>) -> IpAddr {
-        held.into_iter()
-            .find(|ip| self.sanitize_ip(*ip) == shown)
-            .unwrap_or(shown)
+    pub(crate) fn real_ip(&self, shown: IpAddr) -> IpAddr {
+        self.real_ips.get(&shown).map_or(shown, |real| *real)
     }
 
     /// The stand-in for an IPv6 address: one per address, so the same
@@ -199,7 +200,7 @@ impl Sanitizer {
         if ip.is_loopback()
             || ip.is_unspecified()
             || (first, second) == (0x2001, 0xdb8)
-            || self.ipv6_stand_ins.contains_key(&ip)
+            || self.real_ips.contains_key(&IpAddr::V6(ip))
         {
             return ip;
         }
@@ -211,7 +212,7 @@ impl Sanitizer {
                 Ipv6Scope::LinkLocal => (0xfe80 << 112) + (0xcafe << 16),
             };
             let stand_in = Ipv6Addr::from_bits(prefix + u128::from(index));
-            self.ipv6_stand_ins.insert(stand_in, ());
+            self.real_ips.insert(stand_in.into(), ip.into());
             stand_in
         })
     }
@@ -1655,6 +1656,20 @@ mod tests {
         for (real, shown) in real.iter().zip(&shown) {
             assert_ne!(real, shown);
             assert_eq!(sanitizer.sanitize_ip(*shown), *shown, "redacted twice");
+        }
+    }
+
+    #[cfg(feature = "tui")]
+    #[test]
+    fn a_stand_in_leads_back_to_its_address_and_anything_else_is_as_typed() {
+        let sanitizer = Sanitizer::new(&test_config());
+        let ip = |text: &str| text.parse::<IpAddr>().expect("address");
+        for real in ["8.8.8.8", "2606:4700::1111", "fe80::1", "10.40.0.1"] {
+            let shown = sanitizer.sanitize_ip(ip(real));
+            assert_eq!(sanitizer.real_ip(shown), ip(real));
+        }
+        for typed in ["9.9.9.9", "198.51.100.200", "2001:db8::5"] {
+            assert_eq!(sanitizer.real_ip(ip(typed)), ip(typed));
         }
     }
 
