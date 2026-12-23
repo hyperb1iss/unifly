@@ -11,6 +11,7 @@ use image::DynamicImage;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Rect, Size};
 use ratatui::widgets::Widget;
+use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use ratatui_image::picker::{Capability, Picker, ProtocolType};
 use ratatui_image::protocol::Protocol;
 use ratatui_image::protocol::kitty::Kitty;
@@ -105,13 +106,23 @@ struct ChartCache {
     transmits: Vec<String>,
 }
 
+/// What to ask the terminal. A chart is a few flat colors, which deflate to a
+/// small share of their size. Sent raw it is megabytes, and the terminal
+/// stops drawing while it reads them. The crate leaves this off by default.
+fn probe_options() -> QueryStdioOptions {
+    QueryStdioOptions {
+        kitty_compression: true,
+        ..QueryStdioOptions::default()
+    }
+}
+
 pub fn probe_stdio() -> GraphicsProtocol {
     if render_caps::graphics_disabled() {
         store_picker(None);
         return GraphicsProtocol::None;
     }
 
-    match Picker::from_query_stdio() {
+    match Picker::from_query_stdio_with_options(probe_options()) {
         Ok(mut picker) => {
             if let Some(protocol) = render_caps::forced_graphics_protocol() {
                 if let Some(protocol_type) = picker_protocol_from_graphics(protocol) {
@@ -557,7 +568,7 @@ mod tests {
     use super::{
         CHART_CACHE_CAPACITY, CHART_IMAGES_PER_SLOT, CHART_MIN_REFRESH_INTERVAL, ChartCache,
         ChartImageKey, ChartSlotKey, EncodedChart, KittyImage, delete_commands,
-        picker_protocol_from_graphics, protocol_from_picker,
+        picker_protocol_from_graphics, probe_options, protocol_from_picker,
     };
     use crate::tui::render_caps::GraphicsProtocol;
     use image::DynamicImage;
@@ -583,6 +594,11 @@ mod tests {
 
     fn retired_ids(cache: &ChartCache) -> Vec<u32> {
         cache.retired.iter().map(|image| image.id).collect()
+    }
+
+    #[test]
+    fn the_probe_asks_whether_charts_can_go_out_compressed() {
+        assert!(probe_options().kitty_compression);
     }
 
     #[test]

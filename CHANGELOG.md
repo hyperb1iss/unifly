@@ -85,6 +85,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   cannot run. It used to report success.
 - Firewall policies show the protocol and schedule they are limited to. The TUI
   said `Any` and `Always` for every policy, and JSON left both empty.
+- The TUI no longer stalls each time a traffic chart changes. In terminals with
+  kitty graphics, such as Ghostty and kitty, every chart went out as megabytes
+  of raw pixels. It is compressed now, about 1% of the size, which SSH feels
+  most.
 - Closing the terminal window while the TUI runs no longer crashes it.
 - A TUI confirmation takes `y` only once all of it has been on screen, and
   never from a key held down since before. A long one scrolls.
