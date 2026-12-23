@@ -51,15 +51,20 @@ pub fn derive_tokens(theme: &mut opaline::Theme) {
     theme.register_default_token("unifly.events.density.high", accent_secondary);
 }
 
+const DEFAULT_THEME: &str = "silkcircuit-neon";
+
 /// Initialize the theme subsystem. Call early in `main()`, before any rendering.
 ///
 /// Resolution priority: explicit name > default (`silkcircuit-neon`).
-pub fn initialize(theme_name: Option<&str>) {
-    let name = theme_name.unwrap_or("silkcircuit-neon");
-    if let Err(e) = opaline::load_theme_by_name_with(name, derive_tokens) {
-        tracing::warn!("failed to load theme '{name}': {e}, falling back to default");
-        let _ = opaline::load_theme_by_name_with("silkcircuit-neon", derive_tokens);
-    }
+/// A name that does not load leaves the default in place, and the error says
+/// so for the reader.
+pub fn initialize(theme_name: Option<&str>) -> Result<(), String> {
+    let name = theme_name.unwrap_or(DEFAULT_THEME);
+    opaline::load_theme_by_name_with(name, derive_tokens).map_err(|error| {
+        tracing::warn!("failed to load theme '{name}': {error}, falling back to default");
+        let _ = opaline::load_theme_by_name_with(DEFAULT_THEME, derive_tokens);
+        format!("No theme is called '{name}', so this is {DEFAULT_THEME}. Press Ctrl+k and pick Change the theme to see them all")
+    })
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────

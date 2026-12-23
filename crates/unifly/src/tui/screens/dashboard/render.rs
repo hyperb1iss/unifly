@@ -191,19 +191,15 @@ mod tests {
             text.contains("\u{2502} Gateway "),
             "the gateway line is drawn:\n{text}"
         );
-        for real in ["73.45.67", "2601:646", "75.75.7"] {
+        for real in ["73.45.67", "2601:646", "75.75.7", "Comcast"] {
             assert!(!text.contains(real), "the panel shows {real}:\n{text}");
         }
-        assert!(
-            text.contains("Comcast"),
-            "ISP names stay unless redact_isp is on"
-        );
 
         let text = draw(&DemoConfig {
-            redact_isp: true,
+            redact_isp: false,
             ..DemoConfig::default()
         });
-        assert!(!text.contains("Comcast"), "{text}");
+        assert!(text.contains("Comcast"), "{text}");
     }
 
     #[test]

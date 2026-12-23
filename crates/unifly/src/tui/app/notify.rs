@@ -247,6 +247,18 @@ fn text_lines(lines: Vec<String>) -> Vec<Line<'static>> {
 }
 
 impl App {
+    /// Open with these on screen: what the launch could not do as asked.
+    #[must_use]
+    pub(in crate::tui) fn with_warnings(
+        mut self,
+        warnings: impl IntoIterator<Item = String>,
+    ) -> Self {
+        for warning in warnings {
+            self.show_notification(Notification::warning(warning));
+        }
+        self
+    }
+
     /// Show a toast. Every toast passes through here, so its text is
     /// sanitized once for all of them.
     pub(super) fn show_notification(&mut self, notification: Notification) {

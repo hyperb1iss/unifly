@@ -67,7 +67,7 @@ pub struct GlobalOpts {
     #[arg(long, global = true, help_heading = GLOBAL_OPTIONS)]
     pub no_cache: bool,
 
-    /// Sanitize PII in the TUI for demo recordings (uses [demo] config section)
+    /// Hide SSIDs, MACs, public IPs, and the names listed under [demo] in the TUI
     #[arg(
         long,
         env = "UNIFI_DEMO",

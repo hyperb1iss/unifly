@@ -144,6 +144,13 @@ impl Sanitizer {
     /// The stand-in for a whole name when it holds a word to redact. A
     /// name can also be an address, or be labeled with one, so one that
     /// stays still has those redacted.
+    /// Whether any device or client name is replaced. Names go by a list of
+    /// words from the config file, so without one they all stay.
+    #[cfg(feature = "tui")]
+    pub(crate) fn hides_names(&self) -> bool {
+        !self.redact_patterns.is_empty()
+    }
+
     pub fn sanitize_name(&self, name: &str) -> String {
         let lower = name.to_lowercase();
         let holds = |word: &String| lower.contains(word.as_str());
@@ -1803,8 +1810,11 @@ mod tests {
     }
 
     #[test]
-    fn default_text_keeps_macs_times_and_paths() {
-        let s = Sanitizer::new(&DemoConfig::default());
+    fn text_keeps_macs_times_and_paths_when_macs_may_show() {
+        let s = Sanitizer::new(&DemoConfig {
+            redact_macs: false,
+            ..DemoConfig::default()
+        });
         for text in [
             "Device not found: aa:bb:cc:dd:ee:ff at 12:34:56 via unifly::tui",
             "AA-BB-CC-DD-EE-FF roamed at 09:41",
@@ -1813,6 +1823,22 @@ mod tests {
         ] {
             assert_eq!(s.sanitize_text(text), text);
         }
+    }
+
+    #[test]
+    fn demo_alone_hides_all_but_the_names_it_has_no_words_for() {
+        let s = Sanitizer::new(&DemoConfig::default());
+        let mac = MacAddress::new("aa:bb:cc:dd:ee:ff");
+        assert_ne!(s.sanitize_mac(&mac), mac);
+        assert_ne!(s.sanitize_ssid("Alice's WiFi"), "Alice's WiFi");
+        assert_eq!(s.sanitize_name("Alice's Phone"), "Alice's Phone");
+    }
+
+    #[cfg(feature = "tui")]
+    #[test]
+    fn names_are_hidden_only_once_there_are_words_for_them() {
+        assert!(!Sanitizer::new(&DemoConfig::default()).hides_names());
+        assert!(Sanitizer::new(&test_config()).hides_names());
     }
 
     #[test]

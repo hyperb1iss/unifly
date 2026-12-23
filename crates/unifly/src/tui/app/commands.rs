@@ -556,7 +556,10 @@ mod tests {
 
         let app = App::new(
             None,
-            Some(Arc::new(Sanitizer::new(&DemoConfig::default()))),
+            Some(Arc::new(Sanitizer::new(&DemoConfig {
+                redact_macs: false,
+                ..DemoConfig::default()
+            }))),
             false,
             true,
         );

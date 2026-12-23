@@ -68,7 +68,7 @@ pub async fn launch(global: &GlobalOpts, args: TuiArgs) -> Result<()> {
             .as_ref()
             .and_then(|config| config.defaults.theme.as_deref())
     });
-    theme::initialize(theme_name);
+    let theme_notice = theme::initialize(theme_name).err();
     render_caps::initialize(
         loaded_config
             .as_ref()
@@ -96,6 +96,7 @@ pub async fn launch(global: &GlobalOpts, args: TuiArgs) -> Result<()> {
     let sanitizer = (!demo_fleet)
         .then(|| resolve_sanitizer(global, cfg))
         .flatten();
+    let names_notice = names_notice(sanitizer.as_deref());
     let effects_enabled = resolve_effects_enabled(global, cfg);
     let show_donate = cfg.is_none_or(|c| c.defaults.show_donate);
 
@@ -110,11 +111,24 @@ pub async fn launch(global: &GlobalOpts, args: TuiArgs) -> Result<()> {
     });
     let check_updates = !demo_fleet && sanitizer.is_none() && crate::cli::updates::enabled(global);
     let mut app = app::App::new(controller, sanitizer, effects_enabled, show_donate)
-        .with_setup_profile(&session_profile, cfg);
+        .with_setup_profile(&session_profile, cfg)
+        .with_warnings([theme_notice, names_notice].into_iter().flatten());
     app.update_check_pending = check_updates;
     app.run().await?;
 
     Ok(())
+}
+
+/// What to say at launch when `--demo` has no words to find names by, so
+/// they all stay on screen.
+fn names_notice(sanitizer: Option<&Sanitizer>) -> Option<String> {
+    sanitizer
+        .filter(|sanitizer| !sanitizer.hides_names())
+        .map(|_| {
+            "Device and client names are not hidden. List words from them as redact_names \
+         under [demo] in the config file"
+                .into()
+        })
 }
 
 /// The profile this session runs on (`--profile`, else the config's default,
@@ -219,7 +233,7 @@ fn resolve_sanitizer(global: &GlobalOpts, cfg: Option<&config::Config>) -> Optio
 mod tests {
     use clap::{CommandFactory, FromArgMatches};
 
-    use super::session_profile_name;
+    use super::{names_notice, session_profile_name};
     use crate::cli::args::{Cli, GlobalOpts};
     use crate::config::Config;
 
@@ -231,6 +245,33 @@ mod tests {
         Cli::from_arg_matches(&matches)
             .expect("valid arguments")
             .global
+    }
+
+    #[test]
+    fn a_redacting_launch_warns_while_names_still_show() {
+        use crate::config::DemoConfig;
+        use crate::sanitizer::Sanitizer;
+
+        let notice = |words: &[&str]| {
+            names_notice(Some(&Sanitizer::new(&DemoConfig {
+                redact_names: words.iter().map(ToString::to_string).collect(),
+                ..DemoConfig::default()
+            })))
+        };
+        assert!(notice(&[]).is_some_and(|text| text.contains("redact_names")));
+        assert_eq!(notice(&["alice"]), None);
+        assert_eq!(
+            names_notice(None),
+            None,
+            "nothing is redacted, so no surprise"
+        );
+    }
+
+    #[test]
+    fn a_theme_that_does_not_exist_is_named() {
+        let error = crate::tui::theme::initialize(Some("nope")).expect_err("no such theme");
+        assert!(error.contains("'nope'"), "{error}");
+        assert_eq!(crate::tui::theme::initialize(None), Ok(()));
     }
 
     #[test]

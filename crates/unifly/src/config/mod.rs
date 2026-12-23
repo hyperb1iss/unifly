@@ -130,7 +130,8 @@ pub struct DemoConfig {
     #[serde(default)]
     pub enabled: bool,
 
-    /// Names to redact (case-insensitive substring match across all text).
+    /// Words to redact names by: any name that holds one is replaced
+    /// (case-insensitive, across all text). An empty list hides no name.
     #[serde(default)]
     pub redact_names: Vec<String>,
 
@@ -139,7 +140,7 @@ pub struct DemoConfig {
     pub keep_names: Vec<String>,
 
     /// Replace WiFi SSID names with generic alternatives.
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub redact_ssids: bool,
 
     /// Replace public/WAN IP addresses with RFC 5737 documentation IPs.
@@ -147,11 +148,11 @@ pub struct DemoConfig {
     pub redact_wan_ips: bool,
 
     /// Replace MAC addresses with locally-administered fakes.
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub redact_macs: bool,
 
     /// Replace ISP name and upstream DNS in health data.
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub redact_isp: bool,
 
     /// Fixed seed for deterministic replacements across sessions.
@@ -164,10 +165,10 @@ impl Default for DemoConfig {
             enabled: false,
             redact_names: Vec::new(),
             keep_names: Vec::new(),
-            redact_ssids: false,
+            redact_ssids: true,
             redact_wan_ips: true,
-            redact_macs: false,
-            redact_isp: false,
+            redact_macs: true,
+            redact_isp: true,
             seed: None,
         }
     }
@@ -1004,6 +1005,15 @@ mod tests {
     use secrecy::ExposeSecret;
     use std::time::Duration;
     use unifly_api::{AuthCredentials, TlsVerification};
+
+    #[test]
+    fn a_demo_table_hides_what_it_does_not_mention() {
+        let config: Config =
+            toml::from_str("[demo]\nenabled = true\nredact_isp = false\n").expect("config parses");
+        let demo = config.demo;
+        assert!(demo.redact_ssids && demo.redact_macs && demo.redact_wan_ips);
+        assert!(!demo.redact_isp, "what it does mention stands");
+    }
 
     #[test]
     fn windows_config_override_is_absolute_and_keeps_the_existing_suffix() {
