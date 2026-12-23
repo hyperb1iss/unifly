@@ -239,7 +239,7 @@ impl Simulation {
                     .filter_map(dns_policy_from_integration)
                     .collect(),
             ),
-            vouchers: Some(Vec::new()),
+            vouchers: Some(fleet.vouchers.clone()),
             sites: vec![fleet.site.clone()],
             // A refresh lists events without firewall blocks, which are
             // read only when history is asked for them.

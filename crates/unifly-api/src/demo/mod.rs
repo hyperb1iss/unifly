@@ -27,6 +27,7 @@ mod services;
 pub(crate) mod sim;
 #[cfg(test)]
 mod tests;
+mod vouchers;
 mod vpn;
 
 use std::sync::{Mutex, PoisonError};

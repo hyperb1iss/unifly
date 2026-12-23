@@ -43,6 +43,8 @@ impl Simulation {
             }
             Command::DeleteDnsPolicy { id } => self.delete_dns_record(&id, now, delta)?,
             Command::RestartVpnClientConnection { id } => self.restart_vpn_connection(&id)?,
+            Command::CreateVouchers(request) => return self.create_vouchers(&request, now, delta),
+            Command::DeleteVoucher { id } => self.delete_voucher(&id, now, delta)?,
             other => return Err(unavailable(&command_name(&other))),
         }
         Ok(CommandResult::Ok)

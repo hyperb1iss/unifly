@@ -2,9 +2,10 @@
 //
 // Device, port, and client actions succeed against the simulation and
 // emit the event a real controller would, and so do the network and
-// firewall edits in `config.rs`, the DNS records in `services.rs`, edits
-// to an SSID's name, enabled state, and visibility, deleting an SSID, and
-// restarting a VPN client connection.
+// firewall edits in `config.rs`, the DNS records in `services.rs`, the
+// hotspot vouchers in `vouchers.rs`, edits to an SSID's name, enabled
+// state, and visibility, deleting an SSID, and restarting a VPN client
+// connection.
 // An access point can be removed from the site and adopted again. Anything
 // else that would need a real controller to mean something (removing a
 // gateway or switch, other WiFi and VPN CRUD, site admin) is refused with
@@ -72,7 +73,7 @@ pub(super) fn unavailable(operation: &str) -> CoreError {
     CoreError::Unsupported {
         operation: format!("{operation} in demo mode"),
         required: "a real controller; the demo fleet simulates device and client actions \
-                   and network, DNS, and firewall edits"
+                   and network, DNS, voucher, and firewall edits"
             .into(),
     }
 }

@@ -9,6 +9,7 @@ pub(crate) mod devices;
 pub(crate) mod history;
 mod policy;
 pub(crate) mod services;
+pub(crate) mod vouchers;
 pub(crate) mod vpn;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -22,7 +23,7 @@ use crate::model::common::DataSource;
 use crate::model::{
     AclRule, Client, Device, DhcpConfig, EntityId, EntityOrigin, Event, FirewallPolicy,
     FirewallZone, Ipv6Mode, Ipv6RaPriority, MacAddress, NatPolicy, Network, NetworkManagement,
-    NetworkPurpose, Site, WifiBroadcast,
+    NetworkPurpose, Site, Voucher, WifiBroadcast,
 };
 use crate::session::models::RogueAp;
 
@@ -66,6 +67,7 @@ pub(crate) struct Fleet {
     /// Local DNS records, in the shape the Integration API lists them.
     pub dns: Vec<DnsPolicyResponse>,
     pub vpn: vpn::DemoVpn,
+    pub vouchers: Vec<Voucher>,
     pub devices: Vec<Device>,
     pub clients: Vec<DemoClient>,
     /// Mobile clients that are out of range right now and may come back.
@@ -105,6 +107,7 @@ impl Fleet {
             nat: Vec::new(),
             dns: Vec::new(),
             vpn: vpn::DemoVpn::default(),
+            vouchers: Vec::new(),
             devices: Vec::new(),
             clients: Vec::new(),
             away: Vec::new(),
@@ -119,6 +122,7 @@ impl Fleet {
         history::build(&mut fleet, &mut rng.fork(6));
         services::build(&mut fleet, &mut rng.fork(7));
         vpn::build(&mut fleet, &mut rng.fork(8));
+        vouchers::build(&mut fleet, &mut rng.fork(9));
 
         let device_count = u32::try_from(fleet.devices.len()).ok();
         let client_count = u32::try_from(fleet.clients.len()).ok();
