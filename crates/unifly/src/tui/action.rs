@@ -478,7 +478,6 @@ pub enum Action {
     // ── Lifecycle ──────────────────────────────────────────────────
     Quit,
     Tick,
-    Render,
     Invalidate,
     ChartPeak,
     Resize(u16, u16),
@@ -879,6 +878,20 @@ pub enum Action {
 }
 
 impl Action {
+    /// Whether this came without the user: an answer to work in the
+    /// background, or a tick. It waits for the next frame, so that nothing
+    /// changes under a key but what the user did since the last one.
+    pub(super) fn is_arrival(&self) -> bool {
+        matches!(
+            self,
+            Self::FromController { .. }
+                | Self::SetupProbeFinished { .. }
+                | Self::SetupSaveFinished { .. }
+                | Self::SetupKeyringChecked { .. }
+                | Self::Tick
+        )
+    }
+
     /// Whether this says that a write did not go as asked.
     pub(super) fn is_failed_write(&self) -> bool {
         match self {

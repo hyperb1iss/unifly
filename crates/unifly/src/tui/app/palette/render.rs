@@ -37,7 +37,6 @@ impl Palette {
                 Hint::button("Esc", "close", crossterm::event::KeyCode::Esc),
             ])
             .draw(frame, area, SIZE, hits);
-        self.shown = None;
         if inner.height < 3 {
             return;
         }
@@ -89,9 +88,6 @@ impl Palette {
                         continue;
                     };
                     let target = entry.target.clone();
-                    if index == self.cursor {
-                        self.shown = Some(target.clone());
-                    }
                     hits.push(line, Click::Action(Action::JumpTo(target)));
                     render_entry(frame, line, entry, &query, index == self.cursor);
                 }

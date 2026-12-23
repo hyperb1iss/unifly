@@ -45,7 +45,7 @@ impl App {
     /// transient UI.
     pub(super) fn render(&mut self, frame: &mut Frame) {
         self.render_layers(frame);
-        self.frame_drawn();
+        self.shown.drawing(frame.buffer_mut());
     }
 
     fn render_layers(&mut self, frame: &mut Frame) {

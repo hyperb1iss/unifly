@@ -15,7 +15,6 @@ use crate::sanitizer::Sanitizer;
 use crate::tui::action::{Action, ConfirmRequest, NetworksSubTab};
 use crate::tui::app::App;
 use crate::tui::screen::ScreenId;
-use crate::tui::table::render_lines;
 
 /// An App on the Networks screen of a connected demo fleet, holding the
 /// fleet's networks as the data bridge would deliver them.
@@ -65,7 +64,7 @@ async fn run_until(app: &mut App, done: impl Fn(&Action) -> bool) -> Action {
 }
 
 fn screen(app: &mut App) -> String {
-    render_lines(100, 30, |frame, _| app.render(frame)).join("\n")
+    app.frame(100, 30).join("\n")
 }
 
 fn network<'a>(networks: &'a [Arc<Network>], name: &str) -> &'a Arc<Network> {

@@ -80,8 +80,8 @@ pub struct App {
     opened: u64,
     /// Rows a scrolling overlay is moved by.
     overlay_scroll: usize,
-    /// Whose input the last frame was drawn for.
-    drawn_for: Option<focus::InputOwner>,
+    /// What the terminal shows, for telling what input is aimed at.
+    shown: focus::Shown,
     /// The last key pressed.
     key_run: focus::KeyRun,
     /// Whether the search bar has the keyboard.
@@ -109,6 +109,8 @@ pub struct App {
     action_tx: mpsc::UnboundedSender<Action>,
     /// Action receiver — main loop drains this.
     action_rx: mpsc::UnboundedReceiver<Action>,
+    /// What came without the user since the last frame, oldest first.
+    arrivals: Vec<Action>,
     /// Optional controller for live data.
     controller: Option<Controller>,
     /// Counts the controllers this session has moved on from.
@@ -202,7 +204,7 @@ impl App {
             overlay: None,
             opened: 0,
             overlay_scroll: 0,
-            drawn_for: None,
+            shown: focus::Shown::default(),
             key_run: focus::KeyRun::default(),
             search_active: false,
             search_input: LineInput::default(),
@@ -216,6 +218,7 @@ impl App {
             hits: HitMap::default(),
             action_tx,
             action_rx,
+            arrivals: Vec::new(),
             controller,
             generation: 0,
             sanitizer,
@@ -324,64 +327,41 @@ impl App {
                 break;
             };
 
-            match event {
-                Event::Key(key) => {
-                    if let Some(action) = self.handle_key_event(key)? {
-                        self.action_tx.send(action)?;
-                    }
-                }
-                Event::Mouse(mouse) => {
-                    if let Some(action) = self.handle_mouse_event(mouse)? {
-                        self.action_tx.send(action)?;
-                    }
-                }
-                Event::Paste(text) => {
-                    if let Some(action) = self.handle_paste(&text) {
-                        self.action_tx.send(action)?;
-                    }
-                }
-                Event::Quit => {
-                    self.action_tx.send(Action::Quit)?;
-                }
-                Event::Resize(w, h) => {
-                    self.action_tx.send(Action::Resize(w, h))?;
-                }
-                Event::Tick => {
-                    self.action_tx.send(Action::Tick)?;
-                }
+            let action = match event {
+                Event::Key(key, at) => self.key_received(key, at)?,
+                Event::Mouse(mouse, at) => self.mouse_received(mouse, at)?,
+                Event::Paste(text, at) => self.paste_received(&text, at),
+                Event::Quit => Some(Action::Quit),
+                Event::Resize(w, h) => Some(Action::Resize(w, h)),
+                Event::Tick => Some(Action::Tick),
                 Event::Render => {
                     #[cfg(feature = "tui-graphics")]
                     if crate::tui::graphics::poll_ready_charts() {
                         self.needs_redraw = true;
                     }
-                    self.action_tx.send(Action::Render)?;
-                }
-            }
-
-            while let Ok(action) = self.action_rx.try_recv() {
-                self.process_action(&action)?;
-                if let Some(text) = self.clipboard.take() {
-                    tui.copy(&text)?;
-                }
-
-                if let Action::Render = action {
+                    self.take_arrivals()?;
                     if let Some(notice) = self.take_update_notice() {
                         self.notices.pending_release = Some(notice.message());
                         acknowledgement = Some(notice);
-                    } else if !self.should_draw() {
-                        continue;
+                        self.needs_redraw = true;
                     }
-                    if std::mem::take(&mut self.repaint) {
-                        tui.terminal.clear()?;
+                    if self.should_draw() {
+                        self.draw(&mut tui)?;
+                        if self.notices.pending_release.is_none()
+                            && let Some(pending) = acknowledgement.take()
+                        {
+                            pending.shown();
+                        }
                     }
-                    tui.draw(|frame| self.render(frame))?;
-                    if self.notices.pending_release.is_none()
-                        && let Some(pending) = acknowledgement.take()
-                    {
-                        pending.shown();
-                    }
-                    self.needs_redraw = false;
+                    None
                 }
+            };
+            if let Some(action) = action {
+                self.action_tx.send(action)?;
+            }
+            self.run_queued()?;
+            if let Some(text) = self.clipboard.take() {
+                tui.copy(&text)?;
             }
         }
 
@@ -394,6 +374,16 @@ impl App {
             let _ = tokio::time::timeout(Duration::from_secs(2), bridge).await;
         }
         info!("TUI event loop ended");
+        Ok(())
+    }
+
+    fn draw(&mut self, tui: &mut Tui) -> Result<()> {
+        if std::mem::take(&mut self.repaint) {
+            tui.terminal.clear()?;
+        }
+        tui.draw(|frame| self.render(frame))?;
+        self.frame_complete(Instant::now());
+        self.needs_redraw = false;
         Ok(())
     }
 
@@ -425,8 +415,7 @@ mod tests {
         assert!(app.should_draw());
 
         app.needs_redraw = false;
-        app.process_action(&Action::Render)
-            .expect("render action should be handled");
+        app.take_arrivals().expect("nothing arrived");
 
         assert!(!app.should_draw());
     }
@@ -445,12 +434,11 @@ mod tests {
     #[test]
     fn the_status_bar_tells_a_first_connect_from_a_reconnect() {
         use crate::tui::screen::ScreenId;
-        use crate::tui::table::render_lines;
 
         let mut app = App::new(None, None, false, true);
         app.active_screen = ScreenId::Dashboard;
         let status_bar = |app: &mut App| {
-            let rows = render_lines(120, 24, |frame, _| app.render(frame));
+            let rows = app.frame(120, 24);
             rows.last().cloned().unwrap_or_default()
         };
 

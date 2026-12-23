@@ -53,8 +53,6 @@ pub(super) struct Palette {
     /// What the last frame showed: its first row, and how many fit.
     offset: usize,
     page: usize,
-    /// The entry the last frame showed as selected.
-    pub(super) shown: Option<Target>,
 }
 
 impl Palette {
@@ -70,7 +68,7 @@ impl Palette {
     /// Read the site again after an update, with the cursor still on the
     /// entry it was on.
     fn reindex(&mut self, inventory: &Inventory) {
-        let selected = self.selected().map(|entry| entry.target.clone());
+        let selected = self.chosen();
         self.entries = inventory.entries();
         self.loaded = !inventory.is_empty();
         self.rank();
@@ -155,6 +153,11 @@ impl Palette {
 
     fn selected(&self) -> Option<&Entry> {
         self.entry_on(*self.rows.get(self.cursor)?)
+    }
+
+    /// What `Enter` opens.
+    pub(super) fn chosen(&self) -> Option<Target> {
+        self.selected().map(|entry| entry.target.clone())
     }
 
     /// How many entries the list holds.
@@ -255,14 +258,7 @@ impl App {
             KeyCode::Esc => self.overlay = None,
             // The key that opened it closes it.
             KeyCode::Char('k') if key.modifiers == KeyModifiers::CONTROL => self.overlay = None,
-            // An update can move the cursor onto another entry, which
-            // Enter opens only once it is on screen as the selected one.
-            KeyCode::Enter => {
-                let target = palette.selected().map(|entry| entry.target.clone());
-                return target
-                    .filter(|target| palette.shown.as_ref() == Some(target))
-                    .map(Action::JumpTo);
-            }
+            KeyCode::Enter => return palette.chosen().map(Action::JumpTo),
             _ => palette.handle_key(key),
         }
         None

@@ -3,22 +3,24 @@
 //! Produces terminal events (key, mouse, resize) plus tick/render events
 //! at configurable intervals via `tokio::sync::mpsc`.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{Event as CrosstermEvent, EventStream, KeyEvent, KeyEventKind, MouseEvent};
 use futures::StreamExt;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-/// Events produced by the terminal event reader.
+/// Events produced by the terminal event reader. Input carries when it was
+/// received: it waits in the queue while a frame is drawn, and is about the
+/// frame that was on screen by then.
 #[derive(Debug)]
 pub enum Event {
     /// A key was pressed.
-    Key(KeyEvent),
+    Key(KeyEvent, Instant),
     /// A mouse action occurred.
-    Mouse(MouseEvent),
+    Mouse(MouseEvent, Instant),
     /// Text was pasted (bracketed paste).
-    Paste(String),
+    Paste(String, Instant),
     /// The terminal went away or the process was asked to stop.
     Quit,
     /// Terminal was resized to (cols, rows).
@@ -27,6 +29,23 @@ pub enum Event {
     Tick,
     /// Render tick (~30 FPS).
     Render,
+}
+
+impl Event {
+    /// What `event` means to the app, received at `at`.
+    fn received(event: CrosstermEvent, at: Instant) -> Option<Self> {
+        match event {
+            // A held key repeats as `Repeat` on terminals that report event
+            // types; only a release is not a press.
+            CrosstermEvent::Key(key) if key.kind != KeyEventKind::Release => {
+                Some(Self::Key(key, at))
+            }
+            CrosstermEvent::Mouse(mouse) => Some(Self::Mouse(mouse, at)),
+            CrosstermEvent::Paste(text) => Some(Self::Paste(text, at)),
+            CrosstermEvent::Resize(w, h) => Some(Self::Resize(w, h)),
+            _ => None,
+        }
+    }
 }
 
 /// Reads terminal events in a background task and sends them over a channel.
@@ -67,21 +86,15 @@ impl EventReader {
                     _ = render_interval.tick() => Event::Render,
 
                     next = event_stream.next() => {
-                        match next {
-                            // A held key repeats as `Repeat` on terminals
-                            // that report event types; only a release is
-                            // not a press.
-                            Some(Ok(CrosstermEvent::Key(key)))
-                                if key.kind != KeyEventKind::Release =>
-                            {
-                                Event::Key(key)
-                            }
-                            Some(Ok(CrosstermEvent::Mouse(mouse))) => Event::Mouse(mouse),
-                            Some(Ok(CrosstermEvent::Paste(text))) => Event::Paste(text),
-                            Some(Ok(CrosstermEvent::Resize(w, h))) => Event::Resize(w, h),
-                            Some(_) => continue,
-                            // The input stream ended: the terminal is gone.
-                            None => Event::Quit,
+                        // The input stream ends when the terminal is gone.
+                        let Some(next) = next else {
+                            let _ = tx.send(Event::Quit);
+                            break;
+                        };
+                        let received = next.ok();
+                        match received.and_then(|event| Event::received(event, Instant::now())) {
+                            Some(event) => event,
+                            None => continue,
                         }
                     }
                 };

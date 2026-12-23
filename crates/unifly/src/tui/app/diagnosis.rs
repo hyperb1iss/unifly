@@ -96,12 +96,12 @@ impl App {
                 real
             }
         };
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         let (send, reply) = oneshot::channel();
         let request = tokio::spawn(async move {
             let report = collect(&controller, mac, HOURS, sanitizer.as_deref()).await;
             if send.send(report).is_ok() {
-                let _ = tx.send(Action::Invalidate);
+                deliveries.send(Action::Invalidate);
             }
         });
         self.diagnosis = Some(Panel {

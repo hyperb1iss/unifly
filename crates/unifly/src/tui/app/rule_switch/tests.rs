@@ -265,7 +265,6 @@ async fn logging_is_patched_with_the_one_field_and_checked_the_same_way() {
 async fn failed_readback_reports_unverified_and_ages_only_retained_data() {
     use crate::tui::app::ConnectionStatus;
     use crate::tui::screen::ScreenId;
-    use crate::tui::table::render_lines;
 
     let server = MockServer::start().await;
     let controller = controller_serving(&server, &wire_policy(true, false)).await;
@@ -301,11 +300,7 @@ async fn failed_readback_reports_unverified_and_ages_only_retained_data() {
         "{notification:?}"
     );
     assert!(!controller.firewall_policies_snapshot()[0].logging_enabled);
-    let footer = |app: &mut App| {
-        render_lines(100, 24, |frame, _| app.render(frame))
-            .pop()
-            .expect("status line")
-    };
+    let footer = |app: &mut App| app.frame(100, 24).pop().expect("status line");
     let stale = footer(&mut app);
     assert!(
         stale.contains("stale policies") && stale.contains("old"),

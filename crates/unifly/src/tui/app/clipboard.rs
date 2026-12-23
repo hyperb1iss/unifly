@@ -81,7 +81,6 @@ mod tests {
     use crate::tui::action::ConfirmRequest;
     use crate::tui::screen::ScreenId;
     use crate::tui::screens::devices::fixtures;
-    use crate::tui::table::render_lines;
 
     const NETWORK_ID: &str = "11111111-1111-1111-1111-111111111111";
 
@@ -117,7 +116,7 @@ mod tests {
     }
 
     fn frame(app: &mut App) -> String {
-        render_lines(170, 30, |frame, _| app.render(frame)).join("\n")
+        app.frame(170, 30).join("\n")
     }
 
     #[test]

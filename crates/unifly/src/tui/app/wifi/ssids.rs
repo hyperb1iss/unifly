@@ -497,7 +497,7 @@ mod tests {
 
     /// Press a key on what is drawn, and handle what it asks for.
     fn press(app: &mut App, key: char) {
-        crate::tui::table::render_lines(120, 30, |frame, _| app.render(frame));
+        app.frame(120, 30);
         let pressed = app
             .handle_key_event(KeyEvent::from(KeyCode::Char(key)))
             .expect("key")

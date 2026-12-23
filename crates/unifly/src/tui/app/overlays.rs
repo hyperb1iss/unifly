@@ -99,13 +99,14 @@ impl Confirm {
         if self.width != width {
             self.width = width;
             self.seen = 0;
+            self.read_at = None;
         }
         let first = (*scroll).min(self.seen).min(self.rows - room);
         *scroll = first;
         self.seen = self.seen.max(first + room);
 
         let mut keys = vec![Hint::button("n", "cancel", click::char_key('n'))];
-        if self.read() {
+        if self.whole() {
             keys.insert(0, Hint::button("y", "confirm", click::char_key('y')));
             if room < self.rows {
                 keys.push(Hint::info("\u{2191}/\u{2193}", "scroll"));
@@ -427,7 +428,6 @@ mod tests {
     use super::*;
     use crate::tui::app::focus::Overlay;
     use crate::tui::screen::ScreenId;
-    use crate::tui::table::render_lines;
 
     /// Every key in the help can be read on a terminal shorter than the
     /// list, and one step back from the end moves it at once.
@@ -436,7 +436,7 @@ mod tests {
         let mut app = App::new(None, None, false, true);
         app.active_screen = ScreenId::Devices;
         app.open(Overlay::Help);
-        let shown = |app: &mut App| render_lines(80, 14, |frame, _| app.render(frame)).join("\n");
+        let shown = |app: &mut App| app.frame(80, 14).join("\n");
 
         let top = shown(&mut app);
         assert!(top.contains("Jump to anything"), "{top}");
@@ -460,7 +460,7 @@ mod tests {
             for ch in text.chars() {
                 app.handle_key_event(KeyCode::Char(ch).into()).expect("key");
             }
-            render_lines(80, 24, |frame, _| app.render(frame))
+            app.frame(80, 24)
                 .iter()
                 .find_map(|row| row.find("Esc clear"))
                 .expect("the search bar names its keys")

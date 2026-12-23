@@ -345,8 +345,8 @@ crates/unifly/src/tui/
   data_bridge.rs             # Controller streams -> Actions
   app.rs / app/              # top-level App state + run loop
     navigation.rs            #  key, paste, and mouse routing
-    focus.rs                 #  what is open over the screen, and whether
-                             #  the frame shows it yet
+    focus.rs                 #  what is open over the screen, and what was
+                             #  on the terminal when input came in
     render.rs                #  chrome: tab bar and status bar
     overlays.rs              #  help, notifications, dialogs, GLOBAL_KEYS /
                              #  FORM_KEYS
@@ -392,11 +392,23 @@ the record a form is editing); the active screen; and last the global keys
 key it returns `None` for falls through to them.
 
 **One overlay at a time.** `App.overlay` in `app/focus.rs` holds the one thing
-open over the screen. Background work can open a question between two frames,
-so `frame_is_current()` says whether the last frame was drawn for what has the
-input now: check it before a key or a tap acts on something that may just have
-opened. A confirm takes `y` only once every row of it has been on screen, and
-never from a key held down since before.
+open over the screen. A confirm takes `y` only once every row of it has been on
+screen, and never from a key held down since before.
+
+**Input acts on the frame it was aimed at.** Two rules make that so:
+
+- What comes without the user (`Action::is_arrival`: answers from a
+  controller, setup results, ticks) is held and taken in by `take_arrivals`,
+  right before a frame is drawn. Between two frames the state is the drawn
+  one plus the user's own input. Work in the background has to report with
+  such an action, or it changes the state under the user's hands.
+- `event.rs` stamps input with when it was received, and `Shown` keeps since
+  when each part of the screen has been on the terminal. Input that waited
+  behind a frame was aimed at the one before: `y` counts from the frame that
+  completed the question, a click needs its row unchanged, and a key is
+  dropped only when an arrival moved the keyboard or the selected record.
+  The user's own moves never cost a key, so typing can run ahead of the
+  frame.
 
 Each screen implements `Component` (`component.rs`):
 
@@ -1046,9 +1058,9 @@ Check them by hand only when bumping the version outside `release.yml`.
   plain action channel. It tags each answer with the controller generation as
   `Action::FromController`, and `process_action` drops the ones from before a
   switch. Only a failed write among them still gets a toast, so run a write
-  with `spawn_op` and a read with `spawn_read`. A background check that ends in a question
-  (`Action::NetworkDeleteChecked`, the SSID visibility read) asks only if the
-  user is still on that row with nothing open.
+  with `spawn_op` and a read with `spawn_read`. A background check that ends
+  in a question (`Action::NetworkDeleteChecked`, the SSID visibility read)
+  asks only if the user is still on that row with nothing open.
 - **Refuse locally, with the reason.** A key the row or the profile's
   access cannot serve returns an info toast from the screen (`refusal`,
   `not_ours`, `NEEDS_SESSION`, `NEEDS_INTEGRATION`) and is left out of

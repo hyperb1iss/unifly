@@ -1,19 +1,23 @@
-//! Who has the input: the one thing open over the screen, and whether the
-//! frame on the terminal shows it yet.
+//! Who has the input: the one thing open over the screen, and whether it
+//! was on the terminal when the input was received.
 //!
-//! Work in the background can open a question between two frames. A key
-//! or a tap that was meant for what was on screen must not land on it, so
-//! input is held against the owner the last frame was drawn for.
+//! What work in the background brings is taken in right before a frame, so
+//! between two frames only the user changes anything. A key or a tap that
+//! comes while a frame is being drawn waits behind it, and must not land on
+//! what that frame brought: it was meant for the one before.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::discriminant;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+use ratatui::buffer::Buffer;
 
 use super::App;
 use super::navigation::{is_chord, is_ctrl};
-use super::palette::Palette;
+use super::palette::{Palette, Target};
 use crate::tui::action::{Action, ConfirmRequest, Notification, PromptRequest};
+use crate::tui::copy::Copyable;
 use crate::tui::screen::ScreenId;
 use crate::tui::widgets::line_input::LineInput;
 use crate::tui::widgets::theme_picker::ThemePicker;
@@ -39,12 +43,20 @@ pub(super) struct Confirm {
     pub(super) rows: usize,
     pub(super) seen: usize,
     pub(super) width: u16,
+    /// When a frame was complete by which all of it had been on screen.
+    pub(super) read_at: Option<Instant>,
 }
 
 impl Confirm {
-    /// Whether all of it could be read, so that yes means yes to all of it.
-    pub(super) fn read(&self) -> bool {
+    /// Whether every row has been drawn.
+    pub(super) fn whole(&self) -> bool {
         self.rows > 0 && self.seen >= self.rows
+    }
+
+    /// Whether all of it could be read by `at`, so that a yes from then
+    /// means yes to all of it.
+    fn read(&self, at: Instant) -> bool {
+        self.read_at.is_some_and(|read| read <= at)
     }
 }
 
@@ -68,6 +80,88 @@ pub(super) struct InputOwner {
     /// The overlay, by its place among all that have been opened: one
     /// question is not the next.
     overlay: Option<u64>,
+}
+
+/// Where a key goes, and what it acts on there.
+#[derive(PartialEq, Eq)]
+pub(super) struct Aim {
+    owner: InputOwner,
+    /// The palette's entry, while it is open.
+    entry: Option<Target>,
+    /// What names the screen's selected record, while keys reach it.
+    record: Vec<Copyable>,
+}
+
+/// What the terminal shows, and since when. Input is about what was on
+/// screen when it was received, and a part of the screen counts from the
+/// moment the first frame to show it was complete.
+#[derive(Default)]
+pub(super) struct Shown {
+    owner: Option<(InputOwner, Instant)>,
+    /// Each row, by a hash of its text.
+    rows: Vec<(u64, Instant)>,
+    /// The rows of a frame that is not complete yet, and whether what came
+    /// from the background for it moved the input or the selection.
+    next_rows: Vec<u64>,
+    moves_input: bool,
+    moves_selection: bool,
+    input_moved: Option<Instant>,
+    selection_moved: Option<Instant>,
+}
+
+impl Shown {
+    /// Note the rows of the frame being drawn.
+    pub(super) fn drawing(&mut self, frame: &Buffer) {
+        let width = usize::from(frame.area.width).max(1);
+        self.next_rows = frame
+            .content
+            .chunks(width)
+            .map(|cells| {
+                let mut text = DefaultHasher::new();
+                for cell in cells {
+                    cell.symbol().hash(&mut text);
+                }
+                text.finish()
+            })
+            .collect();
+    }
+
+    fn complete(&mut self, owner: InputOwner, at: Instant) {
+        if self.owner.is_none_or(|(held, _)| held != owner) {
+            self.owner = Some((owner, at));
+        }
+        let before = std::mem::take(&mut self.rows);
+        self.rows = std::mem::take(&mut self.next_rows)
+            .into_iter()
+            .enumerate()
+            .map(|(y, text)| match before.get(y) {
+                Some((held, since)) if *held == text => (text, *since),
+                _ => (text, at),
+            })
+            .collect();
+        if std::mem::take(&mut self.moves_input) {
+            self.input_moved = Some(at);
+        }
+        if std::mem::take(&mut self.moves_selection) {
+            self.selection_moved = Some(at);
+        }
+    }
+
+    /// Whether the row a press at `at` landed on has looked the same since.
+    pub(super) fn row_held_since(&self, row: u16, at: Instant) -> bool {
+        self.rows
+            .get(usize::from(row))
+            .is_some_and(|(_, since)| *since <= at)
+    }
+
+    /// Whether something in the background has moved the input since `at`.
+    pub(super) fn input_moved_since(&self, at: Instant) -> bool {
+        self.input_moved.is_some_and(|moved| at < moved)
+    }
+
+    fn selection_moved_since(&self, at: Instant) -> bool {
+        self.selection_moved.is_some_and(|moved| at < moved)
+    }
 }
 
 /// How long a held key can take to repeat for the first time, and then
@@ -112,13 +206,54 @@ impl App {
         }
     }
 
-    pub(super) fn frame_drawn(&mut self) {
-        self.drawn_for = Some(self.input_owner());
+    pub(super) fn aim(&self) -> Aim {
+        let entry = match &self.overlay {
+            Some(Overlay::Palette(palette)) => palette.chosen(),
+            _ => None,
+        };
+        let covered = self.overlay_open() || self.active_screen_captures_input();
+        Aim {
+            owner: self.input_owner(),
+            entry,
+            record: if covered { Vec::new() } else { self.copyable() },
+        }
     }
 
-    /// Whether the last frame was drawn for what has the input now.
-    pub(super) fn frame_is_current(&self) -> bool {
-        self.drawn_for == Some(self.input_owner())
+    /// Note what the background results for the next frame did to `before`.
+    pub(super) fn note_moved(&mut self, before: &Aim) {
+        let now = self.aim();
+        self.shown.moves_input |= now.owner != before.owner;
+        self.shown.moves_selection |= now.entry != before.entry || now.record != before.record;
+        self.needs_redraw |= now != *before;
+    }
+
+    /// The terminal has all of the last frame, as of `at`.
+    pub(super) fn frame_complete(&mut self, at: Instant) {
+        self.shown.complete(self.input_owner(), at);
+        if let Some(Overlay::Confirm(confirm)) = &mut self.overlay
+            && confirm.whole()
+        {
+            confirm.read_at.get_or_insert(at);
+        }
+    }
+
+    /// Whether what has the input now was on screen at `at`.
+    pub(super) fn aimed(&self, at: Instant) -> bool {
+        self.shown
+            .owner
+            .is_some_and(|(owner, since)| owner == self.input_owner() && since <= at)
+    }
+
+    /// Whether something in the background came between a key received at
+    /// `at` and what it was meant for. The user's own moves never do: a
+    /// typed or held key can be ahead of the frame.
+    pub(super) fn overtaken(&self, key: KeyEvent, at: Instant) -> bool {
+        // Only Enter acts on the palette's entry. The rest edit the query.
+        let selects =
+            !matches!(self.overlay, Some(Overlay::Palette(_))) || key.code == KeyCode::Enter;
+        !is_ctrl(key, 'c')
+            && (self.shown.input_moved_since(at)
+                || (selects && self.shown.selection_moved_since(at)))
     }
 
     /// Whether a dialog, search bar, or overlay is open over the screen
@@ -186,6 +321,7 @@ impl App {
                 rows: 0,
                 seen: 0,
                 width: 0,
+                read_at: None,
             }),
             &named,
         );
@@ -211,8 +347,13 @@ impl App {
     /// Keys while a confirmation is open. Yes needs the whole question to
     /// have been on screen, and a press of its own: a key still down from
     /// before the question is not an answer.
-    pub(super) fn handle_confirm_key(&mut self, key: KeyEvent, held: bool) -> Option<Action> {
-        let current = self.frame_is_current();
+    pub(super) fn handle_confirm_key(
+        &mut self,
+        key: KeyEvent,
+        held: bool,
+        at: Instant,
+    ) -> Option<Action> {
+        let current = self.aimed(at);
         if self.overlay_scroll_key(key) || is_chord(key) || !current {
             return None;
         }
@@ -220,7 +361,7 @@ impl App {
             return None;
         };
         match key.code {
-            KeyCode::Char('y' | 'Y') if confirm.read() && !held => {
+            KeyCode::Char('y' | 'Y') if confirm.read(at) && !held => {
                 let confirmed = (*confirm.request.action).clone();
                 self.overlay = None;
                 Some(confirmed)
@@ -237,8 +378,8 @@ impl App {
     /// screen, Esc drops it, and everything else edits the line. Typing
     /// may run ahead of the frame, since it is there to be read before
     /// Enter sends it.
-    pub(super) fn handle_prompt_key(&mut self, key: KeyEvent) -> Option<Action> {
-        let current = self.frame_is_current();
+    pub(super) fn handle_prompt_key(&mut self, key: KeyEvent, at: Instant) -> Option<Action> {
+        let current = self.aimed(at);
         let Some(Overlay::Prompt(prompt)) = &mut self.overlay else {
             return None;
         };
@@ -291,9 +432,35 @@ impl App {
     /// on screen, with a key of its own.
     pub(super) fn answer(&mut self, answer: char) -> Option<Action> {
         assert!(self.asked().is_some(), "a question is open");
-        crate::tui::table::render_lines(100, 30, |frame, _| self.render(frame));
-        self.route_key(KeyCode::Char(answer).into(), false)
+        self.frame(100, 30);
+        self.route_key(KeyCode::Char(answer).into(), false, Instant::now())
             .expect("the answer")
+    }
+
+    /// Show a whole frame, and return its rows.
+    pub(super) fn frame(&mut self, width: u16, height: u16) -> Vec<String> {
+        let rows = crate::tui::table::render_lines(width, height, |frame, _| self.render(frame));
+        self.frame_complete(Instant::now());
+        rows
+    }
+
+    /// Take a key pressed now.
+    pub(super) fn handle_key_event(
+        &mut self,
+        key: KeyEvent,
+    ) -> color_eyre::eyre::Result<Option<Action>> {
+        self.key_received(key, Instant::now())
+    }
+
+    pub(super) fn handle_mouse_event(
+        &mut self,
+        mouse: crossterm::event::MouseEvent,
+    ) -> color_eyre::eyre::Result<Option<Action>> {
+        self.mouse_received(mouse, Instant::now())
+    }
+
+    pub(super) fn handle_paste(&mut self, text: &str) -> Option<Action> {
+        self.paste_received(text, Instant::now())
     }
 }
 

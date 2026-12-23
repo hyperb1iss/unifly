@@ -415,9 +415,9 @@ mod tests {
             app.set_active_screen(ScreenId::Clients);
             app.process_action(&Action::TogglePalette).expect("open");
             app.handle_paste(name);
-            let palette = crate::tui::table::render_lines(100, 30, |frame, _| app.render(frame));
+            let palette = app.frame(100, 30);
             app.process_action(&Action::TogglePalette).expect("close");
-            let list = crate::tui::table::render_lines(100, 30, |frame, _| app.render(frame));
+            let list = app.frame(100, 30);
             [
                 palette.join("\n").contains("1 match"),
                 list.join("\n").contains(name),

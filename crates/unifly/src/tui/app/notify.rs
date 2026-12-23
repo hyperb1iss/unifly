@@ -464,7 +464,6 @@ fn history_lines(history: &VecDeque<Past>, text_width: usize) -> Vec<Line<'stati
 mod tests {
     use super::*;
     use crate::tui::screen::ScreenId;
-    use crate::tui::table::render_lines;
 
     use crate::tui::app::focus::Overlay;
 
@@ -483,12 +482,12 @@ mod tests {
         ));
         for (width, height, help) in [(80, 8, false), (12, 24, false), (80, 24, true)] {
             app.overlay = help.then_some(Overlay::Help);
-            let _ = render_lines(width, height, |frame, _| app.render(frame));
+            let _ = app.frame(width, height);
             assert!(app.notices.pending_release.is_some());
             assert!(app.notices.is_empty());
         }
         app.overlay = None;
-        let text = render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
+        let text = app.frame(80, 24).join("\n");
         assert!(text.contains("100.0.0 available") && text.contains(link));
         assert!(app.notices.pending_release.is_none());
     }
@@ -499,7 +498,7 @@ mod tests {
         let reason = "Validation failed: IPv4 and DHCP server settings require a \
                       gateway- or switch-managed network";
         app.show_notification(Notification::error(reason));
-        let text = render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
+        let text = app.frame(80, 24).join("\n");
         for word in ["Validation", "gateway-", "switch-managed", "network"] {
             assert!(text.contains(word), "{word} missing:\n{text}");
         }
@@ -539,7 +538,7 @@ mod tests {
             "the arriving toast was evicted"
         );
 
-        let text = render_lines(80, 16, |frame, _| app.render(frame)).join("\n");
+        let text = app.frame(80, 16).join("\n");
         assert!(text.contains("Restart sent to sw-core"), "{text}");
     }
 
@@ -581,7 +580,7 @@ mod tests {
         }
         let result = Notification::success("Restart sent to sw-core");
         app.finish_progress(Some(id), &result);
-        let text = render_lines(80, 16, |frame, _| app.render(frame)).join("\n");
+        let text = app.frame(80, 16).join("\n");
         assert!(text.contains(&result.message), "{text}");
         assert!(!text.contains("Restarting"), "{text}");
 
@@ -604,7 +603,7 @@ mod tests {
         assert!(app.notices.is_empty());
 
         app.open(Overlay::Notices);
-        let text = render_lines(100, 30, |frame, _| app.render(frame)).join("\n");
+        let text = app.frame(100, 30).join("\n");
         assert!(text.contains("Notifications"), "{text}");
         assert!(
             text.contains("first failure, with its whole reason"),
@@ -618,13 +617,13 @@ mod tests {
     fn toasts_stay_clear_of_the_bars_and_the_top_of_a_list() {
         let mut app = app();
         app.active_screen = ScreenId::Devices;
-        let bare = render_lines(80, 24, |frame, _| app.render(frame));
+        let bare = app.frame(80, 24);
         for index in 0..MAX_VISIBLE {
             app.show_notification(Notification::error(format!(
                 "failure {index}, whose reason is long enough to need a second row here"
             )));
         }
-        let rows = render_lines(80, 24, |frame, _| app.render(frame));
+        let rows = app.frame(80, 24);
         let shown = rows.join("\n");
         assert!(shown.contains("failure 3"), "{shown}");
         let top = usize::from(TOAST_TOP);
@@ -645,7 +644,7 @@ mod tests {
             app.handle_key_event(KeyCode::Char(key).into())
                 .expect("key");
         };
-        let shown = |app: &mut App| render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
+        let shown = |app: &mut App| app.frame(80, 24).join("\n");
         let first = shown(&mut app);
         assert!(
             first.contains("result 29") && !first.contains("result 00"),

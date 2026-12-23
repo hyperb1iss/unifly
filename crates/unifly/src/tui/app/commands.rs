@@ -587,8 +587,7 @@ mod tests {
 
     /// Fail if the frame `app` draws shows any of `secrets`.
     fn assert_hidden(app: &mut App, secrets: &[&str], what: &str) {
-        let text =
-            crate::tui::table::render_lines(140, 30, |frame, _| app.render(frame)).join("\n");
+        let text = app.frame(140, 30).join("\n");
         for secret in secrets {
             assert!(!text.contains(secret), "{what} shows {secret}:\n{text}");
         }
@@ -744,8 +743,7 @@ mod tests {
             .expect("event");
         app.switch_screen(crate::tui::screen::ScreenId::Events)
             .expect("switch to Events");
-        let events =
-            crate::tui::table::render_lines(140, 30, |frame, _| app.render(frame)).join("\n");
+        let events = app.frame(140, 30).join("\n");
         assert!(
             events.contains("connected to"),
             "the event is not drawn:\n{events}"

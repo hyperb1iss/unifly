@@ -10,6 +10,35 @@ use crate::tui::action::{Access, Action, Notification};
 use crate::tui::screen::ScreenId;
 
 impl App {
+    /// Run what the user's last input led to, and keep what came without
+    /// them for the next frame.
+    pub(super) fn run_queued(&mut self) -> Result<()> {
+        while let Ok(action) = self.action_rx.try_recv() {
+            if action.is_arrival() {
+                self.arrivals.push(action);
+            } else {
+                self.process_action(&action)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Take in what came since the last frame, and everything it leads to,
+    /// right before the next one is drawn.
+    pub(super) fn take_arrivals(&mut self) -> Result<()> {
+        self.run_queued()?;
+        if self.arrivals.is_empty() {
+            return Ok(());
+        }
+        let aim = self.aim();
+        for action in std::mem::take(&mut self.arrivals) {
+            self.process_action(&action)?;
+        }
+        self.run_queued()?;
+        self.note_moved(&aim);
+        Ok(())
+    }
+
     /// Process a single action — update app state and propagate to components.
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     pub(super) fn process_action(&mut self, action: &Action) -> Result<()> {
@@ -124,7 +153,6 @@ impl App {
                 }
                 self.needs_redraw = true;
             }
-            Action::Render => {}
             Action::Tick => {
                 self.forward_to_all_screens(action)?;
 
@@ -290,8 +318,7 @@ impl App {
 fn action_invalidates(action: &Action) -> bool {
     !matches!(
         action,
-        Action::Render
-            | Action::Tick
+        Action::Tick
             | Action::RequestWifiNeighbors(_)
             | Action::RequestWifiChannels
             | Action::RequestWifiClientDetail(_)

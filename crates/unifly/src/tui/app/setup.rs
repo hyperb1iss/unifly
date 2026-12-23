@@ -118,7 +118,7 @@ mod tests {
         let mut app = live_app();
         open_blank_settings(&mut app);
         let press = |app: &mut App, code: KeyCode| {
-            crate::tui::table::render_lines(100, 30, |frame, _| app.render(frame));
+            app.frame(100, 30);
             if let Some(action) = app.handle_key_event(KeyEvent::from(code)).expect("key") {
                 app.process_action(&action).expect("action");
             }

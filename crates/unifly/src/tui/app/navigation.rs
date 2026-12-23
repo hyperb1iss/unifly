@@ -53,14 +53,22 @@ fn about_key(key: KeyEvent) -> Option<Action> {
 impl App {
     /// Map a key event to an action. Global keys are handled here;
     /// screen-specific keys are delegated to the active screen component.
-    pub(super) fn handle_key_event(&mut self, key: KeyEvent) -> Result<Option<Action>> {
-        let held = self.key_run.press(key, Instant::now());
-        self.route_key(key, held)
+    pub(super) fn key_received(&mut self, key: KeyEvent, at: Instant) -> Result<Option<Action>> {
+        let held = self.key_run.press(key, at);
+        self.route_key(key, held, at)
     }
 
-    /// Give a key to whatever has the keyboard. `held` says that it can be
-    /// the key before it, still held down.
-    pub(super) fn route_key(&mut self, key: KeyEvent, held: bool) -> Result<Option<Action>> {
+    /// Give a key received at `at` to whatever has the keyboard. `held`
+    /// says that it can be the key before it, still held down.
+    pub(super) fn route_key(
+        &mut self,
+        key: KeyEvent,
+        held: bool,
+        at: Instant,
+    ) -> Result<Option<Action>> {
+        if self.overtaken(key, at) {
+            return Ok(None);
+        }
         self.needs_redraw = true;
 
         // Raw mode leaves no SIGINT, so Ctrl+C has to quit from every state,
@@ -88,8 +96,8 @@ impl App {
         }
 
         match &self.overlay {
-            Some(Overlay::Confirm(_)) => return Ok(self.handle_confirm_key(key, held)),
-            Some(Overlay::Prompt(_)) => return Ok(self.handle_prompt_key(key)),
+            Some(Overlay::Confirm(_)) => return Ok(self.handle_confirm_key(key, held, at)),
+            Some(Overlay::Prompt(_)) => return Ok(self.handle_prompt_key(key, at)),
             Some(Overlay::Palette(_)) => return Ok(self.handle_palette_key(key)),
             Some(Overlay::Theme(_)) => {
                 self.handle_theme_picker_key(key);
@@ -145,7 +153,10 @@ impl App {
 
     /// Route pasted text to whatever is taking typed input. Anywhere else
     /// it is dropped: a paste must never run as a burst of shortcut keys.
-    pub(super) fn handle_paste(&mut self, text: &str) -> Option<Action> {
+    pub(super) fn paste_received(&mut self, text: &str, at: Instant) -> Option<Action> {
+        if self.shown.input_moved_since(at) {
+            return None;
+        }
         self.needs_redraw = true;
         match &mut self.overlay {
             Some(Overlay::Prompt(prompt)) => {
@@ -178,23 +189,28 @@ impl App {
 
     /// Handle mouse events: the App's own targets first, then the active
     /// screen.
-    pub(super) fn handle_mouse_event(&mut self, mouse: MouseEvent) -> Result<Option<Action>> {
+    pub(super) fn mouse_received(
+        &mut self,
+        mouse: MouseEvent,
+        at: Instant,
+    ) -> Result<Option<Action>> {
         // Presses, drags, and wheel turns can change screen state without
         // dispatching an invalidating action (a selection, a settings
         // toggle). Bare pointer motion changes nothing and stays out.
         if !matches!(mouse.kind, MouseEventKind::Moved | MouseEventKind::Up(_)) {
             self.needs_redraw = true;
         }
-        // The pointer is on the last frame. When something else has taken
-        // the input since, nothing it could hit there is what it meant.
-        if !self.frame_is_current() {
+        // The pointer is on the frame that was on screen. What has changed
+        // under it since is not what it meant.
+        let pressed = matches!(mouse.kind, MouseEventKind::Down(_));
+        if !self.aimed(at) || (pressed && !self.shown.row_held_since(mouse.row, at)) {
             return Ok(None);
         }
         // App chrome sits on top: the tab and status bars, and any overlay,
         // whose backdrop covers the screen beneath it.
         if let Some(target) = self.hits.clicked(mouse) {
             return match target {
-                Click::Key(key) => self.route_key(key, false),
+                Click::Key(key) => self.route_key(key, false, at),
                 Click::Action(action) => Ok(Some(action)),
                 Click::Tab(_) | Click::Row(_) | Click::Absorb => Ok(None),
             };
@@ -224,7 +240,7 @@ impl App {
         };
         // A tapped key hint is that key, pressed now.
         match screen.handle_mouse_event(mouse)? {
-            Some(Action::PressKey(key)) => self.route_key(key, false),
+            Some(Action::PressKey(key)) => self.route_key(key, false, at),
             action => Ok(action),
         }
     }
@@ -365,7 +381,6 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
-    use crate::tui::table::render_lines;
     use crate::tui::widgets::click::{click_label, left_click};
 
     fn dashboard_app() -> App {
@@ -375,7 +390,7 @@ mod tests {
     }
 
     fn render(app: &mut App, width: u16) -> Vec<String> {
-        render_lines(width, 24, |frame, _| app.render(frame))
+        app.frame(width, 24)
     }
 
     /// The tab bar row of a rendered frame.
@@ -572,7 +587,7 @@ mod tests {
     #[test]
     fn overlays_close_on_an_outside_tap_and_take_taps_on_their_buttons() {
         // Tall enough for the whole help overlay, close hint included.
-        let draw = |app: &mut App| render_lines(120, 34, |frame, _| app.render(frame));
+        let draw = |app: &mut App| app.frame(120, 34);
         let mut app = dashboard_app();
         let tap = |app: &mut App, marker: &str, label: &str| {
             let rows = draw(app);
@@ -838,7 +853,7 @@ mod tests {
     fn the_help_overlay_fits_a_24_row_terminal_whole() {
         let mut app = dashboard_app();
         app.open(Overlay::Help);
-        let text = render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
+        let text = app.frame(80, 24).join("\n");
 
         for needed in [
             "Dashboard screen",
@@ -856,11 +871,11 @@ mod tests {
     fn the_help_overlay_lists_search_only_where_it_filters_and_wraps_long_rows() {
         let mut app = dashboard_app();
         app.open(Overlay::Help);
-        let text = render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
+        let text = app.frame(80, 24).join("\n");
         assert!(!text.contains("Search this screen"), "{text}");
 
         app.active_screen = ScreenId::Devices;
-        let text = render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
+        let text = app.frame(80, 24).join("\n");
         assert!(text.contains("Search this screen"), "{text}");
 
         // A description longer than its column continues on the next row.
@@ -1133,7 +1148,7 @@ mod tests {
             .expect("key");
         assert!(matches!(help, Some(Action::ToggleHelp)), "{help:?}");
         app.process_action(&Action::ToggleHelp).expect("open help");
-        let text = render_lines(100, 30, |frame, _| app.render(frame)).join("\n");
+        let text = app.frame(100, 30).join("\n");
         assert!(text.contains("Keyboard shortcuts"), "{text}");
         assert!(text.contains("Setup screen"), "{text}");
         assert!(!text.contains("Jump to screen"), "{text}");
@@ -1148,7 +1163,7 @@ mod tests {
             "Discard your changes?",
             Action::Refresh,
         ));
-        let text = render_lines(100, 30, |frame, _| app.render(frame)).join("\n");
+        let text = app.frame(100, 30).join("\n");
         assert!(text.contains("Discard your changes?"), "{text}");
         let yes = app
             .handle_key_event(key(KeyCode::Char('y'), KeyModifiers::NONE))

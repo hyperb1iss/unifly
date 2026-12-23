@@ -13,7 +13,6 @@ use crate::tui::app::App;
 use crate::tui::app::focus::Overlay;
 use crate::tui::screen::ScreenId;
 use crate::tui::screens::devices::fixtures;
-use crate::tui::table::render_lines;
 
 const HEIGHT: u16 = 30;
 
@@ -48,7 +47,7 @@ fn type_text(app: &mut App, text: &str) {
 }
 
 fn frame(app: &mut App) -> Vec<String> {
-    render_lines(100, HEIGHT, |frame, _| app.render(frame))
+    app.frame(100, HEIGHT)
 }
 
 fn seen(app: &mut App, text: &str) -> bool {

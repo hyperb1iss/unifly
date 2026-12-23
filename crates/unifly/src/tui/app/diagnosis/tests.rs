@@ -6,7 +6,6 @@ use unifly_api::{Controller, DemoFleetOptions};
 use super::*;
 use crate::cli::diagnosis::{Conclusion, Current, Gap, Link, Observation};
 use crate::tui::screen::ScreenId;
-use crate::tui::table::render_lines;
 
 const MAC: &str = "26:9c:cf:9d:58:55";
 
@@ -304,7 +303,7 @@ async fn open(controller: &Controller) -> App {
 }
 
 fn draw(app: &mut App, width: u16, height: u16) -> String {
-    render_lines(width, height, |frame, _| app.render(frame)).join("\n")
+    app.frame(width, height).join("\n")
 }
 
 #[tokio::test]

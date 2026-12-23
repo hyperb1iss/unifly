@@ -3,14 +3,14 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::*;
+use crate::tui::action::{Access, NetworksSubTab};
 use crate::tui::app::Target;
 use crate::tui::screens::devices::fixtures;
-use crate::tui::table::render_lines;
 use crate::tui::widgets::click::click_label;
-use crossterm::event::{KeyModifiers, MouseEvent};
+use crossterm::event::KeyModifiers;
 
 fn frame(app: &mut App, width: u16, height: u16) -> Vec<String> {
-    render_lines(width, height, |frame, _| app.render(frame))
+    app.frame(width, height)
 }
 
 fn key(app: &mut App, code: KeyCode) -> Option<Action> {
@@ -257,60 +257,241 @@ fn a_paste_does_not_reach_the_search_behind_the_help() {
     assert_eq!(app.search_input.text(), "");
 }
 
-/// The list under the pointer or the cursor moves with every update, and
-/// only the frame on screen says what is being chosen.
+/// Something from the background, by the way the run loop gets it.
+fn arrive(app: &mut App, action: Action) {
+    app.deliveries().send(action);
+    app.run_queued().expect("nothing of the user's");
+}
+
+fn clients(app: &mut App, listed: &[(u8, &str)]) {
+    let listed = listed
+        .iter()
+        .map(|(n, name)| fixtures::client(*n, name, &json!({})))
+        .collect();
+    arrive(app, Action::ClientsUpdated(Arc::new(listed)));
+}
+
+/// Take in what arrived and draw it. Returns a moment while it was being
+/// drawn, when the terminal still showed the frame before.
+fn next_frame(app: &mut App) -> Instant {
+    app.take_arrivals().expect("arrivals");
+    let drawing = Instant::now();
+    app.frame(120, 30);
+    drawing
+}
+
+fn key_at(app: &mut App, code: KeyCode, at: Instant) -> Option<Action> {
+    app.key_received(code.into(), at).expect("key")
+}
+
+#[test]
+fn what_arrives_waits_for_the_next_frame() {
+    let mut app = clients_app();
+    frame(&mut app, 120, 30);
+    app.needs_redraw = false;
+    clients(&mut app, &[(9, "other")]);
+    arrive(&mut app, Action::ShowNetwork("net-1".into()));
+    assert_eq!(app.active_screen, ScreenId::Clients);
+    let copy = key(&mut app, KeyCode::Char('y')).expect("an action");
+    app.process_action(&copy).expect("copy");
+    assert_eq!(app.clipboard.as_deref(), Some("10.40.20.7"), "as drawn");
+
+    // The frame takes it all in, in order, though nothing else asked for one.
+    app.needs_redraw = false;
+    app.take_arrivals().expect("arrivals");
+    assert!(app.arrivals.is_empty() && app.should_draw());
+    assert!(frame(&mut app, 120, 30).join("\n").contains("other"));
+}
+
+/// A `y` waiting behind the frame that shows a question was pressed on the
+/// frame before it.
+#[test]
+fn yes_to_a_question_counts_from_when_it_was_on_screen() {
+    let mut app = clients_app();
+    next_frame(&mut app);
+    arrive(
+        &mut app,
+        Action::ShowConfirm(ConfirmRequest::new("Delete network Studio?", Action::Quit)),
+    );
+    let drawing = next_frame(&mut app);
+    assert!(app.asked().is_some());
+    assert!(key_at(&mut app, KeyCode::Char('y'), drawing).is_none());
+    assert!(key_at(&mut app, KeyCode::Esc, drawing).is_none());
+    assert!(app.asked().is_some(), "answered before it was shown");
+    app.key_run = KeyRun::default();
+    assert!(matches!(
+        key_at(&mut app, KeyCode::Char('y'), Instant::now()),
+        Some(Action::Quit)
+    ));
+}
+
+/// The same holds for the last row of a question that has to be scrolled,
+/// which the user's own key brings up.
+#[test]
+fn yes_counts_from_the_frame_with_the_last_row() {
+    let mut app = clients_app();
+    ask(&mut app, &vec!["word"; 90].join(" "));
+    let mut drawing = Instant::now();
+    while !matches!(&app.overlay, Some(Overlay::Confirm(confirm)) if confirm.whole()) {
+        drawing = Instant::now();
+        app.frame(80, 7);
+        key_at(&mut app, KeyCode::PageDown, Instant::now());
+    }
+    assert!(key_at(&mut app, KeyCode::Char('y'), drawing).is_none());
+    app.key_run = KeyRun::default();
+    assert!(key_at(&mut app, KeyCode::Char('y'), Instant::now()).is_some());
+}
+
+#[test]
+fn a_key_is_dropped_only_when_the_background_moved_what_it_is_for() {
+    let list = &[(7, "printer-ops"), (8, "studio-lamp")];
+    let copied = |app: &mut App, at| {
+        app.clipboard = None;
+        if let Some(action) = key_at(app, KeyCode::Char('y'), at) {
+            app.process_action(&action).expect("copy");
+        }
+        app.clipboard.take()
+    };
+    let mut app = clients_app();
+    next_frame(&mut app);
+
+    // An update that leaves the selection alone costs no key.
+    clients(&mut app, &[(7, "printer-ops"), (8, "renamed")]);
+    let drawing = next_frame(&mut app);
+    assert_eq!(copied(&mut app, drawing).as_deref(), Some("10.40.20.7"));
+
+    // Nor do the user's own moves, however far ahead of the frame.
+    let was = app.aim();
+    key_at(&mut app, KeyCode::Char('j'), drawing);
+    assert!(app.aim() != was, "the cursor moved");
+    key_at(&mut app, KeyCode::Char('k'), drawing);
+    assert!(app.aim() == was, "and moved back");
+    key_at(&mut app, KeyCode::Char('j'), drawing);
+    let drawing = next_frame(&mut app);
+    assert_eq!(copied(&mut app, drawing).as_deref(), Some("10.40.20.8"));
+
+    // The selected client leaves: the key was for it, not for its heir.
+    clients(&mut app, &list[..1]);
+    let drawing = next_frame(&mut app);
+    assert_eq!(copied(&mut app, drawing), None);
+    let quit = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    let quit = app.key_received(quit, drawing).expect("key");
+    assert!(matches!(quit, Some(Action::Quit)), "always works: {quit:?}");
+    assert_eq!(
+        copied(&mut app, Instant::now()).as_deref(),
+        Some("10.40.20.7")
+    );
+}
+
+/// A form that closes behind its save leaves the list with the keyboard,
+/// and what was typed into the form is not a command to the list.
+#[test]
+fn typing_does_not_spill_out_of_a_form_that_closed() {
+    let mut app = App::new(None, None, false, true);
+    app.process_action(&Action::SwitchScreen(ScreenId::Networks))
+        .expect("screen");
+    app.process_action(&Action::NetworksSubTab(NetworksSubTab::Dns))
+        .expect("sub-tab");
+    app.process_action(&Action::AccessUpdated(Access {
+        integration: true,
+        session: true,
+        live_events: true,
+    }))
+    .expect("access");
+    let typing = App::active_screen_captures_input;
+    next_frame(&mut app);
+    // `c` opens the form, and typing into it can be ahead of its frame.
+    key_at(&mut app, KeyCode::Char('c'), Instant::now());
+    key_at(&mut app, KeyCode::Tab, Instant::now());
+    app.paste_received("nas.example", Instant::now());
+    key_at(&mut app, KeyCode::Tab, Instant::now());
+    app.paste_received("10.40.20.5", Instant::now());
+    let sent = key_at(&mut app, KeyCode::Enter, Instant::now()).expect("a write");
+    app.forward_to_screen(ScreenId::Networks, &sent)
+        .expect("the form waits for the answer");
+    assert!(typing(&app));
+    next_frame(&mut app);
+
+    arrive(&mut app, Action::ServiceCreated(Ok(None)));
+    let drawing = next_frame(&mut app);
+    assert!(!typing(&app), "the form is closed");
+    key_at(&mut app, KeyCode::Char('c'), drawing);
+    assert!(!typing(&app), "typed into the form, not at the list");
+    key_at(&mut app, KeyCode::Char('c'), Instant::now());
+    assert!(typing(&app));
+}
+
+#[test]
+fn a_click_lands_on_the_row_it_was_aimed_at_or_nowhere() {
+    let mut app = clients_app();
+    let rows = app.frame(120, 30);
+    let click = click_label(&rows, "studio-lamp", "studio-lamp");
+    let selected = |app: &App| app.copyable()[0].value.clone();
+    clients(
+        &mut app,
+        &[(7, "printer-ops"), (9, "rack"), (8, "studio-lamp")],
+    );
+    let drawing = next_frame(&mut app);
+    app.mouse_received(click, drawing).expect("click");
+    assert_eq!(selected(&app), "10.40.20.7", "another client is there now");
+    app.mouse_received(click, Instant::now()).expect("click");
+    assert_eq!(selected(&app), "10.40.20.9", "a click on what is drawn");
+}
+
+/// The hints at the bottom read the same whatever is selected, and are
+/// about the selection.
+#[test]
+fn a_tapped_hint_is_for_the_record_that_was_selected() {
+    let mut app = clients_app();
+    let rows = app.frame(120, 30);
+    let tap = click_label(&rows, "b block", "block");
+    clients(&mut app, &[(8, "studio-lamp")]);
+    let drawing = next_frame(&mut app);
+    assert!(app.mouse_received(tap, drawing).expect("tap").is_none());
+    assert!(
+        app.mouse_received(tap, Instant::now())
+            .expect("tap")
+            .is_some()
+    );
+}
+
+/// The palette's cursor stays on its entry through an update, and `Enter`
+/// is not for the entry that takes its place when it leaves.
 #[test]
 fn the_palette_opens_the_entry_that_was_drawn() {
-    let wanted = Target::Client("client-7".into());
-    let listing = || {
-        let mut app = clients_app();
-        app.process_action(&Action::TogglePalette).expect("open");
-        app.handle_paste("10.40.20");
-        app
+    let chosen = |action: Option<Action>| match action {
+        Some(Action::JumpTo(Target::Client(id))) => Some(id.to_string()),
+        _ => None,
     };
-    let grow = |app: &mut App| {
-        app.process_action(&Action::ClientsUpdated(Arc::new(vec![
-            fixtures::client(6, "aaa-first", &json!({})),
-            fixtures::client(7, "printer-ops", &json!({})),
-        ])))
-        .expect("update");
-    };
-
-    let mut app = listing();
-    let rows = frame(&mut app, 100, 30);
-    let tap = click_label(&rows, "› 10.40.20", "10.40.20");
-    let row = rows
-        .iter()
-        .position(|row| row.contains("▸ printer-ops"))
-        .expect("the first match");
-    grow(&mut app);
-    let tap = MouseEvent {
-        row: u16::try_from(row).expect("row"),
-        ..tap
-    };
-    let action = app.handle_mouse_event(tap).expect("tap");
-    assert!(
-        matches!(&action, Some(Action::JumpTo(target)) if *target == wanted),
-        "{action:?}"
+    let mut app = clients_app();
+    app.process_action(&Action::TogglePalette).expect("open");
+    next_frame(&mut app);
+    app.handle_paste("10.40.20");
+    let typed = Instant::now();
+    assert_eq!(
+        chosen(key_at(&mut app, KeyCode::Enter, typed)).as_deref(),
+        Some("client-7"),
+        "typing and Enter can both be ahead of the frame"
     );
 
-    // Enter takes what the frame shows as selected, and nothing before
-    // there is one.
-    let mut app = listing();
-    assert!(key(&mut app, KeyCode::Enter).is_none());
-    frame(&mut app, 100, 30);
-    app.process_action(&Action::ClientsUpdated(Arc::new(vec![fixtures::client(
-        8,
-        "studio-lamp",
-        &json!({}),
-    )])))
-    .expect("the selected client leaves");
-    assert!(key(&mut app, KeyCode::Enter).is_none());
-    frame(&mut app, 100, 30);
-    let action = key(&mut app, KeyCode::Enter);
+    clients(&mut app, &[(6, "aaa-first"), (7, "printer-ops")]);
+    let drawing = next_frame(&mut app);
+    assert_eq!(
+        chosen(key_at(&mut app, KeyCode::Enter, drawing)).as_deref(),
+        Some("client-7")
+    );
+    clients(&mut app, &[(8, "studio-lamp")]);
+    let drawing = next_frame(&mut app);
+    assert!(key_at(&mut app, KeyCode::Enter, drawing).is_none());
+    assert_eq!(
+        chosen(key_at(&mut app, KeyCode::Enter, Instant::now())).as_deref(),
+        Some("client-8")
+    );
+    key_at(&mut app, KeyCode::Char('.'), drawing);
+    let rows = app.frame(120, 30).join("\n");
     assert!(
-        matches!(&action, Some(Action::JumpTo(Target::Client(id))) if *id == "client-8".into()),
-        "{action:?}"
+        rows.contains("\u{203a} 10.40.20."),
+        "typing goes on: {rows}"
     );
 }
 
