@@ -3,7 +3,7 @@
 //! Toasts stack in the bottom-right corner, wrap instead of clipping, and
 //! never replace one another, so an error cannot be wiped by the success
 //! that lands a moment later. A command in flight shows a progress toast
-//! that its result takes over. Everything shown is kept in a short history
+//! that goes when its result shows. Everything shown is kept in a short history
 //! the `n` key opens.
 
 use std::collections::VecDeque;
@@ -108,19 +108,20 @@ impl Notices {
         self.history.truncate(HISTORY);
     }
 
-    /// Show a toast. One that repeats a toast still on screen restarts its
-    /// timer instead of stacking a copy.
+    /// Show a toast as the newest. One that repeats a toast still on
+    /// screen takes its place instead of stacking a copy.
     pub(super) fn show(&mut self, notification: Notification) {
-        if let Some(same) = self.toasts.iter_mut().find(|toast| {
+        let same = self.toasts.iter().position(|toast| {
             !toast.progress
                 && toast.notification.message == notification.message
                 && toast.notification.level == notification.level
-        }) {
-            same.shown = Instant::now();
-            return;
-        }
-        self.remember(&notification);
-        let id = self.next_id();
+        });
+        let id = if let Some(same) = same.and_then(|at| self.toasts.remove(at)) {
+            same.id
+        } else {
+            self.remember(&notification);
+            self.next_id()
+        };
         self.push(Toast {
             id,
             notification,
@@ -176,19 +177,15 @@ impl Notices {
         id
     }
 
-    /// Replace progress toast `id` with its result, in place. A result
-    /// whose progress toast is already gone shows as a new toast.
+    /// Show the result of the work behind progress toast `id` in place of
+    /// it. The result is news however long the work took, so it is the
+    /// newest toast: where the progress toast stood, a short terminal
+    /// could have no room for it, and it would expire undrawn.
     pub(super) fn finish(&mut self, id: Option<u64>, notification: Notification) {
-        let slot = id.and_then(|id| self.toasts.iter_mut().find(|toast| toast.id == id));
-        match slot {
-            Some(toast) => {
-                toast.notification = notification.clone();
-                toast.shown = Instant::now();
-                toast.progress = false;
-                self.remember(&notification);
-            }
-            None => self.show(notification),
+        if let Some(id) = id {
+            self.dismiss(id);
         }
+        self.show(notification);
     }
 
     pub(super) fn dismiss(&mut self, id: u64) {
@@ -562,6 +559,35 @@ mod tests {
         // A result with no progress toast left still shows.
         app.finish_progress(Some(999), &Notification::success("done"));
         assert_eq!(app.notices.toasts.len(), 2);
+    }
+
+    /// Errors that came in while a command ran fill a short terminal, and
+    /// what the command came to still has to be read before it expires.
+    #[test]
+    fn a_result_shows_over_what_arrived_while_the_command_ran() {
+        let mut app = app();
+        let id = app.begin_progress("Restarting sw-core\u{2026}");
+        for index in 0..3 {
+            app.show_notification(Notification::error(format!(
+                "error {index}: a long reason that wraps over several rows of the toast so \
+                 that three of them cannot all fit on a short terminal at the same time"
+            )));
+        }
+        let result = Notification::success("Restart sent to sw-core");
+        app.finish_progress(Some(id), &result);
+        let text = render_lines(80, 16, |frame, _| app.render(frame)).join("\n");
+        assert!(text.contains(&result.message), "{text}");
+        assert!(!text.contains("Restarting"), "{text}");
+
+        // So does one that says the same as a toast buried since.
+        for index in 3..5 {
+            app.show_notification(Notification::error(format!("error {index}")));
+        }
+        app.show_notification(result.clone());
+        let messages = app.notices.messages();
+        assert_eq!(messages.last(), Some(&result.message.as_str()));
+        let copies = messages.iter().filter(|held| **held == result.message);
+        assert_eq!(copies.count(), 1, "{messages:?}");
     }
 
     #[test]
