@@ -378,7 +378,9 @@ Selecting a device draws its path up to the gateway in a heavy line and opens a 
 | `/`                                | Search by name, model, IP, or MAC                            |
 | `Esc`                              | Clear the search, then close the client list, then deselect  |
 
-Search moves the cursor to the first match and dims the rest. When no device matches it looks for a client and selects the device that client is on.
+Search moves the cursor to the first match and dims the rest. When no device matches it looks for a client, selects the device that client is on, and lists that device's clients. A MAC address matches once more than two of its digits are typed.
+
+The client list says how each client is attached: its signal, its switch port, or just `WiFi` or `wired`. A dash means the controller did not say. **+N more** at its end opens the device, whose Clients tab lists them all.
 
 ### Events
 
@@ -460,7 +462,8 @@ Five sub-tabs: Overview, Clients, SSIDs, Neighbors, and Roaming. Each keeps its 
 - **AP focus** narrows the Overview, Clients, and Neighbors sub-tabs to one access point. It shows as a chip at the right of the toolbar on every sub-tab (`focus ap-atrium ✕`), dimmed where it narrows nothing, and `Esc` clears it once the sub-tab's panel is closed.
 - **Band**: the band on show is a toolbar chip with its key, `f band 2.4 GHz` on Neighbors and `[/] band 2.4 GHz` while the channel map is open.
 - **Channel map**: every radio of every online access point counts on its band, next to the neighbors heard there, with DFS channels marked. A neighbor heard by several of your access points counts once, by its BSSID.
-- **WiFi experience** shows a client's signal, rates, and the uplink path between it and the gateway.
+- **WiFi experience** shows a client's signal, rates, and the uplink path between it and the gateway. It follows the client when its address changes.
+- **Clients** and the client counts say what is known. A client whose signal could not be read stays in the list with dashes, a count that could not be read is a dash rather than 0, and the toolbar notes when signals are missing or a refresh failed.
 - **SSIDs** lists every broadcast with its state, client count, security, bands, network, and hidden flag. The controller's list leaves out visibility, isolation, band steering, fast roaming, and MLO, so the sub-tab reads each SSID in full. Until that read lands the Hidden column shows `…`, and `?` when it failed. The detail rows show `…` while reading, `unknown` when the read failed, and `─` for a setting the controller's record does not carry. A setting is never drawn as "no" before it is known.
 - **SSID writes**: `H` reads the SSID from the controller first, then asks `Hide X?` or `Announce X again?` by what it found. `E` asks before enabling as well as before disabling, since either one reprovisions the access points. A second write to an SSID while one is still being applied is refused with a toast. Each write is checked against the record read back, and one the controller accepted but did not apply is reported as a failure.
 - **Rename**: a name holds up to 32 bytes (32 plain characters, fewer with accents or emoji), and a name another SSID already has is refused. In a `--demo` session the prompt opens empty, so a stand-in name is never written back.
