@@ -238,3 +238,29 @@ fn a_port_is_taken_only_from_the_switch_the_client_is_on() {
     assert_eq!(merged(None), (Some(old.into()), Some(7)));
     assert_eq!(merged(Some(12)), (Some(old.into()), Some(7)));
 }
+
+#[test]
+fn hybrid_clients_take_the_session_live_rate() {
+    let mut clients: Vec<Client> = vec![
+        ClientResponse {
+            id: uuid::Uuid::from_u128(1),
+            name: "selene".into(),
+            client_type: "WIRELESS".into(),
+            ip_address: None,
+            connected_at: None,
+            uplink_device_id: None,
+            mac_address: Some("3e:bf:ec:41:e9:0d".into()),
+            access: serde_json::json!({ "type": "DEFAULT" }),
+        }
+        .into(),
+    ];
+    let station = serde_json::from_value(serde_json::json!({
+        "_id": "abc", "mac": "3e:bf:ec:41:e9:0d", "tx_bytes-r": 5120, "rx_bytes-r": 880
+    }))
+    .expect("station");
+
+    super::merge_session_clients(&mut clients, &[], &[station], &[]);
+
+    let rate = clients[0].bandwidth.expect("a live rate");
+    assert_eq!((rate.tx_bytes_per_sec, rate.rx_bytes_per_sec), (5120, 880));
+}

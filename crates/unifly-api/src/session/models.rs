@@ -320,6 +320,16 @@ pub struct SessionClientEntry {
     pub tx_bytes: Option<i64>,
     #[serde(default)]
     pub rx_bytes: Option<i64>,
+    /// What the station moves right now, in bytes per second.
+    #[serde(default, rename = "tx_bytes-r", deserialize_with = "lenient_f64")]
+    pub tx_bytes_r: Option<f64>,
+    #[serde(default, rename = "rx_bytes-r", deserialize_with = "lenient_f64")]
+    pub rx_bytes_r: Option<f64>,
+    /// The same for a wired station, as its switch counts it.
+    #[serde(default, rename = "wired-tx_bytes-r", deserialize_with = "lenient_f64")]
+    pub wired_tx_bytes_r: Option<f64>,
+    #[serde(default, rename = "wired-rx_bytes-r", deserialize_with = "lenient_f64")]
+    pub wired_rx_bytes_r: Option<f64>,
     #[serde(default)]
     pub tx_rate: Option<i64>,
     #[serde(default)]
