@@ -2,7 +2,7 @@ use crate::command::{Command, CommandResult};
 use crate::core_error::CoreError;
 
 use super::super::{
-    CommandContext, require_integration, require_uuid, traffic_matching_list_items,
+    CommandContext, accepted, require_integration, require_uuid, traffic_matching_list_items,
 };
 
 pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandResult, CoreError> {
@@ -28,8 +28,12 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
                 list_type: req.list_type,
                 fields,
             };
-            let created = ic.create_traffic_matching_list(&sid, &body).await?;
-            Ok(CommandResult::TrafficMatchingList(created.into()))
+            Ok(
+                accepted(ic.create_traffic_matching_list(&sid, &body).await)?
+                    .map_or(CommandResult::Ok, |created| {
+                        CommandResult::TrafficMatchingList(created.into())
+                    }),
+            )
         }
         Command::UpdateTrafficMatchingList { id, update } => {
             let (ic, sid) = require_integration(integration, site_id, "UpdateTrafficMatchingList")?;

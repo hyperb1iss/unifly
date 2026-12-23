@@ -2,7 +2,7 @@ use crate::command::{Command, CommandResult};
 use crate::core_error::CoreError;
 
 use super::super::{
-    CommandContext, build_create_dns_policy_fields, build_update_dns_policy_fields,
+    CommandContext, accepted, build_create_dns_policy_fields, build_update_dns_policy_fields,
     dns_policy_type_name, require_integration, require_uuid,
 };
 
@@ -20,16 +20,8 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
                 enabled: req.enabled,
                 fields,
             };
-            let created = match ic.create_dns_policy(&sid, &body).await {
-                Ok(created) => crate::convert::dns_policy_from_integration(created),
-                // Accepted, with an answer that is no DNS record. An error
-                // would say the create failed and invite a second one.
-                Err(crate::Error::Deserialization { .. }) => {
-                    tracing::warn!("the answer to a DNS create could not be read");
-                    None
-                }
-                Err(error) => return Err(error.into()),
-            };
+            let created = accepted(ic.create_dns_policy(&sid, &body).await)?
+                .and_then(crate::convert::dns_policy_from_integration);
             Ok(created.map_or(CommandResult::Ok, CommandResult::DnsPolicy))
         }
         Command::UpdateDnsPolicy { id, update } => {

@@ -2,7 +2,7 @@ use crate::command::{Command, CommandResult};
 use crate::core_error::CoreError;
 use crate::model::Voucher;
 
-use super::{CommandContext, require_integration, require_session, require_uuid};
+use super::{CommandContext, accepted, require_integration, require_session, require_uuid};
 
 #[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandResult, CoreError> {
@@ -50,9 +50,10 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
                 rx_rate_limit_kbps: req.rx_rate_limit_kbps.map(|r| r as i64),
                 tx_rate_limit_kbps: req.tx_rate_limit_kbps.map(|r| r as i64),
             };
-            let vouchers = ic.create_vouchers(&sid, &body).await?;
-            let domain_vouchers: Vec<Voucher> = vouchers.into_iter().map(Voucher::from).collect();
-            Ok(CommandResult::Vouchers(domain_vouchers))
+            let created = accepted(ic.create_vouchers(&sid, &body).await)?;
+            Ok(created.map_or(CommandResult::Ok, |vouchers| {
+                CommandResult::Vouchers(vouchers.into_iter().map(Voucher::from).collect())
+            }))
         }
         Command::DeleteVoucher { id } => {
             let (ic, sid) = require_integration(integration, site_id, "DeleteVoucher")?;

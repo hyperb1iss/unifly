@@ -2,7 +2,7 @@ use crate::command::{Command, CommandResult};
 use crate::controller::payloads::acl;
 use crate::core_error::CoreError;
 
-use super::super::{CommandContext, require_integration, require_uuid};
+use super::super::{CommandContext, accepted, require_integration, require_uuid};
 use super::{ensure_reordered, same_order};
 
 pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandResult, CoreError> {
@@ -13,8 +13,10 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         Command::CreateAclRule(req) => {
             let (ic, sid) = require_integration(integration, site_id, "CreateAclRule")?;
             let body = acl::create(req)?;
-            let created = ic.create_acl_rule(&sid, &body).await?;
-            Ok(CommandResult::AclRule(created.into()))
+            Ok(accepted(ic.create_acl_rule(&sid, &body).await)?
+                .map_or(CommandResult::Ok, |created| {
+                    CommandResult::AclRule(created.into())
+                }))
         }
         Command::UpdateAclRule { id, update } => {
             let (ic, sid) = require_integration(integration, site_id, "UpdateAclRule")?;

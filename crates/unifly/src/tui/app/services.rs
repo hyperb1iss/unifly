@@ -168,8 +168,8 @@ impl App {
             let asked = vouchers(request.count);
             let command = Command::CreateVouchers(request.clone());
             let created = match controller.execute(command).await {
-                Ok(CommandResult::Vouchers(created)) => created,
-                Ok(_) => Vec::new(),
+                Ok(CommandResult::Vouchers(created)) => Some(created),
+                Ok(_) => None,
                 Err(error) => {
                     warn!(%error, "creating vouchers failed");
                     deliveries.send(Action::ServiceCreated(Err(error.to_string())));
@@ -178,7 +178,7 @@ impl App {
             };
             let toast = if let Err(error) = controller.refresh_vouchers().await {
                 unread(&format!("The controller accepted {asked}"), &error)
-            } else {
+            } else if let Some(created) = &created {
                 let listed: Vec<Arc<Voucher>> = created
                     .iter()
                     .filter_map(|made| voucher(&controller, &made.id))
@@ -196,10 +196,18 @@ impl App {
                          them before handing one out."
                     ))
                 }
+            } else {
+                Notification::warning(format!(
+                    "The controller accepted {asked}, but its answer could not be read. Look \
+                     for them in the list before adding more."
+                ))
             };
             // They are listed newest first, then by code, so this is the
             // topmost of them.
-            let first = created.into_iter().min_by(|a, b| a.code.cmp(&b.code));
+            let first = created
+                .into_iter()
+                .flatten()
+                .min_by(|a, b| a.code.cmp(&b.code));
             deliveries.send(Action::ServiceCreated(Ok(first.map(|made| made.id))));
             deliveries.send(Action::Notify(toast));
         });

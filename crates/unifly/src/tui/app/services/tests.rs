@@ -549,6 +549,36 @@ async fn vouchers_kept_with_other_limits_are_not_reported_as_created() {
     }
 }
 
+/// The vouchers exist, so the form must not stay open for a second Enter
+/// to make them again.
+#[tokio::test]
+async fn vouchers_made_with_an_unreadable_answer_close_the_form() {
+    let server = MockServer::start().await;
+    let controller = controller(&server).await;
+    mount_refresh(&server).await;
+    let list = format!("/proxy/network/integration/v1/sites/{SITE}/hotspot/vouchers");
+    Mock::given(method("POST"))
+        .and(path(list))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "data": 7 })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut app = App::new(Some(controller), None, false, true);
+    open(&mut app, NetworksSubTab::Vouchers);
+    press(&mut app, [KeyCode::Char('c'), KeyCode::Enter]);
+    assert!(drawn(&app).contains("Saving"), "{}", drawn(&app));
+    let said = toast(&mut app).await;
+    assert_eq!(said.level, NotificationLevel::Warning, "{}", said.message);
+    assert!(
+        said.message.contains("could not be read"),
+        "{}",
+        said.message
+    );
+    assert!(!drawn(&app).contains("Saving"), "{}", drawn(&app));
+    press(&mut app, [KeyCode::Enter]);
+    server.verify().await;
+}
+
 /// The controller takes the delete and keeps the voucher. Its code would
 /// go on letting people in, so the toast must not say it is gone.
 #[tokio::test]

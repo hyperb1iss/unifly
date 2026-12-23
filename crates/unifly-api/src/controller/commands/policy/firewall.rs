@@ -9,7 +9,9 @@ use crate::integration_types::{
 };
 use crate::model::{EntityId, FirewallAction};
 
-use super::super::{CommandContext, build_endpoint_json, require_integration, require_uuid};
+use super::super::{
+    CommandContext, accepted, build_endpoint_json, require_integration, require_uuid,
+};
 use super::{ensure_reordered, same_order};
 
 /// Whether the controller answered with the policies where they were asked
@@ -32,13 +34,11 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         Command::CreateFirewallPolicy(req) => {
             let (ic, sid) = require_integration(integration, site_id, "CreateFirewallPolicy")?;
             let body = create_body(req)?;
-            let resp = ic.create_firewall_policy(&sid, &body).await?;
-            if resp.id.is_none() {
-                return Err(CoreError::ValidationFailed {
-                    message: "firewall policy create response did not include an id".into(),
-                });
-            }
-            Ok(CommandResult::FirewallPolicy(resp.into()))
+            Ok(accepted(ic.create_firewall_policy(&sid, &body).await)?
+                .filter(|created| created.id.is_some())
+                .map_or(CommandResult::Ok, |created| {
+                    CommandResult::FirewallPolicy(created.into())
+                }))
         }
         Command::UpdateFirewallPolicy { id, update } => {
             let (ic, sid) = require_integration(integration, site_id, "UpdateFirewallPolicy")?;
@@ -115,8 +115,10 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
                 name: req.name,
                 network_ids: network_uuids?,
             };
-            let created = ic.create_firewall_zone(&sid, &body).await?;
-            Ok(CommandResult::FirewallZone(created.into()))
+            Ok(accepted(ic.create_firewall_zone(&sid, &body).await)?
+                .map_or(CommandResult::Ok, |created| {
+                    CommandResult::FirewallZone(created.into())
+                }))
         }
         Command::UpdateFirewallZone { id, update } => {
             let (ic, sid) = require_integration(integration, site_id, "UpdateFirewallZone")?;

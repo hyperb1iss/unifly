@@ -3,7 +3,7 @@ use crate::controller::session_queries::unredacted::ensure_real_secret;
 use crate::core_error::CoreError;
 
 use super::{
-    CommandContext, apply_ipv4_update, build_create_network_payload,
+    CommandContext, accepted, apply_ipv4_update, build_create_network_payload,
     build_create_wifi_broadcast_payload, build_update_wifi_broadcast_payload, require_integration,
     require_uuid, wifi_uses_preshared_keys,
 };
@@ -20,8 +20,10 @@ pub(super) async fn route(
         Command::CreateNetwork(req) => {
             let (ic, sid) = require_integration(integration, site_id, "CreateNetwork")?;
             let body = build_create_network_payload(req)?;
-            let created = ic.create_network(&sid, &body).await?;
-            Ok(crate::command::CommandResult::Network(created.into()))
+            Ok(accepted(ic.create_network(&sid, &body).await)?
+                .map_or(crate::command::CommandResult::Ok, |created| {
+                    crate::command::CommandResult::Network(created.into())
+                }))
         }
         Command::UpdateNetwork { id, update } => {
             let (ic, sid) = require_integration(integration, site_id, "UpdateNetwork")?;
@@ -99,8 +101,10 @@ pub(super) async fn route(
             let (ic, sid) = require_integration(integration, site_id, "CreateWifiBroadcast")?;
             ensure_real_secret("passphrase", req.passphrase.as_deref())?;
             let body = build_create_wifi_broadcast_payload(&req)?;
-            let created = ic.create_wifi_broadcast(&sid, &body).await?;
-            Ok(crate::command::CommandResult::WifiBroadcast(created.into()))
+            Ok(accepted(ic.create_wifi_broadcast(&sid, &body).await)?
+                .map_or(crate::command::CommandResult::Ok, |created| {
+                    crate::command::CommandResult::WifiBroadcast(created.into())
+                }))
         }
         Command::UpdateWifiBroadcast { id, update } => {
             let (ic, sid) = require_integration(integration, site_id, "UpdateWifiBroadcast")?;

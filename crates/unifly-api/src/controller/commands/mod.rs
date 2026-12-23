@@ -42,6 +42,23 @@ impl CommandContext {
     }
 }
 
+/// The record a create led to, or `None` when the controller accepted it
+/// with an answer this client cannot read. An error there would say that
+/// nothing was created and invite a second one. An answer that is not JSON
+/// at all, such as a login page, does mean that.
+fn accepted<T>(answer: Result<T, crate::Error>) -> Result<Option<T>, CoreError> {
+    match answer {
+        Ok(created) => Ok(Some(created)),
+        Err(crate::Error::Deserialization { message, body })
+            if body.trim().is_empty() || body.trim_start().starts_with(['{', '[']) =>
+        {
+            tracing::warn!(%message, "the answer to a create could not be read");
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 #[allow(clippy::cognitive_complexity)]
 pub(super) async fn route_command(
     controller: &Controller,

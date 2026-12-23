@@ -7,7 +7,7 @@ use crate::model::EntityId;
 use crate::session::SessionClient;
 
 use super::super::fixed_ip::named_network;
-use super::super::{CommandContext, require_session};
+use super::super::{CommandContext, accepted, require_session};
 
 fn nat_kind(value: &str) -> Result<&'static str, CoreError> {
     match value.to_ascii_lowercase().as_str() {
@@ -106,8 +106,10 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             body["destination_filter"] =
                 build_filter(req.dst_address.as_deref(), req.dst_port.as_deref());
 
-            let created = session.create_nat_rule(&body).await?;
-            Ok(crate::convert::nat_policy_from_v2(&created)
+            let created = accepted(session.create_nat_rule(&body).await)?;
+            Ok(created
+                .as_ref()
+                .and_then(crate::convert::nat_policy_from_v2)
                 .map_or(CommandResult::Ok, CommandResult::NatPolicy))
         }
         Command::UpdateNatPolicy { id, update } => {

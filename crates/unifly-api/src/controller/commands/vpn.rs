@@ -11,7 +11,7 @@ use crate::session::SessionClient;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use super::{CommandContext, require_session};
+use super::{CommandContext, accepted, require_session};
 
 fn require_legacy_id(id: &EntityId) -> Result<&str, CoreError> {
     match id {
@@ -184,8 +184,8 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         Command::CreateSiteToSiteVpn(req) => {
             let session = require_session(session)?;
             let body = new_vpn_body(req, "site-to-site VPN")?;
-            let created = session.create_network_conf(&body).await?;
-            Ok(created_record_result(&created))
+            let created = accepted(session.create_network_conf(&body).await)?;
+            Ok(created_record_result(&created.unwrap_or_default()))
         }
         Command::UpdateSiteToSiteVpn { id, update } => {
             update_vpn_record(require_session(session)?, &id, update, &SITE_TO_SITE).await
@@ -193,8 +193,8 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         Command::CreateRemoteAccessVpnServer(req) => {
             let session = require_session(session)?;
             let body = new_vpn_body(req, "remote-access VPN server")?;
-            let created = session.create_network_conf(&body).await?;
-            Ok(created_record_result(&created))
+            let created = accepted(session.create_network_conf(&body).await)?;
+            Ok(created_record_result(&created.unwrap_or_default()))
         }
         Command::UpdateRemoteAccessVpnServer { id, update } => {
             update_vpn_record(require_session(session)?, &id, update, &REMOTE_ACCESS).await
@@ -202,8 +202,8 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         Command::CreateVpnClientProfile(req) => {
             let session = require_session(session)?;
             let body = new_vpn_body(req, "VPN client profile")?;
-            let created = session.create_network_conf(&body).await?;
-            Ok(created_record_result(&created))
+            let created = accepted(session.create_network_conf(&body).await)?;
+            Ok(created_record_result(&created.unwrap_or_default()))
         }
         Command::UpdateVpnClientProfile { id, update } => {
             update_vpn_record(require_session(session)?, &id, update, &CLIENT_PROFILE).await
@@ -211,14 +211,14 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         Command::CreateWireGuardPeer { server_id, peer } => {
             let session = require_session(session)?;
             let body = serialize_body(vec![peer], "WireGuard peer")?;
-            let created = session
-                .create_wireguard_peers(require_legacy_id(&server_id)?, &body)
-                .await?;
+            let server = require_legacy_id(&server_id)?;
+            let created = accepted(session.create_wireguard_peers(server, &body).await)?;
             // The batch endpoint answers with an array of created peers;
             // unwrap it so the caller gets the peer record, not the envelope.
             Ok(match created {
-                Value::Array(items) => created_record_result(&items),
-                other => created_record_result(&[other]),
+                Some(Value::Array(items)) => created_record_result(&items),
+                Some(other) => created_record_result(&[other]),
+                None => CommandResult::Ok,
             })
         }
         Command::UpdateWireGuardPeer {
