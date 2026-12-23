@@ -54,6 +54,7 @@ impl App {
 
         let area = frame.area();
         self.hits.clear();
+        frame.buffer_mut().set_style(area, theme::base_style());
 
         // Setup and Settings draw the whole frame, with no tab or status
         // bar. Toasts and dialogs still go over them: what they report (a

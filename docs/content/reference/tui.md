@@ -628,6 +628,8 @@ The test signs in with the credentials typed in the form, not a cached session o
 
 The TUI uses the [Opaline](https://crates.io/crates/opaline) theme engine with the SilkCircuit color palette. Press `,` to open Settings and use the theme selector to preview and switch themes. Theme changes take effect immediately and persist to `defaults.theme` in your config file. You can also set the initial theme via the `UNIFLY_THEME` environment variable at launch.
 
+The TUI asks the terminal for its background color at launch. Where the theme and the terminal are both dark or both light, the terminal's own background stays, transparency included. Otherwise, or when the terminal does not answer, the TUI paints the theme's background so the text can be read.
+
 ## Connection Resilience
 
 When a connection attempt fails or the controller drops mid-session, the TUI reconnects automatically. Retries use exponential backoff starting at 2 seconds and doubling up to a 30-second cap, and they continue indefinitely; the status bar shows the current attempt number while reconnecting. Press `Ctrl+r` while disconnected to retry immediately instead of waiting out the backoff.

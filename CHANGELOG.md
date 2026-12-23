@@ -100,6 +100,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   screen had stood still for a moment.
 - A TUI chart changes with its data. After a switch from `1h` to `24h` in Stats,
   the old curve could stay under the new labels for up to a second.
+- A light theme can be read in a dark terminal, and a dark one in a light terminal.
+  The TUI asks the terminal for its background and paints the theme's own when the
+  two do not match. A transparent terminal stays transparent when they do.
 - The dashboard's traffic chart covers the 60 seconds its axis says. Samples came
   every 1.25 s, so it held about 75.
 - Light themes no longer flash dark between TUI screens, and chart grid lines

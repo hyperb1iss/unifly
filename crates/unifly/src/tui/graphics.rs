@@ -18,6 +18,7 @@ use ratatui_image::protocol::kitty::Kitty;
 use ratatui_image::{Image, Resize};
 
 use crate::tui::render_caps::{self, GraphicsProtocol};
+use crate::tui::theme;
 
 const CHART_CACHE_CAPACITY: usize = 48;
 /// Encoded images kept per chart slot: the one on screen plus a few recent
@@ -112,8 +113,16 @@ struct ChartCache {
 fn probe_options() -> QueryStdioOptions {
     QueryStdioOptions {
         kitty_compression: true,
+        terminal_background_color_osc: true,
         ..QueryStdioOptions::default()
     }
+}
+
+fn background_of(capabilities: &[Capability]) -> Option<(u8, u8, u8)> {
+    capabilities.iter().find_map(|capability| match capability {
+        Capability::Background(red, green, blue) => Some((*red, *green, *blue)),
+        _ => None,
+    })
 }
 
 pub fn probe_stdio() -> GraphicsProtocol {
@@ -124,6 +133,9 @@ pub fn probe_stdio() -> GraphicsProtocol {
 
     match Picker::from_query_stdio_with_options(probe_options()) {
         Ok(mut picker) => {
+            if let Some(background) = background_of(picker.capabilities()) {
+                theme::set_terminal_background(background);
+            }
             if let Some(protocol) = render_caps::forced_graphics_protocol() {
                 if let Some(protocol_type) = picker_protocol_from_graphics(protocol) {
                     picker.set_protocol_type(protocol_type);
@@ -568,12 +580,13 @@ impl ChartCache {
 mod tests {
     use super::{
         CHART_CACHE_CAPACITY, CHART_IMAGES_PER_SLOT, ChartCache, ChartImageKey, ChartSlotKey,
-        EncodedChart, KittyImage, delete_commands, picker_protocol_from_graphics, probe_options,
-        protocol_from_picker,
+        EncodedChart, KittyImage, background_of, delete_commands, picker_protocol_from_graphics,
+        probe_options, protocol_from_picker,
     };
     use crate::tui::render_caps::GraphicsProtocol;
     use image::DynamicImage;
     use ratatui::layout::Size;
+    use ratatui_image::picker::Capability;
     use ratatui_image::protocol::Protocol;
     use ratatui_image::protocol::kitty::Kitty;
 
@@ -599,6 +612,15 @@ mod tests {
     #[test]
     fn the_probe_asks_whether_charts_can_go_out_compressed() {
         assert!(probe_options().kitty_compression);
+    }
+
+    #[test]
+    fn the_probe_asks_what_the_terminal_is_painted_in() {
+        assert!(probe_options().terminal_background_color_osc);
+
+        let answer = [Capability::Kitty, Capability::Background(18, 16, 26)];
+        assert_eq!(background_of(&answer), Some((18, 16, 26)));
+        assert_eq!(background_of(&answer[..1]), None);
     }
 
     #[test]

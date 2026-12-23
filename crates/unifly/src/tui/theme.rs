@@ -4,7 +4,7 @@
 //! All colors resolve at runtime from the active theme — swap themes and every
 //! widget follows.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use opaline::names::tokens;
 use ratatui::style::{Color, Modifier, Style};
@@ -20,15 +20,26 @@ pub fn derive_tokens(theme: &mut opaline::Theme) {
     let accent_secondary = theme.color(tokens::ACCENT_SECONDARY);
     let accent_tertiary = theme.color(tokens::ACCENT_TERTIARY);
 
-    // Area fill colors for traffic charts — heavily darkened accents
-    theme.register_default_token("unifly.tx_fill", accent_secondary.darken(0.85));
-    theme.register_default_token("unifly.rx_fill", accent_tertiary.darken(0.85));
-    theme.register_default_token("unifly.tx_gradient.start", accent_secondary.darken(0.93));
-    theme.register_default_token("unifly.tx_gradient.end", accent_secondary.darken(0.45));
-    theme.register_default_token("unifly.rx_gradient.start", accent_tertiary.darken(0.93));
-    theme.register_default_token("unifly.rx_gradient.end", accent_tertiary.darken(0.45));
-    theme.register_default_token("unifly.client_gradient.start", accent_primary.darken(0.93));
-    theme.register_default_token("unifly.client_gradient.end", accent_primary.darken(0.45));
+    // Area fills for traffic charts: accents most of the way to the
+    // background, whichever way that is.
+    let base = theme.color(tokens::BG_BASE);
+    theme.register_default_token("unifly.tx_fill", accent_secondary.lerp(base, 0.85));
+    theme.register_default_token("unifly.rx_fill", accent_tertiary.lerp(base, 0.85));
+    theme.register_default_token(
+        "unifly.tx_gradient.start",
+        accent_secondary.lerp(base, 0.93),
+    );
+    theme.register_default_token("unifly.tx_gradient.end", accent_secondary.lerp(base, 0.45));
+    theme.register_default_token("unifly.rx_gradient.start", accent_tertiary.lerp(base, 0.93));
+    theme.register_default_token("unifly.rx_gradient.end", accent_tertiary.lerp(base, 0.45));
+    theme.register_default_token(
+        "unifly.client_gradient.start",
+        accent_primary.lerp(base, 0.93),
+    );
+    theme.register_default_token(
+        "unifly.client_gradient.end",
+        accent_primary.lerp(base, 0.45),
+    );
 
     theme.register_default_token("unifly.wifi.your_ap", theme.color(tokens::ACCENT_PRIMARY));
     theme.register_default_token("unifly.wifi.neighbor", theme.color(tokens::TEXT_MUTED));
@@ -102,6 +113,39 @@ pub fn border_focused_color() -> Color {
 }
 pub fn border_unfocused() -> Color {
     t().color(tokens::BORDER_UNFOCUSED).into()
+}
+
+/// The color the terminal says its own background is.
+static TERMINAL_BACKGROUND: OnceLock<Color> = OnceLock::new();
+
+#[cfg(feature = "tui-graphics")]
+pub fn set_terminal_background((red, green, blue): (u8, u8, u8)) {
+    let _ = TERMINAL_BACKGROUND.set(Color::Rgb(red, green, blue));
+}
+
+/// What a frame is drawn over: the terminal's own background where the
+/// theme can be read on it, so a transparent terminal stays transparent,
+/// and the theme's anywhere else.
+pub fn base_style() -> Style {
+    if readable_on(bg_base(), TERMINAL_BACKGROUND.get().copied()) {
+        Style::default()
+    } else {
+        Style::default().fg(text_primary()).bg(bg_base())
+    }
+}
+
+/// Whether a theme made for `base` can be read on `terminal`: both dark or
+/// both light. A terminal that has not said is taken not to match.
+fn readable_on(base: Color, terminal: Option<Color>) -> bool {
+    is_light(base).is_some_and(|light| terminal.and_then(is_light) == Some(light))
+}
+
+fn is_light(color: Color) -> Option<bool> {
+    let Color::Rgb(red, green, blue) = color else {
+        return None;
+    };
+    let luma = u32::from(red) * 299 + u32::from(green) * 587 + u32::from(blue) * 114;
+    Some(luma > 127_500)
 }
 
 // ── unifly-derived color accessors ───────────────────────────────────
@@ -249,4 +293,32 @@ pub fn key_hint_key() -> Style {
     Style::default()
         .fg(accent_secondary())
         .add_modifier(Modifier::BOLD)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DARK: Color = Color::Rgb(18, 16, 26);
+    const LIGHT: Color = Color::Rgb(239, 241, 245);
+
+    #[test]
+    fn a_theme_is_read_on_a_terminal_of_its_own_kind() {
+        assert!(readable_on(DARK, Some(Color::Rgb(0, 0, 0))));
+        assert!(readable_on(LIGHT, Some(Color::Rgb(255, 255, 255))));
+
+        assert!(!readable_on(LIGHT, Some(DARK)));
+        assert!(!readable_on(DARK, Some(LIGHT)));
+        assert!(!readable_on(DARK, None), "the terminal has not said");
+    }
+
+    #[test]
+    fn chart_fills_fade_to_the_background_of_a_light_theme() {
+        let mut theme = opaline::load_by_name("catppuccin-latte").expect("built-in theme");
+        derive_tokens(&mut theme);
+
+        for fill in ["unifly.tx_gradient.start", "unifly.rx_gradient.start"] {
+            assert_eq!(is_light(theme.color(fill).into()), Some(true), "{fill}");
+        }
+    }
 }
