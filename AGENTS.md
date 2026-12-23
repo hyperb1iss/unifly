@@ -394,7 +394,7 @@ Each screen implements `Component` (`component.rs`):
 
 - `help()` returns `(keys, description)` for the mode on screen and
   feeds the help overlay, beside `GLOBAL_KEYS` (or `FORM_KEYS` while a
-  form has the keyboard: Setup, Settings, the Networks form). The `/`
+  form has the keyboard: Setup, Settings, a form on Networks). The `/`
   row is dropped where `search_query()` is `None`. List screens start
   from `LIST_HELP`.
 - `captures_input()` is true while a field has the keyboard. Keys then
@@ -417,7 +417,7 @@ only, never in `hints()`. Keep `help()`, `hints()`, and the key handler
 in step: all three cover only what works for the row, sub-tab, and mode
 on screen. While the screen captures input the status bar shows only
 `F1 help` and `^c quit`, and the form draws its own key line (Setup,
-Settings, the Networks form).
+Settings, the forms on Networks).
 
 **Toolbar row.** Filter and sub-tab strips go through
 `widgets/sub_tabs.rs` (`sub_tab_strip`: every tab keeps its width, and
@@ -612,7 +612,10 @@ All credentials flow through `secrecy::SecretString`. Do not:
 
 - Log secret values via `tracing` or `println!`
 - Deserialize them into plain `String`
-- Embed them in error messages
+- Embed them in error messages. An answer that fails to decode goes
+  through `Error::undecodable`, which names fields and types but no values
+  (serde's own text quotes the value it did not expect), and a failed
+  request through `body_preview`, which masks secret fields
 - Store them in plain files outside the OS keyring unless the user
   explicitly opts in via `auth_mode` config
 
@@ -819,6 +822,11 @@ Check them by hand only when bumping the version outside `release.yml`.
   Those `WifiBroadcast` fields are `Option<bool>` and stay `None` until
   the broadcast's detail is read. An SSID with per-network preshared
   keys (`preshared_key_count > 0`) has no single passphrase to write.
+- **A VPN update is completed from the live record**
+  (`controller/commands/vpn.rs::keep_omitted`): `enabled` and the secrets a
+  file leaves out are sent back as they are. A key is not carried over to
+  another `vpn_type`, a private key not to a new `public_key`, and a masked
+  value is refused by field name.
 - **A fixed IP is keyed by the session network `_id`**, not the
   Integration UUID. `controller/commands/fixed_ip.rs` maps a UUID
   through `rest/networkconf`'s `external_id`, accepts an `_id` or a
@@ -836,6 +844,11 @@ Check them by hand only when bumping the version outside `release.yml`.
 
 ### CLI Quirks
 
+- **`eprintln!` in `cli/` is a local macro** (`cli/mod.rs`) that ignores a
+  closed stderr, where the standard one panics. In `bin/cli.rs` write to
+  stderr by hand. After a write has been made, print its answer with
+  `output::print_after_write`, so a full disk does not read as a failed
+  write that is safe to send again.
 - **Docs are tested.** `command_surface_test.rs` parses every `unifly` line in
   the fenced shell blocks of the README, docs, skill guides, agents, and slash
   commands. A renamed flag fails there until the prose follows.
