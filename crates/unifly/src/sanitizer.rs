@@ -91,15 +91,13 @@ impl Sanitizer {
             Regex::new(&pattern).ok()
         };
 
-        let ip_regex =
-            Regex::new(r"\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\b").expect("valid regex");
+        let ip_regex = Regex::new(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}").expect("valid regex");
 
         let ipv6_run = Regex::new(r"[0-9A-Fa-f:.]+").expect("valid regex");
         // A MAC in colon or dash pairs, dotted quads (aabb.ccdd.eeff), or
-        // twelve bare hex digits; word edges keep longer hex such as hashes
-        // from matching.
+        // twelve bare hex digits.
         let mac_regex = Regex::new(
-            r"(?i)\b(?:[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}|[0-9a-f]{12})\b",
+            r"(?i)[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}|[0-9a-f]{12}",
         )
         .expect("valid regex");
         // An SSID quoted after "SSID", "connected to", or "disconnected
@@ -350,31 +348,18 @@ impl Sanitizer {
             text.to_owned()
         };
         if self.redact_wan_ips {
-            result = self
-                .ip_regex
-                .replace_all(&result, |caps: &regex::Captures| {
-                    caps[0].parse().map_or_else(
-                        |_| caps[0].to_owned(),
-                        |ip| self.sanitize_ipv4(ip).to_string(),
-                    )
-                })
-                .into_owned();
+            result = replace_whole(&self.ip_regex, &result, |span| {
+                let ip = result.get(span)?.parse().ok()?;
+                Some(self.sanitize_ipv4(ip).to_string())
+            });
         }
 
         if self.redact_macs {
-            let text = result;
-            result = self
-                .mac_regex
-                .replace_all(&text, |found: &regex::Captures| {
-                    let mac = &found[0];
-                    let span = found.get(0).map_or(0..0, |whole| whole.range());
-                    if chained(&text, span) {
-                        mac.to_owned()
-                    } else {
-                        self.sanitize_mac(&MacAddress::new(mac)).to_string()
-                    }
-                })
-                .into_owned();
+            result = replace_whole(&self.mac_regex, &result, |span| {
+                let mac = result.get(span.clone())?;
+                (!chained(&result, span))
+                    .then(|| self.sanitize_mac(&MacAddress::new(mac)).to_string())
+            });
         }
 
         result
@@ -1136,15 +1121,68 @@ fn ipv4_stand_in(index: u32) -> Ipv4Addr {
     }
 }
 
-/// Whether the MAC-shaped text at `span` is only part of a longer chain of
-/// hex groups, such as `aabb.ccdd.eeff.0011`, and so not a MAC at all.
+/// `text` with each match of `shape` that no letter or digit touches
+/// replaced by what `stand_in` gives for it. `\b` in the shape would not do:
+/// it takes an underscore for a letter and misses `WAN_8.8.4.1`. After a
+/// match that stays, the search goes on one character later, since the real
+/// one can overlap it, as in `mac12-aa-bb-cc-dd-ee-ff`. That holds for a
+/// shape of ASCII characters only.
+fn replace_whole(
+    shape: &Regex,
+    text: &str,
+    stand_in: impl Fn(Range<usize>) -> Option<String>,
+) -> String {
+    let touches = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let mut out = String::with_capacity(text.len());
+    let (mut kept, mut from) = (0, 0);
+    while let Some(found) = shape.find_at(text, from) {
+        let before = text.get(..found.start()).unwrap_or_default();
+        let after = text.get(found.end()..).unwrap_or_default();
+        let whole = !touches(before.chars().next_back()) && !touches(after.chars().next());
+        if let Some(stand_in) = whole.then(|| stand_in(found.range())).flatten() {
+            out.push_str(text.get(kept..found.start()).unwrap_or_default());
+            out.push_str(&stand_in);
+            kept = found.end();
+            from = found.end();
+        } else {
+            from = found.start() + 1;
+        }
+    }
+    out.push_str(text.get(kept..).unwrap_or_default());
+    out
+}
+
+/// Whether the MAC-shaped text at `span` is only part of something longer: a
+/// chain of the same groups, such as `aabb.ccdd.eeff.0011`, or a UUID, whose
+/// last group is twelve digits. A word like the one in `cafe-aabbccddeeff`
+/// is no such group, whatever letters it is made of.
 fn chained(text: &str, span: Range<usize>) -> bool {
-    let joins = |separator: Option<char>, beyond: Option<char>| {
-        matches!(separator, Some('.' | ':' | '-')) && beyond.is_some_and(|c| c.is_ascii_hexdigit())
+    let before = text.get(..span.start).unwrap_or_default();
+    let after = text.get(span.end..).unwrap_or_default();
+    let mac = text.get(span).unwrap_or_default();
+    let Some((group, separator)) = mac.char_indices().find(|(_, c)| !c.is_ascii_hexdigit()) else {
+        return ends_as_a_uuid_begins(before);
     };
-    let mut before = text.get(..span.start).unwrap_or_default().chars().rev();
-    let mut after = text.get(span.end..).unwrap_or_default().chars();
-    joins(before.next(), before.next()) || joins(after.next(), after.next())
+    let is_group = |word: &str| word.len() == group && word.chars().all(|c| c.is_ascii_hexdigit());
+    let word_end = |c: char| !c.is_alphanumeric();
+    let previous = before
+        .strip_suffix(separator)
+        .and_then(|rest| rest.rsplit(word_end).next());
+    let next = after
+        .strip_prefix(separator)
+        .and_then(|rest| rest.split(word_end).next());
+    previous.is_some_and(is_group) || next.is_some_and(is_group)
+}
+
+/// Whether `text` ends in all of a UUID but its last group.
+fn ends_as_a_uuid_begins(text: &str) -> bool {
+    let start = text.len().checked_sub("8bd4a0f2-1c3e-4a5b-9d6f-".len());
+    start
+        .and_then(|start| text.get(start..))
+        .is_some_and(|groups| {
+            groups.chars().all(|c| c == '-' || c.is_ascii_hexdigit())
+                && groups.split('-').map(str::len).eq([8, 4, 4, 4, 0])
+        })
 }
 
 /// The SSID a JSON field holds: an `ssid` or `essid` field, or the name of
@@ -1932,8 +1970,46 @@ mod tests {
             "sha 0123456789abcdef0123456789abcdef",
             "id 0123456789abc and 0123456789a",
             "aabb.ccdd.eeff.0011 and aabb.ccdd",
+            "EUI-64 aa-bb-cc-dd-ee-ff-00-11",
+            "network 8bd4a0f2-1c3e-4a5b-9d6f-aabbccddeeff",
+            "id_8BD4A0F2-1C3E-4A5B-9D6F-AABBCCDDEEFF_old",
         ] {
             assert_eq!(s.sanitize_text(text), text);
+        }
+    }
+
+    #[test]
+    fn an_address_inside_a_name_is_redacted() {
+        let s = Sanitizer::new(&DemoConfig {
+            redact_macs: true,
+            ..DemoConfig::default()
+        });
+        let mac = s.sanitize_mac(&MacAddress::new("aa:bb:cc:dd:ee:ff"));
+        for name in [
+            "mac-aabbccddeeff",
+            "aabbccddeeff-cafe",
+            "4a5b-9d6f-aabbccddeeff",
+            "esp_aabbccddeeff_2",
+            "mac-aabb.ccdd.eeff",
+            "cafe-aa-bb-cc-dd-ee-ff",
+            "mac12-aa-bb-cc-dd-ee-ff",
+            "ap_aa:bb:cc:dd:ee:ff_up",
+        ] {
+            let shown = s.sanitize_name(name);
+            assert!(shown.contains(mac.as_str()), "{name} shows as {shown}");
+        }
+
+        let ip = s.sanitize_ip("8.8.4.1".parse().expect("ip"));
+        assert_eq!(s.sanitize_name("WAN_8.8.4.1"), format!("WAN_{ip}"));
+        assert_eq!(s.sanitize_name("8.8.4.1_backup"), format!("{ip}_backup"));
+        assert_eq!(s.sanitize_name("eth1.8.8.4.1"), format!("eth1.{ip}"));
+        for name in [
+            "U7-8.0.28.1x",
+            "v8.0.28.1",
+            "WAN_192.168.1.1",
+            "\u{0663}.\u{0663}.\u{0663}.\u{0663}",
+        ] {
+            assert_eq!(s.sanitize_name(name), name);
         }
     }
 
