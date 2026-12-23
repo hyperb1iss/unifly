@@ -188,3 +188,42 @@ async fn a_peer_update_keeps_the_keys_it_leaves_out() {
         controller.disconnect().await;
     }
 }
+
+#[tokio::test]
+async fn a_vpn_update_keeps_the_secrets_it_leaves_out() {
+    let server = MockServer::start().await;
+    let controller = connected(&server).await;
+    answer(&server, "api/s/default/rest/networkconf", configured()).await;
+    Mock::given(method("PUT"))
+        .and(path("/proxy/network/api/s/default/rest/networkconf/branch"))
+        .and(body_json(json!({
+            "purpose": "site-vpn", "name": "Branch office", "enabled": true,
+            "vpn_type": "ipsec-vpn", "ipsec_peer_ip": "198.51.100.77",
+            "x_ipsec_pre_shared_key": "tunnel-key",
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(empty_legacy_envelope()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let update = || {
+        serde_json::from_value(json!({
+            "name": "Branch office", "vpn_type": "ipsec-vpn", "ipsec_peer_ip": "198.51.100.77",
+        }))
+        .unwrap()
+    };
+    controller
+        .execute(Command::UpdateSiteToSiteVpn {
+            id: EntityId::from("branch"),
+            update: update(),
+        })
+        .await
+        .expect("updated");
+    let missing = controller
+        .execute(Command::UpdateSiteToSiteVpn {
+            id: EntityId::from("gone"),
+            update: update(),
+        })
+        .await;
+    assert!(missing.is_err(), "nothing to update");
+    controller.disconnect().await;
+}

@@ -1,6 +1,6 @@
 use crate::command::requests::UpdateWireGuardPeerRequest;
 use crate::command::{Command, CommandResult};
-use crate::controller::session_queries::common::redact_sensitive_value;
+use crate::controller::session_queries::common::{redact_sensitive_value, should_redact_field};
 use crate::controller::session_queries::unredacted::ensure_unredacted;
 use crate::core_error::CoreError;
 use crate::model::EntityId;
@@ -34,8 +34,30 @@ fn created_record_result(records: &[serde_json::Value]) -> CommandResult {
     })
 }
 
-/// Update a peer, carrying over the keys the update leaves out: the
-/// endpoint takes whole records, and a read shows no key to send back.
+/// Complete an update with the secrets it leaves out. A read shows no
+/// secret to send back, and an update must not lose one for that.
+fn keep_omitted_secrets(
+    entity: &str,
+    id: &str,
+    records: &[serde_json::Value],
+    update: &mut serde_json::Value,
+) -> Result<(), CoreError> {
+    let live = records
+        .iter()
+        .find(|record| record.get("_id").and_then(serde_json::Value::as_str) == Some(id))
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| CoreError::NotFound {
+            entity_type: entity.into(),
+            identifier: id.into(),
+        })?;
+    for (key, held) in live {
+        if should_redact_field(key) && update.get(key).is_none() {
+            update[key.as_str()] = held.clone();
+        }
+    }
+    Ok(())
+}
+
 async fn update_peer(
     session: &SessionClient,
     server_id: &str,
@@ -44,22 +66,25 @@ async fn update_peer(
 ) -> Result<CommandResult, CoreError> {
     let mut body = serialize_body(update, "WireGuard peer")?;
     let peers = session.list_wireguard_peers(server_id).await?;
-    let live = peers
-        .iter()
-        .find(|peer| peer.get("_id").and_then(serde_json::Value::as_str) == Some(peer_id))
-        .ok_or_else(|| CoreError::NotFound {
-            entity_type: "WireGuard peer".into(),
-            identifier: peer_id.into(),
-        })?;
-    for key in ["preshared_key", "private_key"] {
-        if let Some(held) = live.get(key).filter(|_| body.get(key).is_none()) {
-            body[key] = held.clone();
-        }
-    }
+    keep_omitted_secrets("WireGuard peer", peer_id, &peers, &mut body)?;
     body["_id"] = json!(peer_id);
     session
         .update_wireguard_peers(server_id, &json!([body]))
         .await?;
+    Ok(CommandResult::Ok)
+}
+
+async fn update_vpn_record(
+    session: &SessionClient,
+    id: &EntityId,
+    update: impl Serialize,
+    label: &str,
+) -> Result<CommandResult, CoreError> {
+    let id = require_legacy_id(id)?;
+    let mut body = serialize_body(update, label)?;
+    let records = session.list_network_conf().await?;
+    keep_omitted_secrets(label, id, &records, &mut body)?;
+    session.update_network_conf(id, &body).await?;
     Ok(CommandResult::Ok)
 }
 
@@ -74,12 +99,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             Ok(created_record_result(&created))
         }
         Command::UpdateSiteToSiteVpn { id, update } => {
-            let session = require_session(session)?;
-            let body = serialize_body(update, "site-to-site VPN")?;
-            session
-                .update_network_conf(require_legacy_id(&id)?, &body)
-                .await?;
-            Ok(CommandResult::Ok)
+            update_vpn_record(require_session(session)?, &id, update, "site-to-site VPN").await
         }
         Command::CreateRemoteAccessVpnServer(req) => {
             let session = require_session(session)?;
@@ -88,12 +108,13 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             Ok(created_record_result(&created))
         }
         Command::UpdateRemoteAccessVpnServer { id, update } => {
-            let session = require_session(session)?;
-            let body = serialize_body(update, "remote-access VPN server")?;
-            session
-                .update_network_conf(require_legacy_id(&id)?, &body)
-                .await?;
-            Ok(CommandResult::Ok)
+            update_vpn_record(
+                require_session(session)?,
+                &id,
+                update,
+                "remote-access VPN server",
+            )
+            .await
         }
         Command::CreateVpnClientProfile(req) => {
             let session = require_session(session)?;
@@ -102,12 +123,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             Ok(created_record_result(&created))
         }
         Command::UpdateVpnClientProfile { id, update } => {
-            let session = require_session(session)?;
-            let body = serialize_body(update, "VPN client profile")?;
-            session
-                .update_network_conf(require_legacy_id(&id)?, &body)
-                .await?;
-            Ok(CommandResult::Ok)
+            update_vpn_record(require_session(session)?, &id, update, "VPN client profile").await
         }
         Command::CreateWireGuardPeer { server_id, peer } => {
             let session = require_session(session)?;
