@@ -7,7 +7,7 @@ use uuid::Uuid;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use unifly_api::{Controller, DemoFleetOptions, EntityId};
+use unifly_api::{Command, Controller, CreateDnsPolicyRequest, DemoFleetOptions, EntityId};
 
 use crate::config::DemoConfig;
 use crate::sanitizer::Sanitizer;
@@ -25,6 +25,14 @@ async fn demo() -> Controller {
     demo
 }
 
+/// What a controller answered, whichever controller that was.
+fn answer(action: Action) -> Action {
+    match action {
+        Action::MonitorFetched { result, .. } => *result,
+        other => other,
+    }
+}
+
 /// Process queued actions until one carries a toast, and return it.
 async fn toast(app: &mut App) -> Notification {
     loop {
@@ -33,7 +41,9 @@ async fn toast(app: &mut App) -> Notification {
             .expect("the write reports back")
             .expect("the action channel stays open");
         app.process_action(&action).expect("action");
-        if let Action::OpFinished { notification, .. } | Action::Notify(notification) = action {
+        if let Action::OpFinished { notification, .. } | Action::Notify(notification) =
+            answer(action)
+        {
             return notification;
         }
     }
@@ -80,6 +90,14 @@ fn drawn(app: &App) -> String {
         .get(&ScreenId::Networks)
         .expect("the Networks screen");
     render_lines(120, 30, |frame, area| screen.render(frame, area)).join("\n")
+}
+
+fn a_record(domain: &str, address: &str) -> CreateDnsPolicyRequest {
+    serde_json::from_value(json!({
+        "name": domain, "policy_type": "A", "enabled": true, "domain": domain,
+        "value": address, "ttl_seconds": 3600,
+    }))
+    .expect("an A record request")
 }
 
 fn dns_record(controller: &Controller, domain: &str) -> Option<(EntityId, bool)> {
@@ -146,15 +164,21 @@ async fn a_new_dns_record_closes_its_form_and_a_refused_one_keeps_it() {
     assert!(!drawn(&app).contains("New DNS record"));
     assert!(dns_record(&demo, "vault.neonharbor.example").is_some());
 
-    // The screen's list has not caught up, so the controller is the one
-    // to refuse the duplicate, and its reason lands in the form.
-    fill(&mut app, "vault.neonharbor.example");
+    // Someone else added a record the screen does not list yet, so the
+    // controller is the one to refuse the duplicate, and its reason lands
+    // in the form.
+    let theirs = a_record("attic.neonharbor.example", "10.40.20.5");
+    demo.execute(Command::CreateDnsPolicy(theirs))
+        .await
+        .expect("the other admin's record");
+    fill(&mut app, "attic.neonharbor.example");
     let refusal = tokio::time::timeout(Duration::from_secs(10), app.action_rx.recv())
         .await
         .expect("an answer")
         .expect("open channel");
-    let refused = matches!(&refusal, Action::ServiceCreated(Err(_)));
     app.process_action(&refusal).expect("answer");
+    let refusal = answer(refusal);
+    let refused = matches!(&refusal, Action::ServiceCreated(Err(_)));
     let text = drawn(&app);
     let kept = text.contains("New DNS record") && !text.contains("Saving");
     assert!(refused && kept, "{refusal:?}\n{text}");
@@ -239,6 +263,57 @@ async fn a_dns_write_the_controller_accepted_but_did_not_make_is_an_error() {
     server.verify().await;
 }
 
+/// Whoever switches to another controller while a write is running is no
+/// longer looking at the one it went to. Nothing of it may show there: not
+/// its toast, not a form's answer, not a selected row.
+#[tokio::test]
+async fn a_write_that_outlives_its_controller_says_nothing_on_the_next_one() {
+    let demo = demo().await;
+    let (id, _) = dns_record(&demo, "nas.neonharbor.example").expect("the demo record");
+    let voucher = demo.vouchers_snapshot()[0].id.clone();
+    let vouchers = serde_json::from_value(json!({ "count": 2, "time_limit_minutes": 60 }))
+        .expect("a voucher request");
+    let writes = [
+        ServiceWrite::SetDnsEnabled {
+            id: id.clone(),
+            on: false,
+        },
+        ServiceWrite::CreateDns(Box::new(a_record("vault.example", "10.40.20.5"))),
+        ServiceWrite::DeleteDns(id),
+        ServiceWrite::CreateVouchers(Box::new(vouchers)),
+        ServiceWrite::DeleteVoucher(voucher),
+        ServiceWrite::RestartVpn {
+            id: truck(&demo).await,
+            name: "Location truck".into(),
+        },
+    ];
+    for sent in writes {
+        let mut app = App::new(Some(demo.clone()), None, false, true);
+        open(&mut app, NetworksSubTab::Dns);
+        let label = format!("{sent:?}");
+        write(&mut app, sent);
+        app.process_action(&Action::ControllerChanged)
+            .expect("change");
+        assert!(app.notices.is_empty(), "{label}: {:?}", app.notices);
+        toast(&mut app).await;
+        while let Ok(action) = app.action_rx.try_recv() {
+            app.process_action(&action).expect("action");
+        }
+        assert!(app.notices.is_empty(), "{label}: {:?}", app.notices);
+        assert!(drawn(&app).contains("DNS (0)"), "{label}\n{}", drawn(&app));
+    }
+}
+
+/// The VPN client connection the demo has down.
+async fn truck(demo: &Controller) -> EntityId {
+    let vpn = demo.vpn_inventory().await.expect("inventory");
+    vpn.clients
+        .iter()
+        .find(|client| client.name == "Location truck")
+        .map(|client| client.id.clone())
+        .expect("the demo's truck")
+}
+
 /// Under redaction the store still holds the real name, so a toast has to
 /// go through the sanitizer like the list did.
 #[tokio::test]
@@ -267,9 +342,8 @@ async fn read_vpns(app: &mut App) -> String {
             .await
             .expect("the read answers")
             .expect("open channel");
-        let read = matches!(&action, Action::MonitorFetched { result, .. } if matches!(**result, Action::VpnFetched(_)));
         app.process_action(&action).expect("action");
-        if read {
+        if matches!(answer(action), Action::VpnFetched(_)) {
             return drawn(app);
         }
     }

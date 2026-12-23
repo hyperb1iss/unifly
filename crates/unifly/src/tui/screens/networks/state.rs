@@ -160,14 +160,14 @@ impl NetworksScreen {
             return;
         };
         let created = match result {
-            Ok(created) => created.cloned(),
+            Ok(created) => created,
             Err(message) => return open.get_mut().refused(message.to_owned()),
         };
         match (self.form.take(), created) {
-            (Some(OpenForm::Dns(_)), Some(id)) => self.dns.select_when_listed(id),
-            (Some(OpenForm::Vouchers(_)), Some(id)) => self.vouchers.select_when_listed(id),
-            _ => {}
-        }
+            (Some(OpenForm::Dns(_)), Some(id)) => self.dns.reveal(id),
+            (Some(OpenForm::Vouchers(_)), Some(id)) => self.vouchers.reveal(id),
+            _ => false,
+        };
     }
 }
 

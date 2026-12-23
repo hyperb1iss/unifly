@@ -55,6 +55,12 @@ impl App {
                 self.index_update(action);
                 self.forward_to_screen(ScreenId::Networks, action)?;
             }
+            // Whatever is still running was asked of the controller that
+            // just went.
+            Action::ControllerChanged => {
+                self.notices.abandon_work();
+                return Ok(false);
+            }
             // The VPNs are not in the store, so a refresh the user asked
             // for reads them again, and so does a new connection.
             Action::Refresh | Action::Connected => {
@@ -83,12 +89,42 @@ impl App {
             },
             // The form draws the failure, so it is sanitized like a toast.
             Action::ServiceCreated(result) => {
+                // The cursor goes to the new entry, so the screen has to
+                // hold it by now, not whenever the data bridge delivers it.
+                if result.is_ok() {
+                    self.hand_over_services()?;
+                }
                 let shown = result.clone().map_err(|error| self.shown_text(&error));
                 self.forward_to_screen(ScreenId::Networks, &Action::ServiceCreated(shown))?;
             }
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// What sends an answer from the controller in use now. One that comes
+    /// after a switch to another controller is dropped.
+    pub(super) fn reply(&self) -> impl Fn(Action) + Send + Sync + 'static {
+        let fenced = self.fenced();
+        let tx = self.action_tx.clone();
+        move |answer| {
+            let _ = tx.send(fenced(answer));
+        }
+    }
+
+    /// Give the screens the store's DNS records and vouchers.
+    fn hand_over_services(&mut self) -> Result<()> {
+        let Some(controller) = &self.controller else {
+            return Ok(());
+        };
+        let mut records = controller.dns_policies_snapshot();
+        let mut vouchers = controller.vouchers_snapshot();
+        if let Some(sanitizer) = &self.sanitizer {
+            records = sanitizer.sanitize_dns_policies(&records);
+            vouchers = sanitizer.sanitize_vouchers(&vouchers);
+        }
+        self.process_action(&Action::DnsPoliciesUpdated(records))?;
+        self.process_action(&Action::VouchersUpdated(vouchers))
     }
 
     /// The controller and the record a key was pressed on, or a toast that
@@ -175,14 +211,14 @@ impl App {
         };
         let name = self.shown_text(&request.name);
         let command = Command::CreateDnsPolicy(request.clone());
-        let tx = self.action_tx.clone();
+        let reply = self.reply();
         tokio::spawn(async move {
             let created = match controller.execute(command).await {
                 Ok(CommandResult::DnsPolicy(record)) => Some(record.id),
                 Ok(_) => None,
                 Err(error) => {
                     warn!(%error, "creating a DNS record failed");
-                    let _ = tx.send(Action::ServiceCreated(Err(error.to_string())));
+                    reply(Action::ServiceCreated(Err(error.to_string())));
                     return;
                 }
             };
@@ -195,8 +231,8 @@ impl App {
                     _ => Notification::success(format!("Created {name}")),
                 },
             };
-            let _ = tx.send(Action::ServiceCreated(Ok(created)));
-            let _ = tx.send(Action::Notify(toast));
+            reply(Action::ServiceCreated(Ok(created)));
+            reply(Action::Notify(toast));
         });
     }
 
@@ -208,14 +244,14 @@ impl App {
         };
         let asked = request.count;
         let command = Command::CreateVouchers(request.clone());
-        let tx = self.action_tx.clone();
+        let reply = self.reply();
         tokio::spawn(async move {
             let created = match controller.execute(command).await {
                 Ok(CommandResult::Vouchers(created)) => created,
                 Ok(_) => Vec::new(),
                 Err(error) => {
                     warn!(%error, "creating vouchers failed");
-                    let _ = tx.send(Action::ServiceCreated(Err(error.to_string())));
+                    reply(Action::ServiceCreated(Err(error.to_string())));
                     return;
                 }
             };
@@ -238,8 +274,8 @@ impl App {
             // They are listed newest first, then by code, so this is the
             // topmost of them.
             let first = created.into_iter().min_by(|a, b| a.code.cmp(&b.code));
-            let _ = tx.send(Action::ServiceCreated(Ok(first.map(|made| made.id))));
-            let _ = tx.send(Action::Notify(toast));
+            reply(Action::ServiceCreated(Ok(first.map(|made| made.id))));
+            reply(Action::Notify(toast));
         });
     }
 
@@ -278,13 +314,12 @@ impl App {
     /// Read the site's VPNs for the Networks screen. A failure is drawn in
     /// the tab, never toasted, since the read repeats on a timer.
     fn fetch_vpns(&self) {
-        let tx = self.action_tx.clone();
+        let reply = self.reply();
         let Some(controller) = self.controller.clone() else {
-            let _ = tx.send(Action::VpnFetched(Err("not connected".into())));
+            reply(Action::VpnFetched(Err("not connected".into())));
             return;
         };
         let sanitizer = self.sanitizer.clone();
-        let fenced = self.fenced();
         tokio::spawn(async move {
             let read = controller.vpn_inventory().await;
             let result = match (&read, sanitizer.as_deref()) {
@@ -296,7 +331,7 @@ impl App {
                     Err(sanitizer.map_or(error.clone(), |s| s.sanitize_text(&error)))
                 }
             };
-            let _ = tx.send(fenced(Action::VpnFetched(result)));
+            reply(Action::VpnFetched(result));
         });
     }
 
@@ -310,13 +345,13 @@ impl App {
         };
         let command = Command::RestartVpnClientConnection { id: id.clone() };
         let done = format!("{name} is reconnecting");
-        let tx = self.action_tx.clone();
+        let reply = self.reply();
         self.spawn_op(&format!("Restarting {name}\u{2026}"), async move {
             if let Err(error) = controller.execute(command).await {
                 warn!(%error, "restarting a VPN client connection failed");
                 return Notification::error(error.to_string());
             }
-            let _ = tx.send(Action::RequestVpn);
+            reply(Action::RequestVpn);
             Notification::success(done)
         });
     }
@@ -329,9 +364,7 @@ impl App {
             Some(_) => "The controller is not connected, so nothing was sent",
             None => "Not connected to a controller",
         };
-        let _ = self
-            .action_tx
-            .send(Action::ServiceCreated(Err(refusal.to_owned())));
+        self.reply()(Action::ServiceCreated(Err(refusal.to_owned())));
         None
     }
 }

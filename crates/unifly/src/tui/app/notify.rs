@@ -85,6 +85,8 @@ pub(super) struct Notices {
     toasts: VecDeque<Toast>,
     history: VecDeque<Past>,
     next_id: u64,
+    /// The last toast begun for a controller the session has left.
+    abandoned: u64,
     pub(super) pending_release: Option<String>,
 }
 
@@ -179,6 +181,9 @@ impl Notices {
     /// Replace progress toast `id` with its result, in place. A result
     /// whose progress toast is already gone shows as a new toast.
     pub(super) fn finish(&mut self, id: Option<u64>, notification: Notification) {
+        if id.is_some_and(|id| id <= self.abandoned) {
+            return;
+        }
         let slot = id.and_then(|id| self.toasts.iter_mut().find(|toast| toast.id == id));
         match slot {
             Some(toast) => {
@@ -189,6 +194,13 @@ impl Notices {
             }
             None => self.show(notification),
         }
+    }
+
+    /// Forget the work in flight, for when its controller is no longer the
+    /// one on screen: its progress toasts go, and so does what it ends in.
+    pub(super) fn abandon_work(&mut self) {
+        self.toasts.retain(|toast| !toast.progress);
+        self.abandoned = self.next_id;
     }
 
     pub(super) fn dismiss(&mut self, id: u64) {

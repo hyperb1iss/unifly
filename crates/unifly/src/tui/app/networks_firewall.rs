@@ -144,10 +144,8 @@ impl App {
     /// draft, with the reason, on failure.
     fn write_network(&mut self, request: &Action, command: Command, done: String) -> Result<()> {
         self.forward_to_screen(ScreenId::Networks, request)?;
-        let tx = self.action_tx.clone();
-        let refused = |reason: &str| {
-            let _ = tx.send(Action::NetworkEditResult(Err(reason.to_owned())));
-        };
+        let reply = self.reply();
+        let refused = |reason: &str| reply(Action::NetworkEditResult(Err(reason.to_owned())));
         let Some(controller) = self.controller.clone() else {
             refused("Not connected to a controller");
             return Ok(());
@@ -156,7 +154,6 @@ impl App {
             refused("The controller is not connected, so nothing was sent");
             return Ok(());
         }
-        let tx = self.action_tx.clone();
         tokio::spawn(async move {
             let result = match controller.execute(command).await {
                 Ok(_) => {
@@ -169,9 +166,9 @@ impl App {
                 }
             };
             let saved = result.is_ok();
-            let _ = tx.send(Action::NetworkEditResult(result));
+            reply(Action::NetworkEditResult(result));
             if saved {
-                let _ = tx.send(Action::Notify(Notification::success(done)));
+                reply(Action::Notify(Notification::success(done)));
             }
         });
         Ok(())
@@ -202,7 +199,7 @@ impl App {
         let name = self.shown_name(&self.network_name(id));
         let checking = self.begin_progress(&format!("Checking what uses {name}\u{2026}"));
         let id = id.clone();
-        let tx = self.action_tx.clone();
+        let reply = self.reply();
         tokio::spawn(async move {
             // The controller refuses to delete a network that is in use
             // unless told to. Yes to a question that listed the uses is
@@ -233,8 +230,8 @@ impl App {
             };
             let confirm =
                 ConfirmRequest::new(format!("Delete network {name}?"), delete).detail(detail);
-            let _ = tx.send(Action::DismissToast(checking));
-            let _ = tx.send(Action::NetworkDeleteChecked {
+            reply(Action::DismissToast(checking));
+            reply(Action::NetworkDeleteChecked {
                 id,
                 name,
                 confirm: Box::new(confirm),

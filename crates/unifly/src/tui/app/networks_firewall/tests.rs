@@ -7,7 +7,7 @@ use serde_json::json;
 use unifly_api::{Command, Controller, DemoFleetOptions, Network};
 
 use super::{reference_summary, state_accepts_writes};
-use crate::tui::action::{Action, ConfirmRequest};
+use crate::tui::action::{Action, ConfirmRequest, NetworksSubTab};
 use crate::tui::app::App;
 use crate::tui::screen::ScreenId;
 use crate::tui::table::render_lines;
@@ -42,6 +42,14 @@ fn type_text(app: &mut App, text: &str) {
     }
 }
 
+/// What a controller answered, whichever controller that was.
+fn answer(action: Action) -> Action {
+    match action {
+        Action::MonitorFetched { result, .. } => *result,
+        other => other,
+    }
+}
+
 /// Process queued actions until one matches `done`, which is processed
 /// too.
 async fn run_until(app: &mut App, done: impl Fn(&Action) -> bool) -> Action {
@@ -51,6 +59,7 @@ async fn run_until(app: &mut App, done: impl Fn(&Action) -> bool) -> Action {
             .expect("the app reports back")
             .expect("the action channel stays open");
         app.process_action(&action).expect("action");
+        let action = answer(action);
         if done(&action) {
             return action;
         }
@@ -276,6 +285,25 @@ async fn a_delete_check_that_comes_back_to_something_else_does_not_ask() {
     run_until(&mut app, |action| matches!(action, Action::Notify(_))).await;
     assert_eq!(after_the_check(&app), (false, Some(checked.to_owned())));
 
+    // Another sub-tab of the same screen, where `y` copies and `D` deletes
+    // something else. The cursor under it is still on Studio.
+    for steps in 1..NetworksSubTab::ALL.len() {
+        select(&mut app, &demo, "Studio");
+        press(&mut app, KeyCode::Char('D'));
+        for _ in 0..steps {
+            press(&mut app, KeyCode::Char('l'));
+        }
+        run_until(&mut app, |action| matches!(action, Action::Notify(_))).await;
+        assert_eq!(
+            after_the_check(&app),
+            (false, Some(checked.to_owned())),
+            "{:?}",
+            NetworksSubTab::ALL[steps]
+        );
+        app.process_action(&Action::NetworksSubTab(NetworksSubTab::Networks))
+            .expect("back to the networks");
+    }
+
     // Another screen, and the help overlay, are in front.
     for key in [KeyCode::Tab, KeyCode::Char('?')] {
         app.active_screen = ScreenId::Networks;
@@ -304,6 +332,36 @@ async fn a_delete_check_that_comes_back_to_something_else_does_not_ask() {
             .any(|network| network.name == "Studio"),
         "nothing was deleted"
     );
+}
+
+/// A save and a delete check that end after a switch to another
+/// controller are about a network that is no longer on screen.
+#[tokio::test]
+async fn an_answer_about_the_previous_controllers_network_is_dropped() {
+    for keys in [
+        &[KeyCode::Char('D')][..],
+        &[KeyCode::Char('e'), KeyCode::Char('x'), KeyCode::Enter],
+    ] {
+        let (mut app, demo) = networks_app().await;
+        select(&mut app, &demo, "Studio");
+        for key in keys {
+            press(&mut app, *key);
+        }
+        while let Ok(action) = app.action_rx.try_recv() {
+            app.process_action(&action).expect("action");
+        }
+        app.process_action(&Action::ControllerChanged)
+            .expect("change");
+        run_until(&mut app, |action| {
+            matches!(
+                action,
+                Action::NetworkDeleteChecked { .. } | Action::Notify(_)
+            )
+        })
+        .await;
+        assert!(app.notices.is_empty(), "{keys:?}: {:?}", app.notices);
+        assert!(app.pending_confirm.is_none(), "{keys:?}");
+    }
 }
 
 #[test]

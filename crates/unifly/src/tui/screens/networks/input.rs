@@ -98,16 +98,17 @@ impl NetworksScreen {
     }
 
     /// The check of what uses network `id` is back. Ask whether to
-    /// delete it only if the cursor is still on it and no form is open:
-    /// the answer is a single `y`, and the user may since have moved to
-    /// another network or started typing into a form.
+    /// delete it only if the networks are still on show with the cursor on
+    /// it and no form is open: the answer is a single `y`, which copies on
+    /// every sub-tab and is a letter in a form.
     pub(super) fn answer_delete_check(
         &self,
         id: &EntityId,
         name: &str,
         confirm: &ConfirmRequest,
     ) -> Action {
-        let still_on_it = self.form.is_none()
+        let still_on_it = self.sub_tab == NetworksSubTab::Networks
+            && self.form.is_none()
             && self
                 .selected_network()
                 .is_some_and(|network| &network.id == id);
