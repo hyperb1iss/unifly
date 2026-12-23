@@ -656,6 +656,9 @@ pub enum Action {
     OpFinished {
         progress: Option<u64>,
         notification: Notification,
+        /// Whether it was sent to change something. Only then is its
+        /// failure news once the session is on another controller.
+        write: bool,
     },
 
     // ── Stats ─────────────────────────────────────────────────────
@@ -881,7 +884,11 @@ impl Action {
         match self {
             Self::ServiceCreated(result) => result.is_err(),
             Self::NetworkEditResult(result) => result.is_err(),
-            Self::Notify(notification) => notification.failed(),
+            Self::OpFinished {
+                notification,
+                write: true,
+                ..
+            } => notification.failed(),
             _ => false,
         }
     }

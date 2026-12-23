@@ -20,8 +20,8 @@ async fn finished(app: &mut App) -> Notification {
             .expect("the switch reports back")
             .expect("the action channel stays open");
         app.process_action(&action).expect("action");
-        if let Action::OpFinished { notification, .. } = action {
-            return notification;
+        if let Action::OpFinished { notification, .. } = action.inner() {
+            return notification.clone();
         }
     }
 }

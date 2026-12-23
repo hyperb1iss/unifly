@@ -1045,7 +1045,8 @@ Check them by hand only when bumping the version outside `release.yml`.
   `App::deliveries()` (`Deliveries` in `data_bridge.rs`), never through the
   plain action channel. It tags each answer with the controller generation as
   `Action::FromController`, and `process_action` drops the ones from before a
-  switch. A background check that ends in a question
+  switch. Only a failed write among them still gets a toast, so run a write
+  with `spawn_op` and a read with `spawn_read`. A background check that ends in a question
   (`Action::NetworkDeleteChecked`, the SSID visibility read) asks only if the
   user is still on that row with nothing open.
 - **Refuse locally, with the reason.** A key the row or the profile's

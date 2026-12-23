@@ -178,6 +178,7 @@ impl App {
             Action::OpFinished {
                 progress,
                 notification,
+                ..
             } => {
                 self.finish_progress(*progress, notification);
             }
@@ -311,20 +312,40 @@ impl App {
         });
     }
 
-    /// Run controller work in the background under a progress toast that
-    /// the notification it returns takes over.
+    /// Run a write in the background under a progress toast that the
+    /// notification it returns takes over.
     pub(super) fn spawn_op(
         &mut self,
         pending: &str,
         op: impl Future<Output = Notification> + Send + 'static,
     ) {
+        self.spawn_tracked(pending, true, op);
+    }
+
+    /// The same for a read, whose failure nobody waits for once the session
+    /// is on another controller.
+    pub(super) fn spawn_read(
+        &mut self,
+        pending: &str,
+        op: impl Future<Output = Notification> + Send + 'static,
+    ) {
+        self.spawn_tracked(pending, false, op);
+    }
+
+    fn spawn_tracked(
+        &mut self,
+        pending: &str,
+        write: bool,
+        op: impl Future<Output = Notification> + Send + 'static,
+    ) {
         let progress = Some(self.begin_progress(pending));
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         tokio::spawn(async move {
             let notification = op.await;
-            let _ = tx.send(Action::OpFinished {
+            deliveries.send(Action::OpFinished {
                 progress,
                 notification,
+                write,
             });
         });
     }
@@ -832,7 +853,7 @@ mod tests {
             .expect("the restart reports back")
             .expect("the action channel stays open");
         assert!(
-            matches!(toast, Action::OpFinished { ref notification, .. }
+            matches!(toast.inner(), Action::OpFinished { notification, .. }
                 if notification.level == crate::tui::action::NotificationLevel::Success),
             "{toast:?}"
         );

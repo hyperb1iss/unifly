@@ -458,6 +458,31 @@ mod tests {
         assert_eq!(shows(&mut app, "new-lamp"), [true; 5]);
     }
 
+    /// Nothing was asked to change, so what a refresh or a connect says
+    /// once the session is on another controller is no news.
+    #[tokio::test]
+    async fn a_failed_read_is_not_taken_for_a_lost_change() {
+        for switched in [false, true] {
+            let mut app = App::new(Some(Controller::new(nowhere())), None, false, true);
+            app.connection_status = crate::tui::app::ConnectionStatus::Connected;
+            app.process_action(&Action::Refresh).expect("refresh");
+            app.deliveries()
+                .send(Action::Notify(Notification::warning("No live events")));
+            if switched {
+                app.process_action(&Action::ControllerChanged)
+                    .expect("switch");
+            }
+            let mut finished = false;
+            while !finished {
+                let answer = app.action_rx.recv().await.expect("an answer");
+                finished = matches!(answer.inner(), Action::OpFinished { .. });
+                app.process_action(&answer).expect("answer");
+            }
+            let said = app.notices.messages();
+            assert_eq!(said.len(), if switched { 0 } else { 2 }, "{said:?}");
+        }
+    }
+
     fn redacting() -> std::sync::Arc<crate::sanitizer::Sanitizer> {
         std::sync::Arc::new(crate::sanitizer::Sanitizer::new(
             &crate::config::DemoConfig::default(),

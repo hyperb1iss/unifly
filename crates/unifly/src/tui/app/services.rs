@@ -209,7 +209,11 @@ impl App {
                 .flatten()
                 .min_by(|a, b| a.code.cmp(&b.code));
             deliveries.send(Action::ServiceCreated(Ok(first.map(|made| made.id))));
-            deliveries.send(Action::Notify(toast));
+            deliveries.send(Action::OpFinished {
+                progress: None,
+                notification: toast,
+                write: true,
+            });
         });
     }
 

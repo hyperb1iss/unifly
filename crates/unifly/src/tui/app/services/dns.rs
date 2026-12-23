@@ -135,7 +135,11 @@ impl App {
                 ),
             };
             deliveries.send(Action::ServiceCreated(Ok(listed)));
-            deliveries.send(Action::Notify(toast));
+            deliveries.send(Action::OpFinished {
+                progress: None,
+                notification: toast,
+                write: true,
+            });
         });
     }
 }

@@ -349,7 +349,6 @@ impl App {
         let progress = Some(self.begin_progress(&pending));
         let id = policy.id.clone();
         let plan = plan.clone();
-        let tx = self.action_tx.clone();
         let deliveries = self.deliveries();
         tokio::spawn(async move {
             let (notification, moved) = run_move(controller, zone_pair, id, name, plan).await;
@@ -357,9 +356,10 @@ impl App {
             // is taken.
             drop(in_flight);
             deliveries.send(settle(moved));
-            let _ = tx.send(Action::OpFinished {
+            deliveries.send(Action::OpFinished {
                 progress,
                 notification,
+                write: true,
             });
         });
     }

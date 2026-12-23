@@ -249,7 +249,7 @@ impl App {
             return;
         }
         let refreshing = Arc::clone(&self.refreshing);
-        self.spawn_op("Refreshing\u{2026}", async move {
+        self.spawn_read("Refreshing\u{2026}", async move {
             let result = controller.full_refresh().await;
             refreshing.store(false, std::sync::atomic::Ordering::SeqCst);
             match result {

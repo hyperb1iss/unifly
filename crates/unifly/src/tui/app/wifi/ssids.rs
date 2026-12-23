@@ -102,13 +102,11 @@ impl App {
         // The read can take a moment, and the question follows it.
         let progress = self.begin_progress(&format!("Reading {name}\u{2026}"));
         let deliveries = self.deliveries();
-        let tx = self.action_tx.clone();
         let id = id.clone();
         tokio::spawn(async move {
             match controller.get_wifi_broadcast_detail(&id).await {
                 Ok(detail) => {
-                    // The toast goes whatever becomes of the answer.
-                    let _ = tx.send(Action::DismissToast(progress));
+                    deliveries.send(Action::DismissToast(progress));
                     deliveries.send(Action::WifiSsidVisibilityRead {
                         id,
                         detail: Arc::new(detail),
@@ -116,11 +114,12 @@ impl App {
                 }
                 Err(error) => {
                     warn!(%error, "an SSID could not be read before a visibility change");
-                    let _ = tx.send(Action::OpFinished {
+                    deliveries.send(Action::OpFinished {
                         progress: Some(progress),
                         notification: Notification::error(format!(
                             "Could not read {name} from the controller: {error}"
                         )),
+                        write: false,
                     });
                 }
             }
@@ -483,7 +482,7 @@ mod tests {
                 .await
                 .expect("the controller work reports back")
                 .expect("the action channel stays open");
-            let last = stop(&action);
+            let last = stop(action.inner());
             app.process_action(&action).expect("action");
             if last {
                 break;
@@ -576,7 +575,7 @@ mod tests {
                 .expect("H");
             assert!(app.asked().is_none(), "nothing is asked before the read");
             handle_until(&mut app, |action| {
-                matches!(action.inner(), Action::WifiSsidVisibilityRead { .. })
+                matches!(action, Action::WifiSsidVisibilityRead { .. })
             })
             .await;
             let confirm = app.asked().cloned().expect("a confirmation");
@@ -809,7 +808,7 @@ mod tests {
                 .await
                 .expect("the read reports back")
                 .expect("the action channel stays open");
-            if matches!(action, Action::FromController { .. }) {
+            if matches!(action.inner(), Action::WifiSsidVisibilityRead { .. }) {
                 assert!(app.notices.messages().is_empty(), "the toast is cleared");
                 return (action, ssid.name.clone());
             }
@@ -1127,6 +1126,31 @@ mod tests {
         hidden
     }
 
+    /// `H` only reads until it is answered, so a read that fails once the
+    /// session is on another controller is no change that went missing.
+    #[tokio::test]
+    async fn a_visibility_read_that_fails_behind_a_switch_says_nothing() {
+        let server = wiremock::MockServer::start().await;
+        serve_a_hidden_ssid(&server).await;
+        let controller = http_controller(&server).await;
+        controller.full_refresh().await.expect("the lists load");
+        let ssid = controller.wifi_broadcasts_snapshot()[0].id.clone();
+        // From here on every request is refused.
+        server.reset().await;
+        for switched in [false, true] {
+            let mut app = App::new(Some(controller.clone()), None, false, true);
+            app.process_action(&Action::RequestSsidVisibilityToggle(ssid.clone()))
+                .expect("H");
+            if switched {
+                app.process_action(&Action::ControllerChanged)
+                    .expect("switch");
+            }
+            finish_write(&mut app).await;
+            let toasts = app.notices.messages();
+            assert_eq!(toasts.is_empty(), switched, "{toasts:?}");
+        }
+    }
+
     /// The whole hide key against a controller over HTTP: the list says
     /// nothing of `hideName`, the record says the SSID is hidden, and the
     /// one write that follows shows it again.
@@ -1150,7 +1174,7 @@ mod tests {
         press(&mut app, 'H');
         assert!(app.asked().is_none(), "H reads before it asks");
         handle_until(&mut app, |action| {
-            matches!(action.inner(), Action::WifiSsidVisibilityRead { .. })
+            matches!(action, Action::WifiSsidVisibilityRead { .. })
         })
         .await;
         let confirm = app.asked().cloned().expect("a confirmation");
