@@ -195,7 +195,7 @@ mod tests {
     use ratatui::style::Color;
     use ratatui::text::Line;
 
-    use super::super::scene::GridSpec;
+    use super::super::TEST_GRID;
     use super::*;
     use crate::tui::widgets::hyperchart::{Baseline, Domain, Series, XAxis};
 
@@ -228,7 +228,7 @@ mod tests {
             },
             baseline: Baseline::Zero { y_max: 1_024.0 },
             series: Vec::new(),
-            grid: GridSpec { tick_count: 4 },
+            grid: TEST_GRID,
             annotations: vec![Annotation {
                 kind: AnnotationKind::Now,
                 x: 2.0,
@@ -257,7 +257,7 @@ mod tests {
             },
             baseline: Baseline::Zero { y_max: 1_024.0 },
             series: Vec::new(),
-            grid: GridSpec { tick_count: 4 },
+            grid: TEST_GRID,
             annotations,
         }
     }

@@ -15,6 +15,7 @@ pub struct PlotBounds {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GridSpec {
     pub tick_count: usize,
+    pub color: Color,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -137,6 +138,7 @@ fn fraction(numerator: usize, denominator: usize) -> f64 {
 mod tests {
     use ratatui::style::Color;
 
+    use super::super::TEST_GRID;
     use super::*;
     use crate::tui::widgets::hyperchart::model::ChartPoint;
 
@@ -162,7 +164,7 @@ mod tests {
                 fill: FillStyle::None,
                 direction: SeriesDirection::Up,
             }],
-            grid: GridSpec { tick_count: 4 },
+            grid: TEST_GRID,
             annotations: Vec::new(),
         };
 
@@ -193,7 +195,7 @@ mod tests {
                 fill: FillStyle::None,
                 direction: SeriesDirection::Down,
             }],
-            grid: GridSpec { tick_count: 4 },
+            grid: TEST_GRID,
             annotations: Vec::new(),
         };
 
@@ -246,7 +248,7 @@ mod tests {
                 lower_label: "TX",
             },
             series: Vec::new(),
-            grid: GridSpec { tick_count: 4 },
+            grid: TEST_GRID,
             annotations: Vec::new(),
         };
 

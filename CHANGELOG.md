@@ -98,6 +98,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   most.
 - The fade between TUI screens plays every time. It used to be skipped when the
   screen had stood still for a moment.
+- Light themes no longer flash dark between TUI screens, and chart grid lines
+  follow the theme.
 - Closing the terminal window while the TUI runs no longer crashes it.
 - A TUI confirmation takes `y` only once all of it has been on screen, and
   never from a key held down since before. A long one scrolls.

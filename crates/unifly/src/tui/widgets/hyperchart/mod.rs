@@ -47,3 +47,9 @@ pub use model::{
 };
 pub use scene::{Annotation, AnnotationKind, ChartScene, GridSpec, PlotBounds, SceneSeries};
 pub use time_series::{HyperChart, Renderer};
+
+#[cfg(test)]
+const TEST_GRID: GridSpec = GridSpec {
+    tick_count: 4,
+    color: ratatui::style::Color::Gray,
+};

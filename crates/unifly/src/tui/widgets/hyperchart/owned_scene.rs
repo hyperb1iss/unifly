@@ -123,6 +123,7 @@ impl OwnedChartScene {
 
 #[cfg(test)]
 mod tests {
+    use super::super::TEST_GRID;
     use super::*;
 
     #[test]
@@ -165,7 +166,7 @@ mod tests {
                     direction: SeriesDirection::Down,
                 },
             ],
-            grid: GridSpec { tick_count: 4 },
+            grid: TEST_GRID,
             annotations: Vec::new(),
         };
 

@@ -63,6 +63,7 @@ pub struct Sanitizer {
     ssid_stand_ins: DashMap<String, ()>,
     mac_stand_ins: DashMap<String, ()>,
     /// The controllers this session has talked to, by host.
+    #[cfg(feature = "tui")]
     hosts: DashMap<String, ()>,
     name_counter: AtomicUsize,
     ssid_counter: AtomicUsize,
@@ -129,6 +130,7 @@ impl Sanitizer {
             name_stand_ins: DashMap::new(),
             ssid_stand_ins: DashMap::new(),
             mac_stand_ins: DashMap::new(),
+            #[cfg(feature = "tui")]
             hosts: DashMap::new(),
             name_counter: AtomicUsize::new(1),
             ssid_counter: AtomicUsize::new(1),

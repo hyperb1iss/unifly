@@ -149,7 +149,7 @@ impl EffectStack {
     /// mostly there after a frame or two, so it never holds up reading.
     pub fn start_screen_transition(&mut self) {
         let effect = fx::fade_from_fg(
-            Color::Black,
+            theme::bg_base(),
             EffectTimer::from_ms(140, Interpolation::QuadOut),
         )
         .with_filter(outside_images());
@@ -214,6 +214,30 @@ mod tests {
         let mut stack = EffectStack::new();
         stack.start_screen_transition();
         assert!(stack.is_active());
+    }
+
+    #[test]
+    fn a_screen_fades_in_from_the_theme_s_own_background() {
+        let area = Rect::new(0, 0, 4, 1);
+        let mut buf = Buffer::empty(area);
+        buf.set_string(0, 0, "text", theme::text_primary());
+        // The first of its 140 ms is all but the starting color.
+        let mut fade = fx::fade_from_fg(
+            theme::bg_base(),
+            EffectTimer::from_ms(140, Interpolation::QuadOut),
+        );
+        fade.process(FxDuration::from_millis(1), &mut buf, area);
+        let expected = buf[(0, 0)].fg;
+
+        let mut drawn = Buffer::empty(area);
+        drawn.set_string(0, 0, "text", theme::text_primary());
+        let mut stack = EffectStack::new();
+        stack.start_screen_transition();
+        let start = Instant::now();
+        stack.moved = Some(start);
+        stack.process(start + Duration::from_millis(1), &mut drawn, area);
+        assert_ne!(theme::bg_base(), Color::Black);
+        assert_eq!(drawn[(0, 0)].fg, expected);
     }
 
     #[test]

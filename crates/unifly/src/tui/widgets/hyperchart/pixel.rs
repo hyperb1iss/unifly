@@ -107,6 +107,7 @@ fn graphics_chart_key(
     hash_bounds(scene.bounds, &mut state);
     hash_baseline(scene.baseline, &mut state);
     scene.grid.tick_count.hash(&mut state);
+    hash_color(scene.grid.color, &mut state);
     for series in &scene.series {
         series.name.hash(&mut state);
         hash_series_data(series.data, &mut state);
@@ -275,4 +276,40 @@ fn hash_f64(value: f64, state: &mut impl std::hash::Hasher) {
     use std::hash::Hash;
 
     value.to_bits().hash(state);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::super::scene::GridSpec;
+    use super::*;
+
+    #[test]
+    fn a_theme_with_another_grid_color_draws_the_chart_again() {
+        let key = |color| {
+            let scene = ChartScene {
+                x_axis: XAxis::Relative {
+                    sample_interval: Duration::from_secs(1),
+                },
+                bounds: PlotBounds {
+                    x_min: 0.0,
+                    x_max: 1.0,
+                    y_min: 0.0,
+                    y_max: 1.0,
+                },
+                baseline: Baseline::Zero { y_max: 1.0 },
+                series: Vec::new(),
+                grid: GridSpec {
+                    tick_count: 4,
+                    color,
+                },
+                annotations: Vec::new(),
+            };
+            let font = ratatui_image::FontSize::new(8, 16);
+            graphics_chart_key(&scene, Rect::new(0, 0, 40, 10), font)
+        };
+        assert_eq!(key(Color::Gray), key(Color::Gray));
+        assert_ne!(key(Color::Gray), key(Color::White));
+    }
 }

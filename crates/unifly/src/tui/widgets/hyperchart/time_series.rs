@@ -189,6 +189,7 @@ impl<'a> HyperChart<'a> {
                 .collect(),
             grid: GridSpec {
                 tick_count: self.tick_count,
+                color: crate::tui::theme::text_muted(),
             },
             annotations: self.build_annotations(bounds),
         }
