@@ -405,9 +405,10 @@ screen, and never from a key held down since before.
 - `event.rs` stamps input with when it was received, and `Shown` keeps since
   when each part of the screen has been on the terminal. Input that waited
   behind a frame was aimed at the one before: `y` counts from the frame that
-  completed the question, a click needs its row unchanged, and a key is
-  dropped only when an arrival moved the keyboard or the selected record.
-  The user's own moves never cost a key, so typing can run ahead of the
+  completed the question, and a key or a click is dropped when an arrival
+  moved the keyboard or the selected record. A click also needs its row
+  unchanged. What is typed into a field does not care about the record behind
+  it. The user's own moves never cost a key, so typing can run ahead of the
   frame.
 
 Each screen implements `Component` (`component.rs`):
@@ -420,6 +421,9 @@ Each screen implements `Component` (`component.rs`):
 - `captures_input()` is true while a field has the keyboard. Keys then
   reach the screen raw and never go on to the global shortcuts, and
   `handle_paste()` receives pasted text.
+- `stage()` is a name that changes when background work gives the keys
+  another meaning without opening or closing anything, as when a connection
+  test in Setup fails. A key pressed before that was drawn is then dropped.
 - `search_query()` returns `Some` where `/` filters something; search
   only opens there.
 - `hints()` returns ranked `click::Hint`s, `(rank, hint)`, for what the
@@ -1048,14 +1052,15 @@ Check them by hand only when bumping the version outside `release.yml`.
   answer equal to the starting value is a no-op (the port rename), a name
   edited from a stand-in is refused before it is sent (`App::is_masked`, for
   port and network names), and an address goes through `App::unmask` first
-  (network and DNS forms) or `Sanitizer::real_ip` (fixed IPs). Both look it
+  (network forms, and DNS records that hold an address) or `Sanitizer::real_ip` (fixed IPs). Both look it
   up in the sanitizer's own record of what it handed out, never in the store:
   a refresh may have changed the network or the client since the form opened.
 - **Map a name once.** Under redaction a name the App puts in a question or a
   toast comes from `shown_name` or from a screen, so it already reads as the
   rows do, and nothing looks for names in it again: the client `Guest` is not
-  the SSID `Guest`. Text from the controller or the system can name anything
-  and goes through `shown_text`; in a toast, hand it to
+  the SSID `Guest`. Text from the controller or the system can name anything,
+  the controller's host included, and goes through `shown_text`, or
+  `Sanitizer::sanitize_error` in a spawned task. In a toast, hand it to
   `Notification::because` or `Notification::failure`, never into the message.
   Addresses are replaced in both.
 - **Firewall reordering is a draft.** `K`/`J` move the policy on screen

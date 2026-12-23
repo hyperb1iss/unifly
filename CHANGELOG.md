@@ -60,8 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   keys. A misspelled key used to be dropped.
 - **Breaking for Rust callers.** `UpdateWireGuardPeerRequest` is its own type
   with an optional `preshared_key`. `enabled` is optional in the VPN requests:
-  left out, a create turns the VPN on and an update leaves it as it is. The
-  `body` of `Error::Deserialization` is a `SecretString`.
+  left out, a create turns the VPN on and an update leaves it as it is. Both
+  firewall policy requests have a new `protocol` field. The `body` of
+  `Error::Deserialization` is a `SecretString`.
 - `nat policies create` takes either `--name` or `--description`. They set the
   same label, and the second used to be dropped.
 - In Topology the arrow keys move between devices, the wheel scrolls and
@@ -121,8 +122,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   longer panics.
 - Updating a VPN from a file without `enabled` no longer turns it on.
 - `vpn site-to-site`, `remote-access` and `clients` refuse to update or delete
-  a record of another kind. They used to send the write for any network's ID, a
-  LAN's included.
+  a record of another kind, and to create one from a file with another kind's
+  `purpose`. They used to send the write for any network's ID, a LAN's included.
 - `vpn connections`, `peers` and `magic-site-to-site` fail when the controller
   lists rows unifly cannot read, instead of showing none.
 - `firewall policies reorder`, `create --after-system` and `acl reorder` fail
@@ -133,6 +134,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   does. It stopped at 86400.
 - `dns list` and `dns get` show whether a record is enabled, and write an SRV
   service as `_ldap._tcp`. The dot was missing.
+- A refusal that comes with HTTP 200 fails the command, whatever it was. Device
+  actions and Integration deletes used to report success.
 - A create the controller accepted with an answer unifly cannot read exits 0
   with a warning. It used to fail, which invited a second create.
 - `unifly api` writes and `hotspot guests end` exit 0 when the change was made
@@ -160,8 +163,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Errors about an answer unifly cannot read name its fields without their
   values. They used to quote the start of the answer, which could hold a VPN
   key or a voucher code.
-- The log of `-vv` names query parameters without their values. A
-  `hotspot purge` filter on a voucher code used to put the code in it.
+- The log of `-vv` and the error of a failed request leave out the values of
+  query parameters. A `hotspot purge` filter on a voucher code used to put the
+  code in both.
 
 ## [0.17.0] - 2026-12-22
 

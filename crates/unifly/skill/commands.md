@@ -40,9 +40,9 @@ that need Session.
 Creates print the new record, and `-o json | jq -r .id` captures its ID. The
 exceptions: VPN records call it `_id`, vouchers come as an array, and
 `sites create` and `system backup create` have no record to print. `-o plain`
-prints the bare ID of all that have one. When unifly cannot read the answer, a
-create warns on stderr, prints no record, and exits 0. It went through, so look
-for the record before you send it again.
+prints the bare ID of all that have one. When the controller answers with
+success and unifly cannot read the rest, a create warns on stderr, prints no
+record, and exits 0. Look for the record before you send it again.
 
 ## Devices and switch ports
 
@@ -151,8 +151,9 @@ policy, its default verdict is unknown: say so rather than assume one.
   side opened. Use `NEW` to stop only new connections.
 - An omitted `ip_version` means IPv4 and IPv6, but an IPv4 address filter does
   nothing for a host's IPv6 addresses.
-- An omitted `protocol` matches every protocol, ports or not. `--protocol` takes
-  `tcp`, `udp`, `tcp_udp`, another name, a number, or `any`. `icmp` needs
+- A create without `protocol` matches every protocol, ports or not. An update
+  without it keeps the one the policy has, and `any` removes it. `--protocol`
+  takes `tcp`, `udp`, `tcp_udp`, another name, a number, or `any`. `icmp` needs
   `--ip-version IPV4` and `icmpv6` needs `IPV6`.
 - An allow policy creates no mirrored return policy unless you pass
   `--allow-return-traffic true`.
@@ -165,8 +166,8 @@ policy, its default verdict is unknown: say so rather than assume one.
 - Group flags such as `--dst-port-group` take group names, but groups live in the
   Session API, so they need Session access on top of Integration.
 - `--after-system` on create moves the new policy in a second request. If that
-  fails, the command exits 1 and names the policy, which now sits ahead of the
-  system rules. Do not create it again: move it with `policies reorder`.
+  fails, or the answer did not name the new policy, the command exits 1 and the
+  policy sits ahead of the system rules. Do not create it again: move it with `policies reorder`.
 
 `firewall zones refs` and `traffic-lists refs` accept names and search firewall
 policies only, disabled ones included.

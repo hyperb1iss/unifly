@@ -144,7 +144,7 @@ unifly devices port-set SWITCH -F ports.jsonc --dry-run -o json
 
    ```json
    {
-     "name": "Block guests from the NAS",
+     "name": "Block guest TCP and UDP to the NAS",
      "action": "Block",
      "source_zone": "Hotspot",
      "dest_zone": "Internal",
@@ -157,10 +157,12 @@ unifly devices port-set SWITCH -F ports.jsonc --dry-run -o json
 
 4. Preview with `firewall policies create -F policy.json --dry-run -o json`. A
    create shows `before` as `null`. Then apply the same command without
-   `--dry-run`, and read the policy back with `firewall audit`.
+   `--dry-run`, and read the policy back with `firewall policies get ID`. The
+   audit table shows neither protocol nor schedule.
 
-An address filter covers only that address. If the host also has IPv6 or could get a
-new lease, filter by network or reserve its IP first.
+`tcp_udp` leaves ping and other protocols alone. Leave `protocol` out to block
+those too. An address filter covers only that address. If the host also has IPv6
+or could get a new lease, filter by network or reserve its IP first.
 
 ## Reorder firewall policies
 
