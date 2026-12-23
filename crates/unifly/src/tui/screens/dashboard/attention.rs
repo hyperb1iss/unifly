@@ -293,8 +293,14 @@ impl DashboardScreen {
             Coverage::Except("Alarms could not be read")
         } else if self.alarms.active.is_none() {
             Coverage::Except("Reading the alarms\u{2026}")
-        } else if self.health.is_empty() {
+        } else if self.health.failed {
+            Coverage::Except("Site health could not be read")
+        } else if self.health.reports.is_empty() {
             Coverage::Except("Site health has not been read")
+        } else if Subsystem::ALL.map(|subsystem| self.health_state(subsystem))
+            == [HealthState::Unknown; 4]
+        {
+            Coverage::Except("The controller reports no site health")
         } else {
             Coverage::Full
         }

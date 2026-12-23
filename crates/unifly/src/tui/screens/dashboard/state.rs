@@ -6,6 +6,7 @@ use crate::tui::widgets::hyperchart::axis;
 use unifly_api::DeviceType;
 
 use super::attention::Alarms;
+use super::subsystems::Health;
 use super::{
     BANDWIDTH_SCALE_PERCENTILE, BANDWIDTH_SCALE_WINDOW_SAMPLES, BANDWIDTH_TICK_COUNT,
     BandwidthSample, DashboardScreen, LIVE_CHART_SAMPLE_INTERVAL, LIVE_CHART_WINDOW_SAMPLES,
@@ -80,6 +81,13 @@ impl DashboardScreen {
         self.peak_tx = self.peak_tx.max(tx_bps);
         self.peak_rx = self.peak_rx.max(rx_bps);
         self.peak_tx.max(self.peak_rx) > previous_peak
+    }
+
+    /// The pulse for a rate that just arrived and tops the ones before it.
+    fn pulse_on_new_peak(&mut self) -> Option<Action> {
+        let (tx_bps, rx_bps) = self.current_bandwidth()?;
+        let peak = self.update_peaks(tx_bps, rx_bps);
+        (peak && self.focused).then_some(Action::ChartPeak)
     }
 
     pub(super) fn bandwidth_scale_reference(series: &[(f64, f64)]) -> f64 {
@@ -222,6 +230,7 @@ impl DashboardScreen {
             Action::DevicesUpdated(_)
                 | Action::ClientsUpdated(_)
                 | Action::HealthUpdated(_)
+                | Action::HealthFailed
                 | Action::AlarmsLoaded(_)
                 | Action::AlarmsFailed(_)
                 | Action::AccessUpdated(_)
@@ -275,12 +284,7 @@ impl DashboardScreen {
                 if self.device_bandwidth.is_some() {
                     self.note_bandwidth(now);
                 }
-                if let Some((tx_bps, rx_bps)) = self.current_bandwidth()
-                    && self.update_peaks(tx_bps, rx_bps)
-                    && self.focused
-                {
-                    return Some(Action::ChartPeak);
-                }
+                return self.pulse_on_new_peak();
             }
             Action::ClientsUpdated(clients) => {
                 self.clients = Arc::clone(clients);
@@ -315,11 +319,13 @@ impl DashboardScreen {
                 };
             }
             Action::HealthUpdated(health) => {
-                self.health = Arc::clone(health);
+                self.health = Health {
+                    reports: Arc::clone(health),
+                    failed: false,
+                };
                 let now = Instant::now();
                 self.last_data_update = Some(now);
-                self.health_bandwidth = self
-                    .health
+                self.health_bandwidth = health
                     .iter()
                     .find(|health| health.subsystem == "wan")
                     .filter(|wan| wan.tx_bytes_r.is_some() || wan.rx_bytes_r.is_some())
@@ -331,13 +337,10 @@ impl DashboardScreen {
                 if self.health_bandwidth.is_some() {
                     self.note_bandwidth(now);
                 }
-                if let Some((tx_bps, rx_bps)) = self.current_bandwidth()
-                    && self.update_peaks(tx_bps, rx_bps)
-                    && self.focused
-                {
-                    return Some(Action::ChartPeak);
-                }
+                return self.pulse_on_new_peak();
             }
+            // The old report still stands: a failed read clears no problem.
+            Action::HealthFailed => self.health.failed = true,
             _ => {}
         }
 

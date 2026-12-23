@@ -13,7 +13,7 @@ use crossterm::event::{KeyEvent, MouseEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use unifly_api::{Client, Device, HealthSummary, MacAddress, Network};
+use unifly_api::{Client, Device, MacAddress, Network};
 
 use crate::tui::action::{Access, Action};
 use crate::tui::component::Component;
@@ -70,7 +70,7 @@ pub struct DashboardScreen {
     networks: Arc<Vec<Arc<Network>>>,
     /// The newest events, for the Recent Events panel.
     events: Feed,
-    health: Arc<Vec<HealthSummary>>,
+    health: subsystems::Health,
     /// Chart data: `(sample_counter, bytes_per_sec)` for the Chart widget.
     bandwidth_tx: Vec<(f64, f64)>,
     bandwidth_rx: Vec<(f64, f64)>,
@@ -129,7 +129,7 @@ impl DashboardScreen {
             clients: Arc::new(Vec::new()),
             networks: Arc::new(Vec::new()),
             events: Feed::new(RECENT_EVENTS),
-            health: Arc::new(Vec::new()),
+            health: subsystems::Health::default(),
             bandwidth_tx: Vec::new(),
             bandwidth_rx: Vec::new(),
             peak_tx: 0,

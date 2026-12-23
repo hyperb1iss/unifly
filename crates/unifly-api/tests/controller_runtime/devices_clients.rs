@@ -569,3 +569,33 @@ async fn a_session_only_profile_reads_site_health() {
 
     controller.disconnect().await;
 }
+
+#[tokio::test]
+async fn a_failed_health_read_keeps_the_last_report_and_says_so() {
+    let server = MockServer::start().await;
+    mock_legacy_connect(&server, legacy_site_envelope()).await;
+    let phase = mount_switchable_routes(
+        &server,
+        vec![(
+            "/api/s/default/stat/health".to_owned(),
+            legacy_envelope(&json!([{"subsystem": "wan", "status": "ok"}])),
+            empty_legacy_envelope(),
+        )],
+    )
+    .await;
+    let controller = legacy_controller(&server);
+    controller.connect().await.unwrap();
+    let mut failed = controller.site_health_failed();
+    assert!(!*failed.borrow_and_update());
+
+    set_phase(&phase, RoutePhase::Failing(500));
+    controller.full_refresh().await.unwrap();
+    assert!(*failed.borrow_and_update());
+    assert_eq!(controller.site_health().borrow().len(), 1);
+
+    set_phase(&phase, RoutePhase::Populated);
+    controller.full_refresh().await.unwrap();
+    assert!(!*failed.borrow_and_update());
+
+    controller.disconnect().await;
+}

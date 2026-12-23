@@ -382,6 +382,36 @@ fn a_failed_alarm_read_clears_no_alarm_and_admits_the_gap() {
 }
 
 #[test]
+fn health_that_was_not_read_again_or_says_nothing_is_not_all_clear() {
+    let gap = |screen: &DashboardScreen, why: &'static str| {
+        assert_eq!(screen.coverage(), Coverage::Except(why));
+        let text = draw(screen, 185, 50);
+        assert!(!text.contains("All clear"), "{text}");
+        assert!(text.contains(why), "{text}");
+    };
+    let mut screen = healthy();
+    assert_eq!(screen.coverage(), Coverage::Full);
+
+    let mut failing = ok("wan");
+    failing["status"] = json!("warning");
+    send(&mut screen, &health(&[failing]));
+    send(&mut screen, &Action::HealthFailed);
+    // The rest of the site is still fresh, and clears no old problem.
+    devices(&mut screen, fleet());
+    gap(&screen, "Site health could not be read");
+    assert_eq!(texts(&screen), ["The internet connection is unsteady"]);
+
+    let mut unknown = ok("wan");
+    unknown["status"] = json!("unknown");
+    send(&mut screen, &health(&[unknown.clone()]));
+    gap(&screen, "The controller reports no site health");
+
+    // One part it knows nothing of, such as a VPN nobody set up, is no gap.
+    send(&mut screen, &health(&[unknown, ok("wlan")]));
+    assert_eq!(screen.coverage(), Coverage::Full);
+}
+
+#[test]
 fn a_controller_that_stopped_answering_is_the_first_problem() {
     let mut screen = healthy();
     send(&mut screen, &Action::Reconnecting { attempt: 1 });

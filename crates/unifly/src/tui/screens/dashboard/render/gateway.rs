@@ -24,8 +24,8 @@ impl DashboardScreen {
         let w = usize::from(inner.width);
 
         let gateway = self.gateway();
-        let wan_health = self.health.iter().find(|h| h.subsystem == "wan");
-        let www_health = self.health.iter().find(|h| h.subsystem == "www");
+        let wan_health = self.report("wan");
+        let www_health = self.report("www");
 
         let isp_name = wan_health
             .and_then(|h| h.extra.get("isp_name").and_then(|v| v.as_str()))

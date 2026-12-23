@@ -137,6 +137,7 @@ pub async fn spawn_data_bridge(
     let mut events = controller.events();
     let mut conn_state = controller.connection_state();
     let mut site_health = controller.site_health();
+    let mut health_failed = controller.site_health_failed();
 
     // Push initial snapshots so screens have data immediately.
     // When demo mode is active, every payload passes through the sanitizer.
@@ -213,6 +214,9 @@ pub async fn spawn_data_bridge(
         };
         let _ = action_tx.send(Action::HealthUpdated(health_snap));
     }
+    if *health_failed.borrow_and_update() {
+        let _ = action_tx.send(Action::HealthFailed);
+    }
 
     // Stream loop — forward every change until cancelled
     loop {
@@ -275,6 +279,11 @@ pub async fn spawn_data_bridge(
                     None => h,
                 };
                 let _ = action_tx.send(Action::HealthUpdated(h));
+            }
+            Ok(()) = health_failed.changed() => {
+                if *health_failed.borrow_and_update() {
+                    let _ = action_tx.send(Action::HealthFailed);
+                }
             }
             Ok(()) = conn_state.changed() => {
                 let state = conn_state.borrow_and_update().clone();

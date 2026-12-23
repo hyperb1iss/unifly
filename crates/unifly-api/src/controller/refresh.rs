@@ -178,10 +178,13 @@ impl Controller {
         Ok(())
     }
 
-    /// Store site health, or keep what is there when it was not read.
+    /// Store site health, or keep what is there when it was not read and
+    /// say so.
     fn keep_health(&self, health: Option<Vec<HealthSummary>>) {
+        let store = &self.inner.store;
+        store.site_health_failed.send_replace(health.is_none());
         if let Some(health) = health {
-            let _previous = self.inner.store.site_health.send_replace(Arc::new(health));
+            let _previous = store.site_health.send_replace(Arc::new(health));
         }
     }
 
