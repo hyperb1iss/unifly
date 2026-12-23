@@ -148,7 +148,10 @@ impl App {
             .clients_snapshot()
             .iter()
             .find(|client| sanitizer.sanitize_mac(&client.mac) == shown_mac)
-            .map_or_else(|| shown.to_owned(), |client| client.mac.to_string())
+            .map(|client| client.mac.clone())
+            // It may have left the list since the screen drew it.
+            .or_else(|| sanitizer.client_mac(&shown_mac))
+            .map_or_else(|| shown.to_owned(), |mac| mac.to_string())
     }
 
     /// Fetch a client's roam history from the controller by its real MAC,

@@ -186,13 +186,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A VPN update keeps the secrets its file leaves out. Leaving out a WireGuard
   peer's preshared key used to remove it.
 - `--demo` hides SSIDs, MAC addresses and the ISP's name from the start. They
-  stayed on screen unless `[demo]` in the config file asked for each. Names are
-  still found by the words in `redact_names`, and the TUI now warns at launch
-  when that list is empty. If you shared a recording made with `--demo`, check
-  what it shows.
+  stayed on screen unless `[demo]` in the config file asked for each. To show
+  one, list it: `show = ["isp"]`. The `redact_ssids`, `redact_macs`,
+  `redact_isp` and `redact_wan_ips` switches are no longer read, because unifly
+  itself wrote most of them into new config files as `false`. If you shared a
+  recording made with `--demo`, check what it shows.
+- Under `--demo`, names are still found by the words in `redact_names`. The TUI
+  now warns at launch when that list is empty.
 - `--demo` masks what it used to miss: public addresses in a network's gateway,
   DHCP and DNS settings, a client's fixed IP and a VPN server's subnet, device
-  serial numbers, and addresses joined to a name, as in `WAN_8.8.4.1`.
+  serial numbers, addresses joined to a name, as in `WAN_8.8.4.1`, a hostname
+  made from the device's MAC, as in `BRW1C2D3E4F5A6B`, and a network named after
+  its SSID.
+- Events and alarms under `--demo` replace a whole name, as the lists do, and
+  follow `keep_names`. They used to replace only the listed word.
 - Errors about an answer unifly cannot read name its fields without their
   values. They used to quote the start of the answer, which could hold a VPN
   key or a voucher code.

@@ -80,6 +80,7 @@ impl From<SessionAlarm> for Event {
 
 impl From<SessionAlarm> for Alarm {
     fn from(a: SessionAlarm) -> Self {
+        let ssid = event_ssid(&a.extra);
         Alarm {
             id: EntityId::from(a.id),
             timestamp: parse_datetime(a.datetime.as_ref()).unwrap_or_else(Timestamp::now),
@@ -89,6 +90,7 @@ impl From<SessionAlarm> for Alarm {
             archived: a.archived.unwrap_or(false),
             device_mac: None,
             site_id: None,
+            ssid,
         }
     }
 }

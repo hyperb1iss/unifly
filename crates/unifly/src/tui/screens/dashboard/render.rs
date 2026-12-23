@@ -196,7 +196,7 @@ mod tests {
         }
 
         let text = draw(&DemoConfig {
-            redact_isp: false,
+            show: vec![crate::config::DemoShow::Isp],
             ..DemoConfig::default()
         });
         assert!(text.contains("Comcast"), "{text}");

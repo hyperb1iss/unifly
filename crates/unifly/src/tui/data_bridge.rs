@@ -189,6 +189,15 @@ pub async fn spawn_data_bridge(
         };
     }
 
+    // Networks and access points are often named after an SSID, and arrive
+    // first.
+    let learn_ssids = || {
+        if let Some(sanitizer) = &sanitizer {
+            sanitizer.learn_ssids(&controller.wifi_broadcasts_snapshot());
+        }
+    };
+    learn_ssids();
+
     deliveries.send(Action::DevicesUpdated(san_vec!(
         devices.current(),
         sanitize_devices
@@ -270,6 +279,7 @@ pub async fn spawn_data_bridge(
                 deliveries.send(Action::ClientsUpdated(c));
             }
             Some(n) = networks.changed() => {
+                learn_ssids();
                 let n = san_vec!(n, sanitize_networks);
                 deliveries.send(Action::NetworksUpdated(n));
             }
@@ -475,6 +485,49 @@ mod tests {
         assert_eq!(real.len(), 13);
         for shown in first.iter().chain(later.iter()) {
             assert!(real.iter().all(|held| held.code != shown.code));
+        }
+
+        cancel.cancel();
+        bridge.await.expect("bridge task");
+    }
+
+    /// Devices arrive before the SSIDs that some of them are named after.
+    #[tokio::test]
+    async fn an_access_point_named_like_its_ssid_never_shows_it() {
+        let controller = Controller::demo(unifly_api::DemoFleetOptions::default());
+        controller.connect().await.expect("demo");
+        let ssid = controller.devices_snapshot()[0].name.clone();
+        let rename = unifly_api::Command::UpdateWifiBroadcast {
+            id: controller.wifi_broadcasts_snapshot()[0].id.clone(),
+            update: unifly_api::UpdateWifiBroadcastRequest {
+                name: ssid.clone(),
+                ..Default::default()
+            },
+        };
+        controller.execute(rename).await.expect("rename");
+        controller.full_refresh().await.expect("refresh");
+
+        let (deliveries, mut rx) = deliveries();
+        let cancel = CancellationToken::new();
+        let bridge = tokio::spawn(Box::pin(spawn_data_bridge(
+            controller,
+            deliveries,
+            cancel.clone(),
+            Some(Arc::new(Sanitizer::new(
+                &crate::config::DemoConfig::default(),
+            ))),
+        )));
+        loop {
+            let action = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+                .await
+                .expect("the devices arrive")
+                .expect("the bridge is still running");
+            if let Action::DevicesUpdated(devices) = action.inner()
+                && !devices.is_empty()
+            {
+                assert!(devices.iter().all(|device| device.name != ssid));
+                break;
+            }
         }
 
         cancel.cancel();

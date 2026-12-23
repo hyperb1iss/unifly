@@ -169,7 +169,6 @@ mod tests {
     fn a_redacting_session_copies_only_what_it_draws() {
         let sanitizer = Arc::new(Sanitizer::new(&crate::config::DemoConfig {
             enabled: true,
-            redact_macs: true,
             ..Default::default()
         }));
         let mut app = app_on(ScreenId::Networks, Some(Arc::clone(&sanitizer)));

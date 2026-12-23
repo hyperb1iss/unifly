@@ -635,7 +635,6 @@ mod tests {
         let sanitizer = Arc::new(crate::sanitizer::Sanitizer::new(
             &crate::config::DemoConfig {
                 enabled: true,
-                redact_ssids: true,
                 ..crate::config::DemoConfig::default()
             },
         ));

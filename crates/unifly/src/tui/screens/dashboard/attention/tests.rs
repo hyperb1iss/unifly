@@ -528,7 +528,6 @@ fn a_redacted_dashboard_names_nothing_real() {
 
     let sanitizer = Sanitizer::new(&DemoConfig {
         redact_names: vec!["hopper".into()],
-        redact_macs: true,
         ..DemoConfig::default()
     });
     let mut screen = healthy();

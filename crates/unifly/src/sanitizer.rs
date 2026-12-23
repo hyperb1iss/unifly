@@ -14,7 +14,7 @@ use unifly_api::model::{
 use unifly_api::session::models::RogueAp;
 use unifly_api::{Client, Device, Event, HealthSummary, MacAddress, Network, VpnInventory};
 
-use crate::config::DemoConfig;
+use crate::config::{DemoConfig, DemoShow};
 
 const CUTE_NAMES: &[&str] = &[
     "Starling", "Moonbeam", "Pixel", "Cosmo", "Mochi", "Nimbus", "Wren", "Ziggy", "Sprocket",
@@ -50,6 +50,8 @@ pub struct Sanitizer {
     redact_macs: bool,
     redact_isp: bool,
     name_map: DashMap<String, String>,
+    /// The same names as they are written, for finding them in text.
+    names_as_written: DashMap<String, String>,
     ssid_map: DashMap<String, String>,
     ip_map: DashMap<Ipv4Addr, Ipv4Addr>,
     ipv6_map: DashMap<Ipv6Addr, Ipv6Addr>,
@@ -94,6 +96,8 @@ impl Sanitizer {
             Regex::new(&pattern).ok()
         };
 
+        let hides = |what: DemoShow| !config.show.contains(&what);
+
         let ip_regex = Regex::new(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}").expect("valid regex");
 
         let ipv6_run = Regex::new(r"[0-9A-Fa-f:.]+").expect("valid regex");
@@ -117,11 +121,12 @@ impl Sanitizer {
             ipv6_run,
             mac_regex,
             quoted_ssid,
-            redact_ssids: config.redact_ssids,
-            redact_wan_ips: config.redact_wan_ips,
-            redact_macs: config.redact_macs,
-            redact_isp: config.redact_isp,
+            redact_ssids: hides(DemoShow::Ssids),
+            redact_wan_ips: hides(DemoShow::WanIps),
+            redact_macs: hides(DemoShow::Macs),
+            redact_isp: hides(DemoShow::Isp),
             name_map: DashMap::new(),
+            names_as_written: DashMap::new(),
             ssid_map: DashMap::new(),
             ip_map: DashMap::new(),
             ipv6_map: DashMap::new(),
@@ -141,21 +146,32 @@ impl Sanitizer {
 
     // ── Primitive sanitizers ───────────────────────────────────────
 
-    /// The stand-in for a whole name when it holds a word to redact. A
-    /// name can also be an address, or be labeled with one, so one that
-    /// stays still has those redacted.
-    /// Whether any device or client name is replaced. Names go by a list of
-    /// words from the config file, so without one they all stay.
+    /// Whether any name is replaced. Names go by a list of words from the
+    /// config file, so without one they all stay.
     #[cfg(feature = "tui")]
     pub(crate) fn hides_names(&self) -> bool {
         !self.redact_patterns.is_empty()
     }
 
+    /// Give each SSID its stand-in before anything named after it is shown.
+    #[cfg(feature = "tui")]
+    pub(crate) fn learn_ssids(&self, broadcasts: &[Arc<WifiBroadcast>]) {
+        for wifi in broadcasts {
+            self.sanitize_ssid(&wifi.name);
+        }
+    }
+
+    /// The stand-in for a whole name when it holds a word to redact, or is
+    /// an SSID too, as a network's often is. A name can also be an address,
+    /// or be labeled with one, so one that stays still has those redacted.
     pub fn sanitize_name(&self, name: &str) -> String {
         let lower = name.to_lowercase();
         let holds = |word: &String| lower.contains(word.as_str());
         if self.redact_patterns.iter().any(holds) && !self.keep_patterns.iter().any(holds) {
             return self.deterministic_name(name);
+        }
+        if let Some(ssid) = self.ssid_map.get(name) {
+            return ssid.clone();
         }
         self.redact_addresses(name)
     }
@@ -344,19 +360,28 @@ impl Sanitizer {
                 self.sanitize_ssid(&quoted[1]);
             }
         }
-        let mut result = self.redact_known_ssids(text);
+        let mut result = replace_known(text, &self.ssid_map, &[]);
 
         if let Some(ref re) = self.name_regex
             && re.is_match(&result)
         {
+            // A name a list has shown goes whole. What is left of the words
+            // to redact goes by itself.
             let stand_ins = self.stand_in_spans(&result);
+            result = replace_known(&result, &self.names_as_written, &stand_ins);
+            let stand_ins = self.stand_in_spans(&result);
+            let shown = result.clone();
+            let kept = |found: &Range<usize>| {
+                let word = word_around(&shown, found).to_lowercase();
+                self.keep_patterns.iter().any(|keep| word.contains(keep))
+            };
             result = re
                 .replace_all(&result, |caps: &regex::Captures| {
                     let found = caps.get(0).map_or(0..0, |found| found.range());
                     let inside = stand_ins
                         .iter()
                         .any(|span| span.start <= found.start && found.end <= span.end);
-                    if inside {
+                    if inside || kept(&found) {
                         caps[0].to_owned()
                     } else {
                         self.deterministic_name(&caps[0])
@@ -391,47 +416,44 @@ impl Sanitizer {
                 (!chained(&result, span))
                     .then(|| self.sanitize_mac(&MacAddress::new(mac)).to_string())
             });
+            result = self.redact_glued_macs(&result);
         }
 
         result
     }
 
-    /// Replace every SSID already mapped, wherever it stands as a whole
-    /// word in `text`, with its stand-in. Longer SSIDs win, and a stand-in
-    /// once written is not scanned again.
-    fn redact_known_ssids(&self, text: &str) -> String {
-        if self.ssid_map.is_empty() {
-            return text.to_owned();
-        }
-        let mut ssids: Vec<(String, String)> = self
-            .ssid_map
-            .iter()
-            .filter(|entry| !entry.key().is_empty())
-            .map(|entry| (entry.key().clone(), entry.value().clone()))
-            .collect();
-        ssids.sort_by_key(|(real, _)| std::cmp::Reverse(real.len()));
-
-        let word_edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    /// Replace the MACs that a letter or digit touches, as in the hostname
+    /// `BRW1C2D3E4F5A6B`. Only one that a list has shown is taken for a MAC
+    /// there: twelve hex digits in a longer word are as likely part of an ID.
+    fn redact_glued_macs(&self, text: &str) -> String {
+        const DIGITS: usize = 12;
+        let touches = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
         let mut out = String::with_capacity(text.len());
-        let mut rest = text;
-        let mut before = None;
-        'scan: while let Some(next) = rest.chars().next() {
-            if word_edge(before) {
-                for (real, stand_in) in &ssids {
-                    if let Some(after) = rest.strip_prefix(real.as_str())
-                        && word_edge(after.chars().next())
-                    {
-                        out.push_str(stand_in);
-                        before = real.chars().last();
-                        rest = after;
-                        continue 'scan;
-                    }
-                }
+        let (mut kept, mut from) = (0, 0);
+        while from + DIGITS <= text.len() {
+            let end = from + DIGITS;
+            let stand_in = text
+                .get(from..end)
+                .filter(|word| word.bytes().all(|b| b.is_ascii_hexdigit()))
+                .filter(|_| {
+                    touches(text.get(..from).and_then(|s| s.chars().next_back()))
+                        || touches(text.get(end..).and_then(|s| s.chars().next()))
+                })
+                .and_then(|word| {
+                    self.mac_map
+                        .get(MacAddress::new(word).as_str())
+                        .map(|mac| bare_mac(mac.value()))
+                });
+            if let Some(stand_in) = stand_in {
+                out.push_str(text.get(kept..from).unwrap_or_default());
+                out.push_str(&stand_in);
+                kept = end;
+                from = end;
+            } else {
+                from += 1;
             }
-            out.push(next);
-            before = Some(next);
-            rest = rest.get(next.len_utf8()..).unwrap_or_default();
         }
+        out.push_str(text.get(kept..).unwrap_or_default());
         out
     }
 
@@ -455,6 +477,8 @@ impl Sanitizer {
         }
         let key = original.to_lowercase();
         if let Some(mapped) = self.name_map.get(&key) {
+            self.names_as_written
+                .insert(original.to_owned(), mapped.clone());
             return mapped.clone();
         }
 
@@ -466,6 +490,8 @@ impl Sanitizer {
             format!("{cute}-{}", idx / CUTE_NAMES.len() + 1)
         };
         self.name_map.insert(key, replacement.clone());
+        self.names_as_written
+            .insert(original.to_owned(), replacement.clone());
         self.name_stand_ins.insert(replacement.clone(), ());
         replacement
     }
@@ -494,7 +520,7 @@ impl Sanitizer {
             || self
                 .mac_stand_ins
                 .iter()
-                .any(|mac| text.contains(mac.key().as_str()))
+                .any(|mac| text.contains(mac.key().as_str()) || text.contains(&bare_mac(mac.key())))
             || self
                 .real_ips
                 .iter()
@@ -541,6 +567,11 @@ impl Sanitizer {
 
     pub fn sanitize_device(&self, device: &Device) -> Device {
         let mut d = device.clone();
+        // Addresses first: a name can spell out the MAC of its own device.
+        if self.redact_macs {
+            d.mac = self.sanitize_mac(&d.mac);
+            d.uplink_device_mac = self.sanitize_mac_opt(&d.uplink_device_mac);
+        }
         d.name = self.sanitize_name_opt(&d.name);
         // A port is labeled after what plugs into it, so its name gets the
         // stand-in that device or client shows under everywhere else.
@@ -559,27 +590,13 @@ impl Sanitizer {
         }
         // A serial number is the MAC without its separators.
         d.serial = d.serial.map(|serial| self.redact_addresses(&serial));
-        if self.redact_macs {
-            d.mac = self.sanitize_mac(&d.mac);
-            d.uplink_device_mac = self.sanitize_mac_opt(&d.uplink_device_mac);
-        }
         d
     }
 
     pub fn sanitize_client(&self, client: &Client) -> Client {
         let mut c = client.clone();
-        c.name = self.sanitize_name_opt(&c.name);
-        c.hostname = self.sanitize_name_opt(&c.hostname);
-        // Networks are renamed by `sanitize_network`; the same mapping keeps
-        // a client's network name matching its renamed network.
-        c.network_name = self.sanitize_name_opt(&c.network_name);
-        c.ip = self.sanitize_ip_opt(&c.ip);
-        c.fixed_ip = c.fixed_ip.map(|ip| self.sanitize_ipv4(ip));
-        if self.redacts_ipv6() {
-            for ip in &mut c.ipv6_addresses {
-                *ip = self.sanitize_ipv6(*ip);
-            }
-        }
+        // What a name can be made of goes first: the SSID the client is on
+        // and its own MAC.
         if let Some(ref mut wi) = c.wireless {
             wi.ssid = wi.ssid.as_ref().map(|s| self.sanitize_ssid(s));
         }
@@ -592,6 +609,18 @@ impl Sanitizer {
             c.uplink_device_mac = self.sanitize_mac_opt(&c.uplink_device_mac);
             if let Some(ref mut wi) = c.wireless {
                 wi.bssid = self.sanitize_mac_opt(&wi.bssid);
+            }
+        }
+        c.name = self.sanitize_name_opt(&c.name);
+        c.hostname = self.sanitize_name_opt(&c.hostname);
+        // Networks are renamed by `sanitize_network`; the same mapping keeps
+        // a client's network name matching its renamed network.
+        c.network_name = self.sanitize_name_opt(&c.network_name);
+        c.ip = self.sanitize_ip_opt(&c.ip);
+        c.fixed_ip = c.fixed_ip.map(|ip| self.sanitize_ipv4(ip));
+        if self.redacts_ipv6() {
+            for ip in &mut c.ipv6_addresses {
+                *ip = self.sanitize_ipv6(*ip);
             }
         }
         c
@@ -633,20 +662,21 @@ impl Sanitizer {
     pub fn sanitize_event(&self, event: &Event) -> Event {
         let mut e = event.clone();
         e.ssid = e.ssid.as_deref().map(|ssid| self.sanitize_ssid(ssid));
-        e.message = self.sanitize_text(&e.message);
         if self.redact_macs {
             e.device_mac = self.sanitize_mac_opt(&e.device_mac);
             e.client_mac = self.sanitize_mac_opt(&e.client_mac);
         }
+        e.message = self.sanitize_text(&e.message);
         e
     }
 
     pub fn sanitize_alarm(&self, alarm: &Alarm) -> Alarm {
         let mut a = alarm.clone();
-        a.message = self.sanitize_text(&a.message);
+        a.ssid = a.ssid.as_deref().map(|ssid| self.sanitize_ssid(ssid));
         if self.redact_macs {
             a.device_mac = self.sanitize_mac_opt(&a.device_mac);
         }
+        a.message = self.sanitize_text(&a.message);
         a
     }
 
@@ -666,7 +696,7 @@ impl Sanitizer {
         // `extra` is the whole raw health payload, and the dashboard draws
         // addresses straight from it: the ISP gateway, the WAN IPv6, and
         // the DNS servers. They follow the WAN address setting like every
-        // other address; ISP names go only with redact_isp.
+        // other address; the ISP has its own setting.
         h.extra = self.sanitize_json_value(&h.extra);
         if self.redact_isp {
             h.extra = self.sanitize_health_extra(&h.extra);
@@ -1183,6 +1213,60 @@ fn replace_whole(
     out
 }
 
+/// `text` with every key of `known` that stands in it as a whole word
+/// replaced by its stand-in. Longer keys win, a stand-in once written is not
+/// scanned again, and nothing inside `written`, the stand-ins the text came
+/// with, is touched.
+fn replace_known(text: &str, known: &DashMap<String, String>, written: &[Range<usize>]) -> String {
+    if known.is_empty() {
+        return text.to_owned();
+    }
+    let mut known: Vec<(String, String)> = known
+        .iter()
+        .filter(|entry| !entry.key().is_empty())
+        .map(|entry| (entry.key().clone(), entry.value().clone()))
+        .collect();
+    known.sort_by_key(|(real, _)| std::cmp::Reverse(real.len()));
+
+    let word_edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut before = None;
+    'scan: while let Some(next) = rest.chars().next() {
+        let at = text.len() - rest.len();
+        if word_edge(before) && !written.iter().any(|span| span.contains(&at)) {
+            for (real, stand_in) in &known {
+                if let Some(after) = rest.strip_prefix(real.as_str())
+                    && word_edge(after.chars().next())
+                {
+                    out.push_str(stand_in);
+                    before = real.chars().last();
+                    rest = after;
+                    continue 'scan;
+                }
+            }
+        }
+        out.push(next);
+        before = Some(next);
+        rest = rest.get(next.len_utf8()..).unwrap_or_default();
+    }
+    out
+}
+
+/// A MAC as hostnames spell it, without separators.
+fn bare_mac(mac: &str) -> String {
+    mac.replace(':', "")
+}
+
+/// The word `span` is in, up to the white space on either side.
+fn word_around<'a>(text: &'a str, span: &Range<usize>) -> &'a str {
+    let before = text.get(..span.start).unwrap_or_default();
+    let after = text.get(span.end..).unwrap_or_default();
+    let start = before.trim_end_matches(|c: char| !c.is_whitespace()).len();
+    let end = text.len() - after.trim_start_matches(|c: char| !c.is_whitespace()).len();
+    text.get(start..end).unwrap_or_default()
+}
+
 /// Whether the MAC-shaped text at `span` is only part of something longer: a
 /// chain of the same groups, such as `aabb.ccdd.eeff.0011`, or a UUID, whose
 /// last group is twelve digits. A word like the one in `cafe-aabbccddeeff`
@@ -1262,7 +1346,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::config::DemoConfig;
+    use crate::config::{DemoConfig, DemoShow};
     use crate::fixtures::{client, device, from_json};
 
     fn test_config() -> DemoConfig {
@@ -1270,10 +1354,7 @@ mod tests {
             enabled: true,
             redact_names: vec!["Alice".into(), "Bob".into()],
             keep_names: vec!["Bliss".into()],
-            redact_ssids: true,
-            redact_wan_ips: true,
-            redact_macs: false,
-            redact_isp: false,
+            show: vec![DemoShow::Macs, DemoShow::Isp],
             seed: None,
         }
     }
@@ -1328,7 +1409,7 @@ mod tests {
 
     fn hiding_addresses() -> Sanitizer {
         Sanitizer::new(&DemoConfig {
-            redact_macs: true,
+            show: vec![DemoShow::Isp],
             ..test_config()
         })
     }
@@ -1474,7 +1555,7 @@ mod tests {
     #[test]
     fn an_ssid_left_readable_still_hides_a_redacted_name() {
         let s = Sanitizer::new(&DemoConfig {
-            redact_ssids: false,
+            show: vec![DemoShow::Ssids, DemoShow::Macs, DemoShow::Isp],
             ..test_config()
         });
         assert_eq!(s.sanitize_ssid("Guest"), "Guest");
@@ -1501,10 +1582,7 @@ mod tests {
             "connection_states": [], "logging_enabled": false, "origin": null
         }))
         .expect("policy fixture");
-        let sanitizer = Sanitizer::new(&DemoConfig {
-            redact_macs: true,
-            ..test_config()
-        });
+        let sanitizer = hiding_addresses();
 
         let shown = sanitizer.sanitize_firewall_policy(&policy);
 
@@ -1812,7 +1890,7 @@ mod tests {
     #[test]
     fn text_keeps_macs_times_and_paths_when_macs_may_show() {
         let s = Sanitizer::new(&DemoConfig {
-            redact_macs: false,
+            show: vec![DemoShow::Macs],
             ..DemoConfig::default()
         });
         for text in [
@@ -1839,6 +1917,63 @@ mod tests {
     fn names_are_hidden_only_once_there_are_words_for_them() {
         assert!(!Sanitizer::new(&DemoConfig::default()).hides_names());
         assert!(Sanitizer::new(&test_config()).hides_names());
+    }
+
+    #[test]
+    fn a_hostname_made_of_a_known_mac_hides_it() {
+        let s = Sanitizer::new(&DemoConfig::default());
+        let mac = s.sanitize_mac(&MacAddress::new("1c:2d:3e:4f:5a:6b"));
+        let bare = mac.as_str().replace(':', "");
+        for (name, shown) in [
+            ("BRW1C2D3E4F5A6B", format!("BRW{bare}")),
+            ("RINCON_1C2D3E4F5A6B01400", format!("RINCON_{bare}01400")),
+            ("ESP321c2d3e4f5a6b", format!("ESP32{bare}")),
+        ] {
+            assert_eq!(s.sanitize_name(name), shown);
+            assert_eq!(
+                s.sanitize_name(&shown),
+                shown,
+                "a stand-in was mapped again"
+            );
+        }
+        // Nothing has said that these digits are a MAC.
+        assert_eq!(s.sanitize_name("job9f8e7d6c5b4a3"), "job9f8e7d6c5b4a3");
+    }
+
+    #[test]
+    fn a_client_named_after_its_own_mac_hides_it() {
+        let printer = client("Printer", "BRW1C2D3E4F5A6B", "1c:2d:3e:4f:5a:6b", None);
+        let shown = Sanitizer::new(&DemoConfig::default()).sanitize_client(&printer);
+        let hostname = shown.hostname.expect("hostname");
+        assert!(!hostname.contains("1C2D3E4F5A6B"), "{hostname}");
+    }
+
+    #[test]
+    fn text_shows_a_name_as_the_lists_do() {
+        let s = Sanitizer::new(&DemoConfig {
+            redact_names: vec!["alice".into()],
+            keep_names: vec!["printer".into()],
+            ..DemoConfig::default()
+        });
+        let shown = s.sanitize_name("Alice Smith's iPhone");
+        assert_eq!(
+            s.sanitize_text("Alice Smith's iPhone roamed"),
+            format!("{shown} roamed")
+        );
+        assert_eq!(
+            s.sanitize_text("alice-printer is offline"),
+            "alice-printer is offline"
+        );
+        let unseen = s.sanitize_text("alice-tablet is offline");
+        assert!(!unseen.contains("alice"), "{unseen}");
+    }
+
+    #[test]
+    fn a_network_named_like_its_ssid_shares_the_stand_in() {
+        let s = Sanitizer::new(&DemoConfig::default());
+        let ssid = s.sanitize_ssid("Smith Family WiFi");
+        assert_eq!(s.sanitize_name("Smith Family WiFi"), ssid);
+        assert_eq!(s.sanitize_name("Cameras"), "Cameras");
     }
 
     #[test]
@@ -1931,8 +2066,7 @@ mod tests {
     #[test]
     fn redacting_macs_redacts_ipv6_addresses_too() {
         let s = Sanitizer::new(&DemoConfig {
-            redact_wan_ips: false,
-            redact_macs: true,
+            show: vec![DemoShow::WanIps],
             ..DemoConfig::default()
         });
         let eui64 = "2601:600:8284:c9d1:6e63:f8ff:fe36:5342";
@@ -1946,8 +2080,6 @@ mod tests {
     fn stand_ins_are_not_mapped_again() {
         let s = Sanitizer::new(&DemoConfig {
             redact_names: vec!["alice".into(), "pixel".into()],
-            redact_ssids: true,
-            redact_macs: true,
             ..DemoConfig::default()
         });
 
@@ -1973,8 +2105,6 @@ mod tests {
     #[test]
     fn ssids_and_bssids_get_the_list_stand_ins_everywhere() {
         let s = Sanitizer::new(&DemoConfig {
-            redact_ssids: true,
-            redact_macs: true,
             ..DemoConfig::default()
         });
         let ssid = s.sanitize_ssid("NeonHarbor");
@@ -2005,7 +2135,6 @@ mod tests {
     #[test]
     fn bare_and_dotted_macs_are_redacted_but_other_hex_is_not() {
         let s = Sanitizer::new(&DemoConfig {
-            redact_macs: true,
             ..DemoConfig::default()
         });
         let mac = s.sanitize_mac(&MacAddress::new("aa:bb:cc:dd:ee:ff"));
@@ -2031,7 +2160,6 @@ mod tests {
     #[test]
     fn an_address_inside_a_name_is_redacted() {
         let s = Sanitizer::new(&DemoConfig {
-            redact_macs: true,
             ..DemoConfig::default()
         });
         let mac = s.sanitize_mac(&MacAddress::new("aa:bb:cc:dd:ee:ff"));
@@ -2076,7 +2204,6 @@ mod tests {
     #[test]
     fn ssids_an_item_names_are_mapped_before_its_text() {
         let s = Sanitizer::new(&DemoConfig {
-            redact_ssids: true,
             ..DemoConfig::default()
         });
 
@@ -2133,8 +2260,6 @@ mod tests {
         let s = Sanitizer::new(&DemoConfig {
             enabled: true,
             redact_names: vec!["Alice".into()],
-            redact_macs: true,
-            redact_wan_ips: true,
             ..DemoConfig::default()
         });
         let ap = s.sanitize_mac(&MacAddress::new("aa:bb:cc:00:11:22"));

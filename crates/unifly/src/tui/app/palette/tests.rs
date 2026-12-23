@@ -425,7 +425,6 @@ async fn opening_it_reads_the_vpns_once() {
 async fn a_redacted_session_finds_and_shows_only_stand_ins() {
     let sanitizer = Arc::new(Sanitizer::new(&crate::config::DemoConfig {
         enabled: true,
-        redact_macs: true,
         ..Default::default()
     }));
     let (mut app, controller) = fleet_app(Some(Arc::clone(&sanitizer))).await;

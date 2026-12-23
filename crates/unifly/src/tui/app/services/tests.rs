@@ -486,7 +486,6 @@ async fn one_vpn_read_runs_at_a_time_and_a_new_controller_starts_its_own() {
 async fn a_redacted_vpn_tab_shows_no_public_end_or_name() {
     let sanitizer = Arc::new(Sanitizer::new(&DemoConfig {
         redact_names: vec!["crew".into(), "colorist".into()],
-        redact_wan_ips: true,
         ..DemoConfig::default()
     }));
     let mut app = App::new(Some(demo().await), Some(sanitizer), false, true);

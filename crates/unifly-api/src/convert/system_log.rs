@@ -83,6 +83,7 @@ impl TryFrom<SystemLogEntry> for Alarm {
             archived,
             device_mac: event.device_mac,
             site_id: event.site_id,
+            ssid: event.ssid,
         })
     }
 }

@@ -313,8 +313,6 @@ async fn redaction_reaches_every_part_of_the_view() {
 
     let controller = demo().await;
     let sanitizer = Sanitizer::new(&DemoConfig {
-        redact_macs: true,
-        redact_ssids: true,
         redact_names: vec!["mbp-edit-07".into(), "ap-render".into()],
         ..DemoConfig::default()
     });

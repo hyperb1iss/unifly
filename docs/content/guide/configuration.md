@@ -251,7 +251,7 @@ Only use `--insecure` with controllers you trust. It disables TLS certificate ve
 
 ## Redact a Recording
 
-`unifly tui --demo` shows your real network with the private parts swapped for stand-ins. Public IPs, SSIDs, MACs, and the ISP's name are hidden from the start. Device and client names are not, because unifly cannot tell which ones say something about you. List words from them:
+`unifly tui --demo` shows your real network with the private parts swapped for stand-ins. Public IPs, SSIDs, MACs, and the ISP's name are hidden from the start. Other names are not, because unifly cannot tell which ones say something about you: devices, clients, networks, firewall rules and zones, DNS records, VPNs and their users, and the people events mention. List words from them:
 
 ```toml
 [demo]
@@ -259,7 +259,11 @@ redact_names = ["alice", "smith"]  # hide every name that holds one of these wor
 keep_names = ["printer"]           # but keep a name that holds one of these
 ```
 
-While `redact_names` is empty, the TUI says at launch that names still show. To show something that is hidden, set `redact_ssids`, `redact_macs`, `redact_isp`, or `redact_wan_ips` to `false`. `enabled = true` redacts every session without the flag, and CLI commands that would print real data then refuse to run.
+While `redact_names` is empty, the TUI says at launch that names still show. To show something that is hidden, name it in `show`, for example `show = ["isp", "macs"]`. It takes `ssids`, `macs`, `isp`, and `wan_ips`.
+
+The `redact_ssids`, `redact_macs`, `redact_isp`, and `redact_wan_ips` switches from 0.17 and earlier are no longer read. Those releases wrote most of them into new config files as `false`, so you may have them without having chosen it. You can delete the lines.
+
+`enabled = true` redacts every session without the flag, and CLI commands that would print real data then refuse to run.
 
 To record without a real network at all, use `--demo-fleet`.
 

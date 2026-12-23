@@ -671,8 +671,7 @@ mod tests {
         .await
         .expect("block");
         let config: crate::config::DemoConfig =
-            serde_json::from_value(serde_json::json!({ "enabled": true, "redact_macs": true }))
-                .expect("demo config");
+            serde_json::from_value(serde_json::json!({ "enabled": true })).expect("demo config");
         let sanitizer = Arc::new(Sanitizer::new(&config));
         assert_ne!(sanitizer.sanitize_mac(&phone.mac), phone.mac);
         let mut app = App::new(Some(demo), Some(sanitizer), false, true);

@@ -91,6 +91,7 @@ impl Simulation {
                 archived: resolved,
                 device_mac: event.device_mac.clone(),
                 site_id: Some(fleet.site.id.clone()),
+                ssid: event.ssid.clone(),
             })
         })
         .collect();
@@ -112,6 +113,7 @@ impl Simulation {
                     archived: port.state == PortState::Up,
                     device_mac: Some(gateway.mac.clone()),
                     site_id: Some(fleet.site.id.clone()),
+                    ssid: None,
                 }),
         );
 
