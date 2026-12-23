@@ -1,5 +1,6 @@
 //! All possible UI actions. Actions are the sole mechanism for state mutation.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use crossterm::event::KeyEvent;
@@ -550,6 +551,8 @@ pub enum Action {
     WifiChannelsUpdated(Arc<Vec<ChannelAvailability>>),
     WifiClientDetailLoaded {
         id: EntityId,
+        /// The address it was looked up by, as the screens show it.
+        address: IpAddr,
         data: Arc<Value>,
     },
     WifiClientDetailFailed {

@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
@@ -222,15 +223,14 @@ impl WifiScreen {
                     self.client_detail_open = false;
                     return Some(Action::Invalidate);
                 }
-                let client = self.selected_client()?;
+                let client = Arc::clone(self.selected_client()?);
                 let reachable = client.primary_address().is_some() && !self.session_missing();
-                let id = client.id.clone();
                 self.client_detail_open = true;
                 // Opening the panel asks at once; the settle delay is for
                 // scrolling with it open.
                 self.client_cursor_moved_at = None;
                 reachable
-                    .then(|| self.request_client_detail(id, Instant::now()))
+                    .then(|| self.request_client_detail(&client, Instant::now()))
                     .flatten()
                     .or(Some(Action::Invalidate))
             }

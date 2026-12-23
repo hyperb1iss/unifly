@@ -1043,13 +1043,18 @@ fn an_ipv6_only_client_has_wifi_detail_too() {
     screen.apply_action(&Action::WifiSubTab(WifiSubTab::Clients));
     let request = screen.handle_key_input(key(KeyCode::Enter));
     assert!(asks_for(request.as_ref(), 1), "{request:?}");
-    screen.apply_action(&detail_loaded(1, -41));
+    screen.apply_action(&detail_loaded_at("2001:db8::33", 1, -41));
     assert!(rendered(&screen).contains("-41 dBm"));
 }
 
 fn detail_loaded(client: u128, signal: i32) -> Action {
+    detail_loaded_at(&format!("10.40.10.{client}"), client, signal)
+}
+
+fn detail_loaded_at(address: &str, client: u128, signal: i32) -> Action {
     Action::WifiClientDetailLoaded {
         id: client_id(client),
+        address: address.parse().expect("address"),
         data: Arc::new(json!({
             "signal": signal,
             "wlan_band": "5g",
@@ -1066,6 +1071,7 @@ fn the_client_detail_reads_either_shape_of_a_neighbors_signal() {
     let mut screen = client_detail_screen();
     screen.apply_action(&Action::WifiClientDetailLoaded {
         id: client_id(1),
+        address: "10.40.10.1".parse().expect("address"),
         data: Arc::new(json!({
             "signal": -47,
             "wlan_band": "5g",
@@ -1197,8 +1203,61 @@ fn a_client_does_not_get_the_detail_of_whoever_had_its_address() {
     // An answer still on its way to the first client is not the new one's.
     screen.apply_action(&detail_loaded(1, -43));
     assert!(!rendered(&screen).contains("-43 dBm"));
-    screen.apply_action(&detail_loaded(3, -44));
+    screen.apply_action(&detail_loaded_at("10.40.10.1", 3, -44));
     assert!(rendered(&screen).contains("-44 dBm"));
+}
+
+/// The controller looks the detail up by address, so what it said of one
+/// is not about the client once it has another, or none.
+#[test]
+fn a_client_whose_address_changes_does_not_keep_its_old_detail() {
+    let moved = |address: Option<&str>| {
+        let client = with(&wireless_client(1, AP_A, 80), |client| {
+            client.ip = address.map(|address| address.parse().expect("address"));
+        });
+        Action::ClientsUpdated(Arc::new(vec![client, wireless_client(2, AP_A, 70)]))
+    };
+    let mut screen = client_detail_screen();
+    screen.apply_action(&detail_loaded(1, -42));
+
+    screen.apply_action(&moved(None));
+    let shown = rendered(&screen);
+    assert!(!shown.contains("-42 dBm"), "{shown}");
+    assert!(shown.contains("client-1 has no IP address"), "{shown}");
+    assert!(screen.apply_action(&Action::Tick).is_none());
+
+    screen.apply_action(&moved(Some("10.40.10.77")));
+    let shown = rendered(&screen);
+    assert!(!shown.contains("-42 dBm"), "{shown}");
+    let request = screen.apply_action(&Action::Tick);
+    assert!(asks_for(request.as_ref(), 1), "{request:?}");
+
+    // An answer still on its way about the old address settles the
+    // request, so the new one is asked about next.
+    screen.apply_action(&detail_loaded(1, -43));
+    assert!(!rendered(&screen).contains("-43 dBm"));
+    let request = screen.apply_action(&Action::Tick);
+    assert!(asks_for(request.as_ref(), 1), "{request:?}");
+    screen.apply_action(&detail_loaded_at("10.40.10.77", 1, -44));
+    assert!(rendered(&screen).contains("-44 dBm"));
+}
+
+#[test]
+fn numbers_kept_past_a_failed_read_say_so() {
+    let mut screen = client_detail_screen();
+    screen.apply_action(&detail_loaded(1, -42));
+    screen.apply_action(&Action::WifiClientDetailFailed {
+        id: client_id(1),
+        error: "wifiman unavailable".to_owned(),
+    });
+    let shown = rendered(&screen);
+    assert!(shown.contains("-42 dBm"), "{shown}");
+    assert!(
+        shown.contains("Last read failed: wifiman unavailable"),
+        "{shown}"
+    );
+    screen.apply_action(&detail_loaded(1, -43));
+    assert!(!rendered(&screen).contains("Last read failed"));
 }
 
 #[test]
@@ -2046,6 +2105,10 @@ fn answer(screen: &mut WifiScreen, asked: Option<&Action>, name: &str) {
         },
         Some(Action::RequestWifiClientDetail(id)) => Action::WifiClientDetailLoaded {
             id: id.clone(),
+            address: screen
+                .selected_client()
+                .and_then(|client| client.primary_address())
+                .expect("a detail is asked for by address"),
             data: Arc::new(json!({
                 "signal": -47, "wlan_band": "5g", "radio_protocol": "be",
                 "uplink_devices": [{ "display_name": name, "experience": 97 }],

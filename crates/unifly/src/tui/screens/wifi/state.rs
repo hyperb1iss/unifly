@@ -235,7 +235,9 @@ impl WifiScreen {
             Action::WifiChannelsFailed(error) => {
                 self.channels_error = Some(error.clone());
             }
-            Action::WifiClientDetailLoaded { id, data } => self.client_detail_loaded(id, data),
+            Action::WifiClientDetailLoaded { id, address, data } => {
+                self.client_detail_loaded(id, *address, data);
+            }
             Action::WifiClientDetailFailed { id, error } => self.client_detail_failed(id, error),
             Action::WifiRoamHistoryLoaded { mac, events } => self.roam_history_loaded(mac, events),
             Action::WifiRoamHistoryFailed { mac, error } => self.roam_history_failed(mac, error),

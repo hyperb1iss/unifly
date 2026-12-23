@@ -114,8 +114,10 @@ impl App {
                         } else {
                             data
                         };
+                        let shown = sanitizer.as_ref().map_or(ip, |san| san.sanitize_ip(ip));
                         Action::WifiClientDetailLoaded {
                             id,
+                            address: shown,
                             data: Arc::new(clean),
                         }
                     }
@@ -325,7 +327,8 @@ mod tests {
 
         let loaded = ask(&client.id).await;
         assert!(
-            matches!(&loaded, Action::WifiClientDetailLoaded { id, .. } if *id == client.id),
+            matches!(&loaded, Action::WifiClientDetailLoaded { id, address, .. }
+                if *id == client.id && Some(*address) == client.primary_address()),
             "{loaded:?}"
         );
         let gone = EntityId::from("nobody");

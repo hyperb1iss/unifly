@@ -4,11 +4,12 @@
 //! access it needs, and a failure is kept for its panel instead of toasted.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use unifly_api::EntityId;
+use unifly_api::{Client, EntityId};
 
 use super::roam::parse_roam_rows;
 use super::{ClientDetail, Failure, OverviewPanel, WifiScreen};
@@ -105,10 +106,10 @@ impl WifiScreen {
             && self
                 .client_cursor_moved_at
                 .is_none_or(|moved| now.duration_since(moved) >= CURSOR_SETTLE)
-            && let Some(client) = self.selected_client()
+            && let Some(client) = self.selected_client().cloned()
             && client.primary_address().is_some()
             && !recent(&self.client_detail_failures, &client.id.to_string(), now)
-            && let Some(request) = self.request_client_detail(client.id.clone(), now)
+            && let Some(request) = self.request_client_detail(&client, now)
         {
             return Some(request);
         }
@@ -124,25 +125,41 @@ impl WifiScreen {
         None
     }
 
-    /// Ask for the WiFi detail of client `id`, unless it is already on its
-    /// way or what is on hand is fresh.
-    pub(super) fn request_client_detail(&mut self, id: EntityId, now: Instant) -> Option<Action> {
-        if self.client_detail_pending.as_ref() == Some(&id) {
+    /// The detail on hand, if it is `client`'s at the address it has now.
+    pub(super) fn detail_of(&self, client: &Client) -> Option<&ClientDetail> {
+        self.client_detail.as_ref().filter(|detail| {
+            detail.id == client.id && client.primary_address() == Some(detail.address)
+        })
+    }
+
+    /// Ask for the WiFi detail of `client`, unless it is already on its way
+    /// or what is on hand is fresh.
+    pub(super) fn request_client_detail(
+        &mut self,
+        client: &Client,
+        now: Instant,
+    ) -> Option<Action> {
+        if self.client_detail_pending.as_ref() == Some(&client.id) {
             return None;
         }
-        let fresh = self.client_detail.as_ref().is_some_and(|detail| {
-            detail.id == id && now.duration_since(detail.loaded_at) < CLIENT_DETAIL_REFRESH_INTERVAL
+        let fresh = self.detail_of(client).is_some_and(|detail| {
+            now.duration_since(detail.loaded_at) < CLIENT_DETAIL_REFRESH_INTERVAL
         });
         if fresh {
             return None;
         }
-        self.client_detail_pending = Some(id.clone());
-        Some(Action::RequestWifiClientDetail(id))
+        self.client_detail_pending = Some(client.id.clone());
+        Some(Action::RequestWifiClientDetail(client.id.clone()))
     }
 
     /// A response can land after the selection moved on: it settles its
     /// own request, and is kept only when its client is still selected.
-    pub(super) fn client_detail_loaded(&mut self, id: &EntityId, data: &Arc<Value>) {
+    pub(super) fn client_detail_loaded(
+        &mut self,
+        id: &EntityId,
+        address: IpAddr,
+        data: &Arc<Value>,
+    ) {
         if self.client_detail_pending.as_ref() == Some(id) {
             self.client_detail_pending = None;
         }
@@ -152,6 +169,7 @@ impl WifiScreen {
         }
         self.client_detail = Some(ClientDetail {
             id: id.clone(),
+            address,
             data: Arc::clone(data),
             loaded_at: Instant::now(),
         });

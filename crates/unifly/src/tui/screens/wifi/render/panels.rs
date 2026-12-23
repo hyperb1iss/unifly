@@ -176,11 +176,7 @@ impl WifiScreen {
         }
 
         // The detail on hand may belong to the client selected before.
-        let detail = self
-            .client_detail
-            .as_ref()
-            .filter(|detail| detail.id == client.id);
-        let Some(detail) = detail.map(|detail| &detail.data) else {
+        let Some(detail) = self.detail_of(client) else {
             let name = display_client_name(client);
             return Err(match client.primary_address() {
                 None if !client.ipv6_addresses.is_empty() => format!(
@@ -208,7 +204,13 @@ impl WifiScreen {
             Span::styled("  SSID ", muted()),
             Span::styled(ssid, secondary()),
         ])];
-        lines.extend(experience_lines(detail));
+        lines.extend(experience_lines(&detail.data));
+        if let Some(error) = self.client_detail_error(&client.id) {
+            lines.push(Line::from(Span::styled(
+                format!(" Last read failed: {error}. These numbers are older."),
+                Style::default().fg(theme::warning()),
+            )));
+        }
         Ok(lines)
     }
 

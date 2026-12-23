@@ -13,6 +13,7 @@ mod tests;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -61,9 +62,11 @@ struct RoamTarget {
 }
 
 /// The WiFi detail on hand, and whose it is. By ID, since an address goes
-/// to another client once its lease runs out.
+/// to another client once its lease runs out, and by the address it was
+/// looked up by, since the controller has none for the client without it.
 struct ClientDetail {
     id: EntityId,
+    address: IpAddr,
     data: Arc<Value>,
     loaded_at: Instant,
 }
