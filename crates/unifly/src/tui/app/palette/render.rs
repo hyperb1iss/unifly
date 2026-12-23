@@ -10,6 +10,7 @@ use ratatui::widgets::{Block, Paragraph};
 use super::index::Entry;
 use super::score::{Field, Query};
 use super::{Palette, Row};
+use crate::tui::action::Action;
 use crate::tui::table::marker;
 use crate::tui::theme;
 use crate::tui::widgets::click::{Click, Hint, HitMap};
@@ -24,7 +25,7 @@ const GAP: usize = 2;
 
 impl Palette {
     pub(in crate::tui::app) fn render(
-        &self,
+        &mut self,
         frame: &mut Frame,
         area: Rect,
         hits: &mut HitMap<Click>,
@@ -36,6 +37,7 @@ impl Palette {
                 Hint::button("Esc", "close", crossterm::event::KeyCode::Esc),
             ])
             .draw(frame, area, SIZE, hits);
+        self.shown = None;
         if inner.height < 3 {
             return;
         }
@@ -58,7 +60,7 @@ impl Palette {
             height: inner.height - 2,
             ..inner
         };
-        self.page.set(usize::from(list.height));
+        self.page = usize::from(list.height);
         if self.rows.is_empty() {
             self.render_nothing(frame, list);
             return;
@@ -86,7 +88,11 @@ impl Palette {
                     let Some(entry) = self.entries.get(*entry) else {
                         continue;
                     };
-                    hits.push(line, Click::Row(index));
+                    let target = entry.target.clone();
+                    if index == self.cursor {
+                        self.shown = Some(target.clone());
+                    }
+                    hits.push(line, Click::Action(Action::JumpTo(target)));
                     render_entry(frame, line, entry, &query, index == self.cursor);
                 }
             }
@@ -136,11 +142,8 @@ impl Palette {
 
     /// The first row to draw so the cursor stays in view, scrolling only
     /// as far as it has to from where the last frame was.
-    fn first_row(&self, height: usize) -> usize {
-        let mut first = self
-            .offset
-            .get()
-            .min(self.rows.len().saturating_sub(height));
+    fn first_row(&mut self, height: usize) -> usize {
+        let mut first = self.offset.min(self.rows.len().saturating_sub(height));
         if self.cursor < first {
             first = self.cursor;
         } else if self.cursor >= first + height {
@@ -153,7 +156,7 @@ impl Palette {
         {
             first = 0;
         }
-        self.offset.set(first);
+        self.offset = first;
         first
     }
 }

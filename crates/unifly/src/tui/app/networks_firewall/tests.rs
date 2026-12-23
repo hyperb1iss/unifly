@@ -1,12 +1,17 @@
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 
-use unifly_api::{Command, Controller, DemoFleetOptions, Network};
+use unifly_api::{
+    Command, Controller, DemoFleetOptions, DhcpUpdate, Network, UpdateNetworkRequest,
+};
 
 use super::{reference_summary, state_accepts_writes};
+use crate::config::DemoConfig;
+use crate::sanitizer::Sanitizer;
 use crate::tui::action::{Action, ConfirmRequest};
 use crate::tui::app::App;
 use crate::tui::screen::ScreenId;
@@ -29,7 +34,9 @@ fn sync(app: &mut App, demo: &Controller) {
         .expect("networks");
 }
 
+/// Press a key on what is drawn.
 fn press(app: &mut App, code: KeyCode) {
+    screen(app);
     let key = KeyEvent::new(code, KeyModifiers::NONE);
     if let Some(action) = app.handle_key_event(key).expect("key") {
         app.process_action(&action).expect("action");
@@ -51,7 +58,7 @@ async fn run_until(app: &mut App, done: impl Fn(&Action) -> bool) -> Action {
             .expect("the app reports back")
             .expect("the action channel stays open");
         app.process_action(&action).expect("action");
-        if done(&action) {
+        if done(action.inner()) {
             return action;
         }
     }
@@ -112,9 +119,8 @@ async fn a_refused_save_keeps_the_form_and_a_good_one_closes_it_on_fresh_data() 
     press(&mut app, KeyCode::Backspace);
     type_text(&mut app, &render_vlan.to_string());
     press(&mut app, KeyCode::Enter);
-    assert!(app.pending_confirm.is_some(), "a VLAN change asks first");
+    assert!(app.asked().is_some(), "a VLAN change asks first");
     press(&mut app, KeyCode::Char('y'));
-    run_until(&mut app, |action| matches!(action, Action::NetworkSave(..))).await;
     assert!(
         screen(&mut app).contains("Saving\u{2026}"),
         "the form says it is saving while the controller has the draft"
@@ -142,7 +148,7 @@ async fn a_refused_save_keeps_the_form_and_a_good_one_closes_it_on_fresh_data() 
     press(&mut app, KeyCode::BackTab);
     type_text(&mut app, " B");
     press(&mut app, KeyCode::Enter);
-    assert!(app.pending_confirm.is_some(), "a VLAN change asks first");
+    assert!(app.asked().is_some(), "a VLAN change asks first");
     press(&mut app, KeyCode::Char('y'));
     run_until(&mut app, |action| matches!(action, Action::Notify(_))).await;
 
@@ -156,6 +162,80 @@ async fn a_refused_save_keeps_the_form_and_a_good_one_closes_it_on_fresh_data() 
         text.contains("Studio B"),
         "the table shows the new name:\n{text}"
     );
+}
+
+/// A redacting form opens on stand-ins. Editing one part of a field must
+/// not send the controller the stand-in in the rest of it.
+#[tokio::test]
+async fn a_redacted_address_is_saved_as_the_real_one() {
+    let (_, demo) = networks_app().await;
+    let update = |name: &str, update: UpdateNetworkRequest| Command::UpdateNetwork {
+        id: network(&demo.networks_snapshot(), name).id.clone(),
+        update,
+    };
+    demo.execute(update(
+        "Studio",
+        UpdateNetworkRequest {
+            dhcp: Some(DhcpUpdate {
+                range_start: None,
+                range_stop: None,
+                dns_servers: Some(vec!["8.8.8.8".into()]),
+            }),
+            ..UpdateNetworkRequest::default()
+        },
+    ))
+    .await
+    .expect("a public DNS server");
+    demo.execute(update(
+        "Render",
+        UpdateNetworkRequest {
+            subnet: Some("8.8.4.1/28".into()),
+            dhcp_enabled: Some(false),
+            ..UpdateNetworkRequest::default()
+        },
+    ))
+    .await
+    .expect("a public subnet");
+    let sanitizer = Arc::new(Sanitizer::new(&DemoConfig {
+        enabled: true,
+        ..DemoConfig::default()
+    }));
+    let mut app = App::new(Some(demo.clone()), Some(sanitizer.clone()), false, true);
+    app.active_screen = ScreenId::Networks;
+    app.process_action(&Action::NetworksUpdated(
+        sanitizer.sanitize_networks(&demo.networks_snapshot()),
+    ))
+    .expect("networks");
+
+    for (name, field, typed) in [("Studio", 7, ", 10.0.0.2"), ("Render", 2, "\u{8}7")] {
+        edit(&mut app, &demo, name);
+        for _ in 0..field {
+            press(&mut app, KeyCode::Tab);
+        }
+        for ch in typed.chars() {
+            press(
+                &mut app,
+                if ch == '\u{8}' {
+                    KeyCode::Backspace
+                } else {
+                    KeyCode::Char(ch)
+                },
+            );
+        }
+        let form = screen(&mut app);
+        assert!(!form.contains("8.8."), "{form}");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('y'));
+        run_until(&mut app, |action| matches!(action, Action::Notify(_))).await;
+    }
+
+    let saved = demo.networks_snapshot();
+    let dhcp = network(&saved, "Studio").dhcp.clone().expect("DHCP");
+    let servers: Vec<String> = dhcp.dns_servers.iter().map(ToString::to_string).collect();
+    assert_eq!(servers, ["8.8.8.8", "10.0.0.2"]);
+    let render = network(&saved, "Render");
+    assert_eq!(render.gateway_ip, Some(Ipv4Addr::new(8, 8, 4, 1)));
+    assert_eq!(render.subnet.as_deref(), Some("8.8.4.0/27"));
 }
 
 #[tokio::test]
@@ -249,7 +329,7 @@ async fn a_delete_check_that_comes_back_to_something_else_does_not_ask() {
     let checked = "Checked what uses Studio. Press D on it again to delete it.";
     let after_the_check = |app: &App| {
         (
-            app.pending_confirm.is_some(),
+            app.asked().is_some(),
             app.notices.latest().map(|toast| toast.message.clone()),
         )
     };
@@ -384,7 +464,7 @@ async fn a_save_and_a_move_are_still_sent_while_a_refresh_is_failing() {
     })
     .await;
     assert!(
-        matches!(saved, Action::NetworkEditResult(Ok(()))),
+        matches!(saved.inner(), Action::NetworkEditResult(Ok(()))),
         "{saved:?}"
     );
 

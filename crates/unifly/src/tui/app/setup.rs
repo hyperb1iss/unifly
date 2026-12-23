@@ -93,11 +93,9 @@ mod tests {
             Some("lab".into())
         );
 
+        assert_eq!(app.generation, 1, "what the old one still sends is dropped");
+
         let sent = drain(&mut app);
-        assert!(
-            sent.iter().any(|a| matches!(a, Action::ControllerChanged)),
-            "{sent:?}"
-        );
         // The plaintext fallback is a warning, which stays until dismissed.
         assert!(
             sent.iter().any(|a| matches!(
@@ -120,6 +118,7 @@ mod tests {
         let mut app = live_app();
         open_blank_settings(&mut app);
         let press = |app: &mut App, code: KeyCode| {
+            crate::tui::table::render_lines(100, 30, |frame, _| app.render(frame));
             if let Some(action) = app.handle_key_event(KeyEvent::from(code)).expect("key") {
                 app.process_action(&action).expect("action");
             }
@@ -130,15 +129,15 @@ mod tests {
 
         press(&mut app, KeyCode::Char('x'));
         press(&mut app, KeyCode::Esc);
-        assert!(app.pending_confirm.is_some(), "the edit is asked about");
+        assert!(app.asked().is_some(), "the edit is asked about");
         assert_eq!(app.active_screen, ScreenId::Settings);
 
         press(&mut app, KeyCode::Enter);
-        assert!(app.pending_confirm.is_some(), "Enter answers nothing");
+        assert!(app.asked().is_some(), "Enter answers nothing");
         assert_eq!(app.active_screen, ScreenId::Settings);
 
         press(&mut app, KeyCode::Char('n'));
-        assert!(app.pending_confirm.is_none());
+        assert!(app.asked().is_none());
         assert_eq!(app.active_screen, ScreenId::Settings, "the form stays");
 
         press(&mut app, KeyCode::Esc);

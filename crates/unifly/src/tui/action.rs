@@ -14,6 +14,8 @@ use unifly_api::{
     Event, EventHistoryQuery, Network, UpdateNetworkRequest, VpnInventory,
 };
 
+use crate::tui::app::Target;
+use crate::tui::copy::Copyable;
 use crate::tui::screen::ScreenId;
 
 /// Client type filter for the clients screen.
@@ -475,7 +477,8 @@ pub enum Action {
     ShowAlarms(Option<EntityId>),
     /// Inspect a site-scoped MAC without changing the current screen.
     DiagnoseClient(unifly_api::MacAddress),
-    /// Press a key as if it were typed, for a tapped key hint.
+    /// A screen's answer to a tap on a key hint: the App handles the key
+    /// at once, as if it had been typed.
     PressKey(KeyEvent),
     GoBack,
 
@@ -494,8 +497,21 @@ pub enum Action {
     /// Select this row of a Firewall sub-tab, with its detail open.
     ShowFirewallRule(FirewallSubTab, EntityId),
 
-    /// Copy what the selection offers: its first value, or the one after.
-    CopySelection(usize),
+    /// Copy this. It carries the value and not where it was selected,
+    /// because an update can move the selection before it is handled.
+    Copy(Copyable),
+    /// Go to an entry of the jump palette.
+    JumpTo(Target),
+
+    /// Something background work got from a controller, or did to it, and
+    /// which controller that was: they are counted as the session moves
+    /// from one to the next. The app acts on it only while that is the one
+    /// it is connected to. Sent through
+    /// [`Deliveries`](crate::tui::data_bridge::Deliveries).
+    FromController {
+        generation: u64,
+        action: Box<Action>,
+    },
 
     // ── Data Events (from unifly-core streams) ─────────────────────
     DevicesUpdated(Arc<Vec<Arc<Device>>>),
@@ -583,8 +599,6 @@ pub enum Action {
     OpenPrompt(PromptRequest),
     /// The prompt's answer, delivered to the active screen.
     PromptSubmitted(String),
-    ConfirmYes,
-    ConfirmNo,
 
     // ── Search ────────────────────────────────────────────────────
     OpenSearch,
@@ -685,12 +699,6 @@ pub enum Action {
     WifiNeighborsFailed(String),
     /// The regulatory channel list could not be read.
     WifiChannelsFailed(String),
-    /// What a WiFi fetch brought back, tagged with the controller it asked:
-    /// an answer that outlived its controller is dropped.
-    WifiAnswer {
-        generation: u64,
-        answer: Box<Action>,
-    },
     /// Read one SSID in full: the controller's list leaves most of its
     /// settings out.
     RequestWifiBroadcastDetail(EntityId),
@@ -767,14 +775,6 @@ pub enum Action {
         period: StatsPeriod,
         message: String,
     },
-    /// What a monitor fetch came back with, and the controller generation
-    /// it was asked under. It is acted on only while that controller is
-    /// still the one connected, so a result that outlives a profile switch
-    /// cannot land in the next controller's screens.
-    MonitorFetched {
-        generation: u64,
-        result: Box<Action>,
-    },
     /// Load a stats period again because the user asked: nothing cached
     /// stands in for a fresh read.
     ReloadStats(StatsPeriod),
@@ -845,4 +845,15 @@ pub enum Action {
     SetupNewProfile(String),
     /// Leave a setup wizard that was opened from a running session.
     SetupCancelled,
+}
+
+#[cfg(test)]
+impl Action {
+    /// The action itself, without the mark of the controller it is from.
+    pub(super) fn inner(&self) -> &Self {
+        match self {
+            Self::FromController { action, .. } => action,
+            other => other,
+        }
+    }
 }

@@ -2,7 +2,7 @@
 //!
 //! Runs as a background task: subscribes to entity streams and connection
 //! state from the controller, forwarding every change as an [`Action`]
-//! through the TUI's action channel.
+//! through the TUI's action channel, marked with the controller it is from.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +15,25 @@ use unifly_api::{ConnectionState, Controller, Event};
 
 use crate::sanitizer::Sanitizer;
 use crate::tui::action::Action;
+
+/// The way back for work that reads or drives one controller, handed to
+/// the task that does it. It marks what it sends with the controller the
+/// session had at the time, so what is still on its way when the session
+/// moves to another one is dropped instead of being taken for its data.
+#[derive(Clone)]
+pub struct Deliveries {
+    pub(super) generation: u64,
+    pub(super) action_tx: mpsc::UnboundedSender<Action>,
+}
+
+impl Deliveries {
+    pub fn send(&self, action: Action) {
+        let _ = self.action_tx.send(Action::FromController {
+            generation: self.generation,
+            action: Box::new(action),
+        });
+    }
+}
 
 /// Delay before connect attempt `attempt + 1`: exponential from 2s,
 /// doubling each attempt, capped at 30s.
@@ -54,7 +73,7 @@ fn connection_action(state: &ConnectionState) -> Option<Action> {
 #[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 pub async fn spawn_data_bridge(
     controller: Controller,
-    action_tx: mpsc::UnboundedSender<Action>,
+    deliveries: Deliveries,
     cancel: CancellationToken,
     sanitizer: Option<Arc<Sanitizer>>,
 ) {
@@ -71,7 +90,7 @@ pub async fn spawn_data_bridge(
         } else {
             Action::Reconnecting { attempt }
         };
-        let _ = action_tx.send(status);
+        deliveries.send(status);
 
         let connect_result = tokio::select! {
             biased;
@@ -91,7 +110,7 @@ pub async fn spawn_data_bridge(
             Ok(()) => break,
             Err(e) => {
                 warn!(error = %e, attempt, "failed to connect to controller");
-                let _ = action_tx.send(Action::Disconnected(format!("{e}")));
+                deliveries.send(Action::Disconnected(format!("{e}")));
 
                 tokio::select! {
                     () = cancel.cancelled() => {
@@ -106,18 +125,18 @@ pub async fn spawn_data_bridge(
         }
     }
 
-    let _ = action_tx.send(Action::Connected);
+    deliveries.send(Action::Connected);
     // The demo fleet answers every read from its simulation, whatever
     // clients it holds.
     let demo = controller.is_demo();
-    let _ = action_tx.send(Action::AccessUpdated(crate::tui::action::Access {
+    deliveries.send(Action::AccessUpdated(crate::tui::action::Access {
         integration: demo || controller.has_integration_access().await,
         session: demo || controller.has_session_access().await,
         live_events: demo || controller.has_live_event_access().await,
     }));
     // Surface any warnings from connect (e.g. Session auth failure)
     for warning in controller.take_warnings().await {
-        let _ = action_tx.send(Action::Notify(crate::tui::action::Notification {
+        deliveries.send(Action::Notify(crate::tui::action::Notification {
             message: warning,
             level: crate::tui::action::NotificationLevel::Warning,
         }));
@@ -149,43 +168,43 @@ pub async fn spawn_data_bridge(
         };
     }
 
-    let _ = action_tx.send(Action::DevicesUpdated(san_vec!(
+    deliveries.send(Action::DevicesUpdated(san_vec!(
         devices.current(),
         sanitize_devices
     )));
-    let _ = action_tx.send(Action::ClientsUpdated(san_vec!(
+    deliveries.send(Action::ClientsUpdated(san_vec!(
         clients.current(),
         sanitize_clients
     )));
-    let _ = action_tx.send(Action::NetworksUpdated(san_vec!(
+    deliveries.send(Action::NetworksUpdated(san_vec!(
         networks.current(),
         sanitize_networks
     )));
-    let _ = action_tx.send(Action::FirewallPoliciesUpdated(san_vec!(
+    deliveries.send(Action::FirewallPoliciesUpdated(san_vec!(
         fw_policies.current(),
         sanitize_firewall_policies
     )));
-    let _ = action_tx.send(Action::FirewallZonesUpdated(san_vec!(
+    deliveries.send(Action::FirewallZonesUpdated(san_vec!(
         fw_zones.current(),
         sanitize_firewall_zones
     )));
-    let _ = action_tx.send(Action::AclRulesUpdated(san_vec!(
+    deliveries.send(Action::AclRulesUpdated(san_vec!(
         acl_rules.current(),
         sanitize_acl_rules
     )));
-    let _ = action_tx.send(Action::NatPoliciesUpdated(san_vec!(
+    deliveries.send(Action::NatPoliciesUpdated(san_vec!(
         nat_policies.current(),
         sanitize_nat_policies
     )));
-    let _ = action_tx.send(Action::DnsPoliciesUpdated(san_vec!(
+    deliveries.send(Action::DnsPoliciesUpdated(san_vec!(
         dns_policies.current(),
         sanitize_dns_policies
     )));
-    let _ = action_tx.send(Action::VouchersUpdated(san_vec!(
+    deliveries.send(Action::VouchersUpdated(san_vec!(
         vouchers.current(),
         sanitize_vouchers
     )));
-    let _ = action_tx.send(Action::WifiBroadcastsUpdated(san_vec!(
+    deliveries.send(Action::WifiBroadcastsUpdated(san_vec!(
         wifi.current(),
         sanitize_wifi_broadcasts
     )));
@@ -201,7 +220,7 @@ pub async fn spawn_data_bridge(
         None => events_snap,
     };
     for evt in events_snap {
-        let _ = action_tx.send(Action::EventReceived(evt));
+        deliveries.send(Action::EventReceived(evt));
     }
 
     // Push initial health snapshot
@@ -211,7 +230,7 @@ pub async fn spawn_data_bridge(
             Some(s) => s.sanitize_health_vec(&health_snap),
             None => health_snap,
         };
-        let _ = action_tx.send(Action::HealthUpdated(health_snap));
+        deliveries.send(Action::HealthUpdated(health_snap));
     }
 
     // Stream loop — forward every change until cancelled
@@ -223,50 +242,50 @@ pub async fn spawn_data_bridge(
 
             Some(d) = devices.changed() => {
                 let d = san_vec!(d, sanitize_devices);
-                let _ = action_tx.send(Action::DevicesUpdated(d));
+                deliveries.send(Action::DevicesUpdated(d));
             }
             Some(c) = clients.changed() => {
                 let c = san_vec!(c, sanitize_clients);
-                let _ = action_tx.send(Action::ClientsUpdated(c));
+                deliveries.send(Action::ClientsUpdated(c));
             }
             Some(n) = networks.changed() => {
                 let n = san_vec!(n, sanitize_networks);
-                let _ = action_tx.send(Action::NetworksUpdated(n));
+                deliveries.send(Action::NetworksUpdated(n));
             }
             Some(p) = fw_policies.changed() => {
                 let p = san_vec!(p, sanitize_firewall_policies);
-                let _ = action_tx.send(Action::FirewallPoliciesUpdated(p));
+                deliveries.send(Action::FirewallPoliciesUpdated(p));
             }
             Some(z) = fw_zones.changed() => {
                 let z = san_vec!(z, sanitize_firewall_zones);
-                let _ = action_tx.send(Action::FirewallZonesUpdated(z));
+                deliveries.send(Action::FirewallZonesUpdated(z));
             }
             Some(a) = acl_rules.changed() => {
                 let a = san_vec!(a, sanitize_acl_rules);
-                let _ = action_tx.send(Action::AclRulesUpdated(a));
+                deliveries.send(Action::AclRulesUpdated(a));
             }
             Some(n) = nat_policies.changed() => {
                 let n = san_vec!(n, sanitize_nat_policies);
-                let _ = action_tx.send(Action::NatPoliciesUpdated(n));
+                deliveries.send(Action::NatPoliciesUpdated(n));
             }
             Some(d) = dns_policies.changed() => {
                 let d = san_vec!(d, sanitize_dns_policies);
-                let _ = action_tx.send(Action::DnsPoliciesUpdated(d));
+                deliveries.send(Action::DnsPoliciesUpdated(d));
             }
             Some(v) = vouchers.changed() => {
                 let v = san_vec!(v, sanitize_vouchers);
-                let _ = action_tx.send(Action::VouchersUpdated(v));
+                deliveries.send(Action::VouchersUpdated(v));
             }
             Some(w) = wifi.changed() => {
                 let w = san_vec!(w, sanitize_wifi_broadcasts);
-                let _ = action_tx.send(Action::WifiBroadcastsUpdated(w));
+                deliveries.send(Action::WifiBroadcastsUpdated(w));
             }
             Ok(event) = events.recv() => {
                 let event = match &sanitizer {
                     Some(s) => Arc::new(s.sanitize_event(&event)),
                     None => event,
                 };
-                let _ = action_tx.send(Action::EventReceived(event));
+                deliveries.send(Action::EventReceived(event));
             }
             Ok(()) = site_health.changed() => {
                 let h = site_health.borrow_and_update().clone();
@@ -274,12 +293,12 @@ pub async fn spawn_data_bridge(
                     Some(s) => s.sanitize_health_vec(&h),
                     None => h,
                 };
-                let _ = action_tx.send(Action::HealthUpdated(h));
+                deliveries.send(Action::HealthUpdated(h));
             }
             Ok(()) = conn_state.changed() => {
                 let state = conn_state.borrow_and_update().clone();
                 if let Some(action) = connection_action(&state) {
-                    let _ = action_tx.send(action);
+                    deliveries.send(action);
                 }
             }
         }
@@ -292,6 +311,18 @@ pub async fn spawn_data_bridge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn deliveries() -> (Deliveries, mpsc::UnboundedReceiver<Action>) {
+        let (action_tx, rx) = mpsc::unbounded_channel();
+        let generation = 0;
+        (
+            Deliveries {
+                generation,
+                action_tx,
+            },
+            rx,
+        )
+    }
 
     #[test]
     fn connect_backoff_doubles_from_two_seconds() {
@@ -335,11 +366,11 @@ mod tests {
     #[tokio::test]
     async fn the_first_attempt_reports_connecting() {
         let controller = Controller::demo(unifly_api::DemoFleetOptions::default());
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (deliveries, mut rx) = deliveries();
         let cancel = CancellationToken::new();
         let bridge = tokio::spawn(Box::pin(spawn_data_bridge(
             controller,
-            tx,
+            deliveries,
             cancel.clone(),
             None,
         )));
@@ -348,7 +379,7 @@ mod tests {
             .await
             .expect("the bridge reports its first attempt")
             .expect("the bridge is still running");
-        assert!(matches!(first, Action::Connecting), "{first:?}");
+        assert!(matches!(first.inner(), Action::Connecting), "{first:?}");
 
         cancel.cancel();
         bridge.await.expect("bridge task");
@@ -360,11 +391,11 @@ mod tests {
     async fn a_redacting_session_never_receives_a_voucher_code() {
         let controller = Controller::demo(unifly_api::DemoFleetOptions::default());
         let sanitizer = Arc::new(Sanitizer::new(&crate::config::DemoConfig::default()));
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (deliveries, mut rx) = deliveries();
         let cancel = CancellationToken::new();
         let bridge = tokio::spawn(Box::pin(spawn_data_bridge(
             controller.clone(),
-            tx,
+            deliveries,
             cancel.clone(),
             Some(sanitizer),
         )));
@@ -373,10 +404,10 @@ mod tests {
                 .await
                 .expect("the vouchers arrive")
                 .expect("the bridge is still running");
-            if let Action::VouchersUpdated(vouchers) = action
+            if let Action::VouchersUpdated(vouchers) = action.inner()
                 && vouchers.len() == count
             {
-                return vouchers;
+                return Arc::clone(vouchers);
             }
         };
 
@@ -418,7 +449,7 @@ mod tests {
             ..unifly_api::ControllerConfig::default()
         };
         let controller = Controller::new(config);
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (deliveries, mut rx) = deliveries();
         let cancel = CancellationToken::new();
         cancel.cancel();
 
@@ -426,7 +457,7 @@ mod tests {
         // threshold, and this is a test stack, not a hot path.
         Box::pin(tokio::time::timeout(
             Duration::from_secs(10),
-            spawn_data_bridge(controller, tx, cancel, None),
+            spawn_data_bridge(controller, deliveries, cancel, None),
         ))
         .await
         .expect("cancelled bridge should exit immediately");

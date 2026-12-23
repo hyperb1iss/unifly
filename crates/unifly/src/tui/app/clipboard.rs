@@ -1,7 +1,7 @@
 //! `y` and `Y`: copy the selection's address, name, or ID.
 
 use super::App;
-use crate::tui::action::Notification;
+use crate::tui::action::{Action, Notification};
 use crate::tui::copy::Copyable;
 
 impl App {
@@ -20,18 +20,22 @@ impl App {
         offered
     }
 
-    /// Copy the selection's value `index`, and say what was copied. The
-    /// run loop sends it to the terminal between two frames.
-    pub(super) fn copy_selection(&mut self, index: usize) {
-        let offered = self.copyable();
-        let Some(Copyable { what, value, .. }) = offered.get(index) else {
-            self.show_notification(Notification::info(if offered.is_empty() {
-                "Nothing is selected to copy".to_owned()
-            } else {
-                format!("Only the {} can be copied here", offered[0].what)
-            }));
-            return;
-        };
+    /// What the key for the selection's value `index` does: copy it as it
+    /// is now, or say what can be copied.
+    pub(super) fn copy_key(&self, index: usize) -> Action {
+        let mut offered = self.copyable();
+        if index < offered.len() {
+            return Action::Copy(offered.swap_remove(index));
+        }
+        Action::Notify(Notification::info(offered.first().map_or_else(
+            || "Nothing is selected to copy".to_owned(),
+            |first| format!("Only the {} can be copied here", first.what),
+        )))
+    }
+
+    /// Copy a value, and say what was copied. The run loop sends it to the
+    /// terminal between two frames.
+    pub(super) fn copy(&mut self, Copyable { what, value, .. }: &Copyable) {
         // The same text goes to the clipboard and into the toast, so a
         // redacted session cannot copy what it does not say.
         let text = self.shown_text(value);
@@ -64,7 +68,7 @@ mod tests {
 
     use super::*;
     use crate::sanitizer::Sanitizer;
-    use crate::tui::action::{Action, ConfirmRequest};
+    use crate::tui::action::ConfirmRequest;
     use crate::tui::screen::ScreenId;
     use crate::tui::screens::devices::fixtures;
     use crate::tui::table::render_lines;
@@ -87,6 +91,7 @@ mod tests {
 
     /// Press `key` and return what it put on the clipboard.
     fn press(app: &mut App, key: char) -> Option<String> {
+        frame(app);
         let shift = if key.is_uppercase() {
             KeyModifiers::SHIFT
         } else {
@@ -140,9 +145,9 @@ mod tests {
     #[test]
     fn a_question_or_a_form_keeps_the_letter() {
         let mut app = app_on(ScreenId::Devices, None);
-        app.pending_confirm = Some(ConfirmRequest::new("Go on?", Action::Invalidate));
+        app.open_confirm(&ConfirmRequest::new("Go on?", Action::Invalidate));
         assert_eq!(press(&mut app, 'y'), None);
-        assert!(app.pending_confirm.is_none(), "it answered the question");
+        assert!(app.asked().is_none(), "it answered the question");
 
         let mut app = app_on(ScreenId::Networks, None);
         press(&mut app, 'e');

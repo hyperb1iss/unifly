@@ -79,8 +79,7 @@ impl App {
 
         let controller = self.controller.clone()?;
 
-        let tx = self.action_tx.clone();
-        let fenced = self.fenced();
+        let deliveries = self.deliveries();
         let sanitizer = self.sanitizer.clone();
         let interval = period.api_interval();
         #[allow(clippy::cast_precision_loss, clippy::as_conversions)]
@@ -118,10 +117,10 @@ impl App {
                 Ok(data) => data,
                 Err(message) => {
                     if generation_ref.load(Ordering::Relaxed) == generation {
-                        let _ = tx.send(fenced(Action::StatsFailed {
+                        deliveries.send(Action::StatsFailed {
                             period,
                             message: shown(message),
-                        }));
+                        });
                     }
                     return;
                 }
@@ -138,7 +137,7 @@ impl App {
             data.dpi_error = dpi.error.map(shown);
 
             if generation_ref.load(Ordering::Relaxed) == generation {
-                let _ = tx.send(fenced(Action::StatsUpdated(data)));
+                deliveries.send(Action::StatsUpdated(data));
             }
         });
         Some(task.abort_handle())

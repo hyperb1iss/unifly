@@ -61,6 +61,7 @@ fn open(app: &mut App, sub_tab: NetworksSubTab) {
 /// Press keys on the active screen, processing what each returns.
 fn press(app: &mut App, keys: impl IntoIterator<Item = KeyCode>) {
     for code in keys {
+        render_lines(100, 30, |frame, _| app.render(frame));
         let action = app
             .handle_key_event(KeyEvent::new(code, KeyModifiers::NONE))
             .expect("key");
@@ -153,7 +154,7 @@ async fn a_new_dns_record_closes_its_form_and_a_refused_one_keeps_it() {
         .await
         .expect("an answer")
         .expect("open channel");
-    let refused = matches!(&refusal, Action::ServiceCreated(Err(_)));
+    let refused = matches!(refusal.inner(), Action::ServiceCreated(Err(_)));
     app.process_action(&refusal).expect("answer");
     let text = drawn(&app);
     let kept = text.contains("New DNS record") && !text.contains("Saving");
@@ -267,7 +268,7 @@ async fn read_vpns(app: &mut App) -> String {
             .await
             .expect("the read answers")
             .expect("open channel");
-        let read = matches!(&action, Action::MonitorFetched { result, .. } if matches!(**result, Action::VpnFetched(_)));
+        let read = matches!(action.inner(), Action::VpnFetched(_));
         app.process_action(&action).expect("action");
         if read {
             return drawn(app);

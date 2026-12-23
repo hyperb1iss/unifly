@@ -5,6 +5,7 @@ use unifly_api::Controller;
 
 use super::App;
 use crate::tui::action::{Action, Notification};
+use crate::tui::data_bridge::Deliveries;
 use crate::tui::screen::ScreenId;
 
 /// Shown instead of Settings while the demo fleet is on screen.
@@ -120,13 +121,9 @@ impl App {
             return self.refuse_in_demo_fleet();
         }
         self.reset_data_bridge();
-        self.action_tx.send(Action::ControllerChanged)?;
-        // The status bar speaks for the controller being connected to, not
-        // the one just left, from this moment and not from whenever the
-        // bridge first reports. Nothing is being located on it either.
-        self.connection_status = super::ConnectionStatus::Connecting;
-        self.connection_error = None;
-        self.locating.clear();
+        // Handled here and not queued: the bridge started below has to
+        // deliver as the new controller's.
+        self.process_action(&Action::ControllerChanged)?;
 
         let controller = Controller::new(config.clone());
         self.controller = Some(controller.clone());
@@ -187,14 +184,23 @@ impl App {
         predecessor: Option<tokio::task::JoinHandle<()>>,
     ) {
         let cancel = self.data_cancel.clone();
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         let sanitizer = self.sanitizer.clone();
         self.bridge_handle = Some(tokio::spawn(async move {
             if let Some(previous) = predecessor {
                 let _ = previous.await;
             }
-            crate::tui::data_bridge::spawn_data_bridge(controller, tx, cancel, sanitizer).await;
+            crate::tui::data_bridge::spawn_data_bridge(controller, deliveries, cancel, sanitizer)
+                .await;
         }));
+    }
+
+    /// The way back for work on the controller the session has now.
+    pub(super) fn deliveries(&self) -> Deliveries {
+        Deliveries {
+            generation: self.generation,
+            action_tx: self.action_tx.clone(),
+        }
     }
 
     fn reset_data_bridge(&mut self) {
@@ -329,7 +335,7 @@ mod tests {
             tokio::time::timeout(std::time::Duration::from_millis(within_ms), async {
                 loop {
                     match app.action_rx.recv().await {
-                        Some(Action::Connecting) => break true,
+                        Some(action) if matches!(action.inner(), Action::Connecting) => break true,
                         Some(_) => {}
                         None => break false,
                     }
@@ -376,6 +382,80 @@ mod tests {
             "and starts once it is done"
         );
         app.data_cancel.cancel();
+    }
+
+    /// The old controller's bridge and requests can still have something on
+    /// the way when the session moves on: whatever it is, it is not about
+    /// the controller now on screen.
+    #[tokio::test]
+    async fn nothing_the_last_controller_sends_reaches_the_next_one() {
+        use crate::tui::screens::devices::fixtures::client;
+        use serde_json::json;
+        use std::sync::Arc;
+
+        let mut app = App::new(Some(Controller::new(nowhere())), None, false, true);
+        let drain = |app: &mut App| {
+            while let Ok(action) = app.action_rx.try_recv() {
+                app.process_action(&action).expect("action");
+            }
+        };
+        let named = |name: &str| {
+            let mut client = (*client(7, name, &json!({}))).clone();
+            client.blocked = true;
+            Arc::new(vec![Arc::new(client)])
+        };
+        let deliver = |app: &mut App, to: &Deliveries, name: &str| {
+            to.send(Action::ClientsUpdated(named(name)));
+            to.send(Action::BlockedClientsLoaded(named(name)));
+            to.send(Action::LocateSet(name.into(), true));
+            to.send(Action::Disconnected(name.replace('-', " ")));
+            drain(app);
+        };
+        let shows = |app: &mut App, name: &str| {
+            app.set_active_screen(ScreenId::Clients);
+            app.process_action(&Action::TogglePalette).expect("open");
+            app.handle_paste(name);
+            let palette = crate::tui::table::render_lines(100, 30, |frame, _| app.render(frame));
+            app.process_action(&Action::TogglePalette).expect("close");
+            let list = crate::tui::table::render_lines(100, 30, |frame, _| app.render(frame));
+            [
+                palette.join("\n").contains("1 match"),
+                list.join("\n").contains(name),
+                app.blocked_clients
+                    .iter()
+                    .any(|held| held.name.as_deref() == Some(name)),
+                app.locating.contains(&name.into()),
+                app.connection_error == Some(name.replace('-', " ")),
+            ]
+        };
+
+        let old = app.deliveries();
+        deliver(&mut app, &old, "old-lamp");
+        assert_eq!(shows(&mut app, "old-lamp"), [true; 5]);
+        app.refreshing
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        app.policy_move
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+
+        // Some of it is already queued, and the rest comes afterwards.
+        old.send(Action::ClientsUpdated(named("old-lamp")));
+        let flags = crate::config::resolve::ConnectionOverrides::default();
+        app.apply_connection("work", &nowhere(), &[], &flags)
+            .expect("apply connection");
+        app.data_cancel.cancel();
+        deliver(&mut app, &old, "old-lamp");
+        assert_eq!(shows(&mut app, "old-lamp"), [false; 5]);
+        assert_eq!(
+            app.connection_status,
+            crate::tui::app::ConnectionStatus::Connecting
+        );
+        // Nor does work still running there hold up the same work here.
+        assert!(!app.refreshing.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!app.policy_move.load(std::sync::atomic::Ordering::SeqCst));
+
+        let new = app.deliveries();
+        deliver(&mut app, &new, "new-lamp");
+        assert_eq!(shows(&mut app, "new-lamp"), [true; 5]);
     }
 
     fn redacting() -> std::sync::Arc<crate::sanitizer::Sanitizer> {

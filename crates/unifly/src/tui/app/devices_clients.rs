@@ -1,14 +1,14 @@
 //! App-side work for the Devices and Clients screens: commands that need
 //! a real MAC from the store, port profiles, and port writes.
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
 use color_eyre::eyre::Result;
 use tracing::warn;
 
 use unifly_api::model::{PoeMode, PortProfile};
-use unifly_api::{Client, Command, CoreError, EntityId, PortProfileUpdate};
+use unifly_api::{Client, Command, Controller, CoreError, EntityId, PortProfileUpdate};
 
 use super::App;
 use crate::sanitizer::Sanitizer;
@@ -111,22 +111,22 @@ impl App {
     /// Fetch a device's port profiles and hand them to the Devices screen,
     /// or tell it why they cannot be read.
     fn fetch_port_profiles(&self, id: &EntityId) {
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         let device = id.clone();
         let failed = |error: &str| Action::PortProfilesFailed {
             device: id.clone(),
             error: error.to_owned(),
         };
         let Some(controller) = self.controller.clone() else {
-            let _ = tx.send(failed("not connected"));
+            deliveries.send(failed("not connected"));
             return;
         };
         if !self.access.session {
-            let _ = tx.send(failed(NEEDS_SESSION));
+            deliveries.send(failed(NEEDS_SESSION));
             return;
         }
         let Some(mac) = self.resolve_device_mac(id) else {
-            let _ = tx.send(failed("the device is no longer on the controller"));
+            deliveries.send(failed("the device is no longer on the controller"));
             return;
         };
         let sanitizer = self.sanitizer.clone();
@@ -147,7 +147,7 @@ impl App {
                     }
                 }
             };
-            let _ = tx.send(action);
+            deliveries.send(action);
         });
     }
 
@@ -197,7 +197,7 @@ impl App {
                 )
             }
         };
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         let device = id.clone();
         let change = change.clone();
         let sanitizer = self.sanitizer.clone();
@@ -213,7 +213,7 @@ impl App {
                 Ok(ports) => ports,
                 Err(error) => {
                     warn!(%error, "port profiles could not be read back");
-                    let _ = tx.send(Action::RequestPortProfiles(device));
+                    deliveries.send(Action::RequestPortProfiles(device));
                     return Notification::warning(format!(
                         "{done}, but its settings could not be read back to confirm"
                     ));
@@ -226,7 +226,7 @@ impl App {
                     PortChange::Rename(label) => profile.name.as_deref() == Some(label),
                     PortChange::Poe(mode) => profile.poe_mode == Some(*mode),
                 });
-            let _ = tx.send(Action::PortProfilesLoaded {
+            deliveries.send(Action::PortProfilesLoaded {
                 device,
                 ports: Arc::new(shown_profiles(ports, sanitizer.as_deref())),
             });
@@ -252,13 +252,13 @@ impl App {
     /// Fetch the blocked clients the connected list no longer holds and
     /// hand them to the Clients screen, or tell it why they cannot be read.
     fn fetch_blocked_clients(&self) {
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         let Some(controller) = self.controller.clone() else {
-            let _ = tx.send(Action::BlockedClientsFailed("not connected".into()));
+            deliveries.send(Action::BlockedClientsFailed("not connected".into()));
             return;
         };
         if !self.access.session {
-            let _ = tx.send(Action::BlockedClientsFailed(
+            deliveries.send(Action::BlockedClientsFailed(
                 "no direct controller session".into(),
             ));
             return;
@@ -294,8 +294,23 @@ impl App {
                     )
                 }
             };
-            let _ = tx.send(action);
+            deliveries.send(action);
         });
+    }
+
+    /// The address the client's screens show as `shown`: the prompt opens
+    /// on the one it holds, which a redacting session replaces.
+    fn real_client_ipv4(&self, id: &EntityId, shown: Ipv4Addr) -> Ipv4Addr {
+        let store = self.controller.as_ref().map(Controller::store);
+        let client = store.and_then(|store| store.client_by_id(id));
+        let (Some(sanitizer), Some(client)) = (&self.sanitizer, client) else {
+            return shown;
+        };
+        let held = client.fixed_ip.map(IpAddr::V4).into_iter().chain(client.ip);
+        match sanitizer.real_ip(IpAddr::V4(shown), held) {
+            IpAddr::V4(real) => real,
+            IpAddr::V6(_) => shown,
+        }
     }
 
     /// Reserve `ip` for the client. The controller's own network records
@@ -311,6 +326,7 @@ impl App {
             self.report_gone(&name);
             return;
         };
+        let ip = self.real_client_ipv4(id, ip);
         let command = Command::SetClientFixedIp {
             mac: mac.clone(),
             ip,
@@ -411,6 +427,8 @@ mod tests {
             .await
             .expect("the request reports back")
             .expect("the action channel stays open")
+            .inner()
+            .clone()
     }
 
     /// Run queued actions until one matches `wanted`, and return it.
@@ -497,6 +515,59 @@ mod tests {
         );
     }
 
+    /// The prompt opens on the address the client holds, which a redacting
+    /// session only knows by its stand-in.
+    #[tokio::test]
+    async fn a_redacted_address_is_reserved_as_the_real_one() {
+        let demo = demo_fleet().await;
+        let store = Arc::clone(demo.store());
+        let network = store.networks_snapshot()[0].clone();
+        demo.execute(Command::UpdateNetwork {
+            id: network.id.clone(),
+            update: unifly_api::UpdateNetworkRequest {
+                subnet: Some("8.8.4.1/28".into()),
+                dhcp_enabled: Some(false),
+                ..unifly_api::UpdateNetworkRequest::default()
+            },
+        })
+        .await
+        .expect("a public subnet");
+        let client = store
+            .clients_snapshot()
+            .iter()
+            .find(|client| client.client_type == ClientType::Wired)
+            .cloned()
+            .expect("a wired client");
+        let real = Ipv4Addr::new(8, 8, 4, 5);
+        demo.execute(Command::SetClientFixedIp {
+            mac: client.mac.clone(),
+            ip: real,
+            network_id: None,
+        })
+        .await
+        .expect("reserve");
+        demo.full_refresh().await.expect("refresh");
+        let sanitizer = Arc::new(Sanitizer::new(&crate::config::DemoConfig::default()));
+        let held = store.client_by_id(&client.id).expect("still connected");
+        let shown = sanitizer.sanitize_client(&held).fixed_ip.expect("reserved");
+        assert_ne!(shown, real);
+        let mut app = App::new(Some(demo), Some(sanitizer), false, true);
+
+        app.process_action(&Action::RequestSetFixedIp {
+            client: client.id.clone(),
+            ip: shown,
+        })
+        .expect("set");
+        let finished = next_action(&mut app).await;
+        assert!(
+            matches!(&finished, Action::OpFinished { notification, .. }
+                if notification.level == NotificationLevel::Success),
+            "{finished:?}"
+        );
+        let held = store.client_by_id(&client.id).expect("still connected");
+        assert_eq!(held.fixed_ip, Some(real));
+    }
+
     #[tokio::test]
     async fn a_blocked_client_off_the_list_is_fetched_and_unblocked_by_its_mac() {
         let demo = demo_fleet().await;
@@ -523,7 +594,7 @@ mod tests {
             .expect("fetch");
         let refused = app.action_rx.try_recv().expect("the screen gets an answer");
         assert!(
-            matches!(&refused, Action::BlockedClientsFailed(reason)
+            matches!(refused.inner(), Action::BlockedClientsFailed(reason)
                 if reason.contains("no direct controller session")),
             "{refused:?}"
         );
@@ -760,7 +831,7 @@ mod tests {
             .expect("profiles");
         let answer = app.action_rx.try_recv().expect("the screen gets an answer");
         assert!(
-            matches!(&answer, Action::PortProfilesFailed { error, .. } if error == "not connected"),
+            matches!(answer.inner(), Action::PortProfilesFailed { error, .. } if error == "not connected"),
             "{answer:?}"
         );
 
@@ -771,7 +842,7 @@ mod tests {
             .expect("profiles");
         let answer = app.action_rx.try_recv().expect("the screen gets an answer");
         assert!(
-            matches!(&answer, Action::PortProfilesFailed { error, .. } if error.contains("direct controller session")),
+            matches!(answer.inner(), Action::PortProfilesFailed { error, .. } if error.contains("direct controller session")),
             "{answer:?}"
         );
         app.process_action(&Action::RequestPortUpdate {

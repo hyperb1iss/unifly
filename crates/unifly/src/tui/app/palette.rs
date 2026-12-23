@@ -9,17 +9,18 @@ mod index;
 mod render;
 mod score;
 
-use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::VecDeque;
 
 use color_eyre::eyre::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+pub(super) use self::index::Inventory;
+pub use self::index::Target;
 use self::index::{Command, Entry};
-pub(super) use self::index::{Inventory, Target};
 use self::score::Query;
 use super::App;
+use super::focus::Overlay;
 use crate::tui::action::{Action, Notification};
 use crate::tui::screen::ScreenId;
 use crate::tui::screens::settings::write_default_to;
@@ -50,8 +51,10 @@ pub(super) struct Palette {
     /// The selected row, which is always an entry while there is one.
     cursor: usize,
     /// What the last frame showed: its first row, and how many fit.
-    offset: Cell<usize>,
-    page: Cell<usize>,
+    offset: usize,
+    page: usize,
+    /// The entry the last frame showed as selected.
+    pub(super) shown: Option<Target>,
 }
 
 impl Palette {
@@ -101,7 +104,7 @@ impl Palette {
                 .map(|(_, index)| Row::Entry(index))
                 .collect()
         };
-        self.offset.set(0);
+        self.offset = 0;
         self.cursor = 0;
         self.settle(1);
     }
@@ -182,15 +185,21 @@ impl Palette {
         }
     }
 
-    fn step(&mut self, by: isize) {
+    pub(super) fn step(&mut self, by: isize) {
         self.cursor = self.cursor.saturating_add_signed(by);
         self.settle(by);
+    }
+
+    pub(super) fn paste(&mut self, text: &str) {
+        if self.input.paste(text, |_| true) == Edit::Changed {
+            self.rank();
+        }
     }
 
     /// Apply a key that moves the cursor or edits the query.
     fn handle_key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers == KeyModifiers::CONTROL;
-        let page = isize::try_from(self.page.get().max(2) - 1).unwrap_or(1);
+        let page = isize::try_from(self.page.max(2) - 1).unwrap_or(1);
         match key.code {
             KeyCode::Down => self.step(1),
             KeyCode::Up => self.step(-1),
@@ -210,21 +219,22 @@ impl Palette {
 impl App {
     /// Open the palette over the active screen, or close it.
     pub(super) fn toggle_palette(&mut self) {
-        if self.palette.take().is_some() {
-            return;
-        }
         // No update brings the VPNs, so they are read once someone may be
         // looking for one.
-        if self.access.session && !self.inventory.has_vpns() {
+        let opening = !self.overlay_open();
+        if opening && self.access.session && !self.inventory.has_vpns() {
             let _ = self.action_tx.send(Action::RequestVpn);
         }
-        self.palette = Some(Palette::new(&self.inventory, &self.recent_jumps));
+        self.toggle(Overlay::Palette(Palette::new(
+            &self.inventory,
+            &self.recent_jumps,
+        )));
     }
 
     /// Keep an update's list for the palette, and show it in an open one.
     pub(super) fn index_update(&mut self, action: &Action) {
         if self.inventory.note(action)
-            && let Some(palette) = &mut self.palette
+            && let Some(Overlay::Palette(palette)) = &mut self.overlay
         {
             palette.reindex(&self.inventory);
         }
@@ -233,61 +243,44 @@ impl App {
     /// Forget the site: nothing of one controller may be offered on
     /// another.
     pub(super) fn reset_palette(&mut self) {
-        self.palette = None;
         self.inventory = Inventory::default();
         self.recent_jumps.clear();
     }
 
-    pub(super) fn handle_palette_key(&mut self, key: KeyEvent) -> Result<()> {
-        let Some(palette) = &mut self.palette else {
-            return Ok(());
+    pub(super) fn handle_palette_key(&mut self, key: KeyEvent) -> Option<Action> {
+        let Some(Overlay::Palette(palette)) = &mut self.overlay else {
+            return None;
         };
         match key.code {
-            KeyCode::Esc => self.palette = None,
+            KeyCode::Esc => self.overlay = None,
             // The key that opened it closes it.
-            KeyCode::Char('k') if key.modifiers == KeyModifiers::CONTROL => self.palette = None,
+            KeyCode::Char('k') if key.modifiers == KeyModifiers::CONTROL => self.overlay = None,
+            // An update can move the cursor onto another entry, which
+            // Enter opens only once it is on screen as the selected one.
             KeyCode::Enter => {
-                let row = palette.cursor;
-                self.choose_from_palette(row)?;
+                let target = palette.selected().map(|entry| entry.target.clone());
+                return target
+                    .filter(|target| palette.shown.as_ref() == Some(target))
+                    .map(Action::JumpTo);
             }
             _ => palette.handle_key(key),
         }
-        Ok(())
+        None
     }
 
-    pub(super) fn paste_into_palette(&mut self, text: &str) {
-        if let Some(palette) = &mut self.palette
-            && palette.input.paste(text, |_| true) == Edit::Changed
-        {
-            palette.rank();
+    /// Close the palette and go to an entry it listed.
+    pub(super) fn choose(&mut self, target: &Target) -> Result<()> {
+        if matches!(self.overlay, Some(Overlay::Palette(_))) {
+            self.overlay = None;
         }
-    }
-
-    pub(super) fn step_palette(&mut self, by: isize) {
-        if let Some(palette) = &mut self.palette {
-            palette.step(by);
-        }
-    }
-
-    /// Close the palette and go to the entry on `row` of its list.
-    pub(super) fn choose_from_palette(&mut self, row: usize) -> Result<()> {
-        let chosen = self.palette.as_ref().and_then(|palette| {
-            palette
-                .entry_on(*palette.rows.get(row)?)
-                .map(|entry| entry.target.clone())
-        });
-        let Some(target) = chosen else {
-            return Ok(());
-        };
-        self.palette = None;
         // A command is a key away already; what is worth offering again is
         // a place.
         if !matches!(target, Target::Command(_) | Target::Screen(_)) {
-            self.recent_jumps.retain(|held| *held != target);
+            self.recent_jumps.retain(|held| held != target);
             self.recent_jumps.push_front(target.clone());
             self.recent_jumps.truncate(RECENT);
         }
-        self.jump_to(target)
+        self.jump_to(target.clone())
     }
 
     fn jump_to(&mut self, target: Target) -> Result<()> {
@@ -327,16 +320,16 @@ impl App {
 
 impl App {
     pub(super) fn open_theme_picker(&mut self) {
-        self.theme_picker = Some(ThemePicker::open());
+        self.open(Overlay::Theme(ThemePicker::open()));
     }
 
     pub(super) fn handle_theme_picker_key(&mut self, key: KeyEvent) {
-        let pick = match &mut self.theme_picker {
-            Some(picker) => picker.handle_key(key),
-            None => return,
+        let Some(Overlay::Theme(picker)) = &mut self.overlay else {
+            return;
         };
+        let pick = picker.handle_key(key);
         if pick != Pick::Open {
-            self.theme_picker = None;
+            self.overlay = None;
         }
         if let Pick::Theme(theme_id) = pick {
             self.keep_theme(theme_id);

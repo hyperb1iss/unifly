@@ -1,19 +1,28 @@
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use color_eyre::eyre::Result;
 
+use super::focus::Overlay;
 use super::{App, ConnectionStatus};
-use crate::tui::action::{Action, Notification};
+use crate::tui::action::{Access, Action, Notification};
 use crate::tui::screen::ScreenId;
 
 impl App {
     /// Process a single action — update app state and propagate to components.
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     pub(super) fn process_action(&mut self, action: &Action) -> Result<()> {
+        if let Action::FromController { generation, action } = action {
+            return if *generation == self.generation {
+                self.process_action(action)
+            } else {
+                Ok(())
+            };
+        }
         let invalidates = action_invalidates(action);
         if self.handle_monitor_action(action)?
-            || self.handle_command_action(action)?
+            || self.handle_command_action(action)
             || self.handle_networks_firewall_action(action)?
             || self.handle_services_action(action)?
             || self.handle_devices_clients_action(action)?
@@ -37,11 +46,6 @@ impl App {
                 self.terminal_size = (*w, *h);
             }
             Action::SwitchScreen(target) => self.switch_screen(*target)?,
-            Action::PressKey(key) => {
-                if let Some(next) = self.handle_key_event(*key)? {
-                    self.action_tx.send(next)?;
-                }
-            }
             Action::GoBack => {
                 // Going back does not arm another "back", or Esc would
                 // bounce between the same two screens.
@@ -50,12 +54,7 @@ impl App {
                     self.previous_screen = None;
                 }
             }
-            Action::OpenPrompt(request) => {
-                let input =
-                    crate::tui::widgets::line_input::LineInput::new(request.initial.clone());
-                self.prompt = Some((request.clone(), input));
-                self.prompt_revealed = false;
-            }
+            Action::OpenPrompt(request) => self.open_prompt(request),
             Action::Repaint => {
                 self.repaint = true;
             }
@@ -68,19 +67,12 @@ impl App {
             }
             Action::DiagnoseClient(mac) => self.diagnose_client(mac),
             Action::TogglePalette => self.toggle_palette(),
-            Action::CopySelection(index) => self.copy_selection(*index),
+            Action::Copy(value) => self.copy(value),
+            Action::JumpTo(target) => self.choose(target)?,
             Action::OpenThemePicker => self.open_theme_picker(),
-            Action::ToggleHelp => {
-                self.help_visible = !self.help_visible;
-                self.overlay_scroll = 0;
-            }
-            Action::ToggleNotices => {
-                self.notices_visible = !self.notices_visible;
-                self.overlay_scroll = 0;
-            }
-            Action::ToggleAbout => {
-                self.about_visible = !self.about_visible;
-            }
+            Action::ToggleHelp => self.toggle(Overlay::Help),
+            Action::ToggleNotices => self.toggle(Overlay::Notices),
+            Action::ToggleAbout => self.toggle(Overlay::About),
             Action::OpenSearch => self.open_search(),
             Action::SearchSubmit => {
                 // The screen keeps filtering by the query; only the bar
@@ -168,9 +160,29 @@ impl App {
                 self.forward_to_all_screens(action)?;
             }
             Action::ControllerChanged => {
-                self.diagnosis = None;
-                self.reset_palette();
+                self.generation += 1;
+                // The status bar speaks for the controller being connected
+                // to from this moment, and not from whenever the bridge
+                // first reports.
+                self.connection_status = ConnectionStatus::Connecting;
+                self.connection_error = None;
+                self.access = Access::default();
                 self.locating.clear();
+                self.ssid_writes.clear();
+                // Work still running on the controller that went holds the
+                // old flags, and must not hold up the next one.
+                self.refreshing = Arc::default();
+                self.policy_move = Arc::default();
+                self.diagnosis = None;
+                // What is asked, and what the palette lists, is about the
+                // controller that went.
+                if matches!(
+                    self.overlay,
+                    Some(Overlay::Confirm(_) | Overlay::Prompt(_) | Overlay::Palette(_))
+                ) {
+                    self.overlay = None;
+                }
+                self.reset_palette();
                 self.forward_to_all_screens(action)?;
             }
             Action::AccessUpdated(access) => {
@@ -232,7 +244,7 @@ impl App {
         {
             return;
         }
-        let refreshing = std::sync::Arc::clone(&self.refreshing);
+        let refreshing = Arc::clone(&self.refreshing);
         self.spawn_op("Refreshing\u{2026}", async move {
             let result = controller.full_refresh().await;
             refreshing.store(false, std::sync::atomic::Ordering::SeqCst);

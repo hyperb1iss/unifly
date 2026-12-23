@@ -1,11 +1,13 @@
 //! App-side work for the Networks and Firewall screens: saving, creating,
 //! and deleting a network, and moving a firewall policy.
 
+use std::net::IpAddr;
+
 use color_eyre::eyre::Result;
 use serde_json::Value;
 use tracing::warn;
 
-use unifly_api::{Command, ConnectionState, Controller, EntityId};
+use unifly_api::{Command, ConnectionState, Controller, EntityId, UpdateNetworkRequest};
 
 use super::App;
 use crate::tui::action::{Action, ConfirmRequest, Notice, Notification};
@@ -89,7 +91,7 @@ impl App {
                     action,
                     Command::UpdateNetwork {
                         id: id.clone(),
-                        update: (**update).clone(),
+                        update: self.with_real_addresses(id, (**update).clone()),
                     },
                     format!("Saved {}", self.shown_name(&name)),
                 )?;
@@ -138,15 +140,51 @@ impl App {
             .map_or_else(|| id.to_string(), |network| network.name.clone())
     }
 
+    /// `update` as the controller must get it. A redacting form opens on
+    /// stand-ins, and a field edited in part still holds them, so each one
+    /// goes back to the address of the network it stands for.
+    fn with_real_addresses(
+        &self,
+        id: &EntityId,
+        mut update: UpdateNetworkRequest,
+    ) -> UpdateNetworkRequest {
+        let store = self.controller.as_ref().map(Controller::store);
+        let network = store.and_then(|store| store.network_by_id(id));
+        let (Some(sanitizer), Some(network)) = (&self.sanitizer, network) else {
+            return update;
+        };
+        let servers = network.dhcp.iter().flat_map(|dhcp| &dhcp.dns_servers);
+        let held: Vec<IpAddr> = network
+            .gateway_ip
+            .map(IpAddr::V4)
+            .into_iter()
+            .chain(servers.copied())
+            .collect();
+        let subnet = update.subnet.iter_mut();
+        let servers = update
+            .dhcp
+            .iter_mut()
+            .flat_map(|dhcp| &mut dhcp.dns_servers);
+        for text in subnet.chain(servers.flatten()) {
+            // A subnet is the gateway's address and a prefix length.
+            let shown = text.split('/').next().unwrap_or_default().to_owned();
+            if let Ok(ip) = shown.parse() {
+                let real = sanitizer.real_ip(ip, held.iter().copied());
+                *text = text.replacen(&shown, &real.to_string(), 1);
+            }
+        }
+        update
+    }
+
     /// Send a network create or update for the open form. The form locks
     /// while the controller has it and hears how it went as
     /// [`Action::NetworkEditResult`]: it closes on success and keeps the
     /// draft, with the reason, on failure.
     fn write_network(&mut self, request: &Action, command: Command, done: String) -> Result<()> {
         self.forward_to_screen(ScreenId::Networks, request)?;
-        let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         let refused = |reason: &str| {
-            let _ = tx.send(Action::NetworkEditResult(Err(reason.to_owned())));
+            deliveries.send(Action::NetworkEditResult(Err(reason.to_owned())));
         };
         let Some(controller) = self.controller.clone() else {
             refused("Not connected to a controller");
@@ -169,7 +207,7 @@ impl App {
                 }
             };
             let saved = result.is_ok();
-            let _ = tx.send(Action::NetworkEditResult(result));
+            deliveries.send(Action::NetworkEditResult(result));
             if saved {
                 let _ = tx.send(Action::Notify(Notification::success(done)));
             }
@@ -196,13 +234,11 @@ impl App {
             self.report_gone("That network");
             return;
         }
-        if self.pending_confirm.is_some() {
-            return;
-        }
         let name = self.shown_name(&self.network_name(id));
         let checking = self.begin_progress(&format!("Checking what uses {name}\u{2026}"));
         let id = id.clone();
         let tx = self.action_tx.clone();
+        let deliveries = self.deliveries();
         tokio::spawn(async move {
             // The controller refuses to delete a network that is in use
             // unless told to. Yes to a question that listed the uses is
@@ -234,7 +270,7 @@ impl App {
             let confirm =
                 ConfirmRequest::new(format!("Delete network {name}?"), delete).detail(detail);
             let _ = tx.send(Action::DismissToast(checking));
-            let _ = tx.send(Action::NetworkDeleteChecked {
+            deliveries.send(Action::NetworkDeleteChecked {
                 id,
                 name,
                 confirm: Box::new(confirm),
