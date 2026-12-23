@@ -418,6 +418,22 @@ fn top_clients_keep_a_gap_before_their_bars_and_rank_only_measured_ones() {
 }
 
 #[test]
+fn top_clients_rank_as_many_as_the_panel_has_rows_for() {
+    let mut screen = connected();
+    let clients = (0..30).map(|index| {
+        let mac = format!("00:00:00:00:20:{index:02}");
+        client(&format!("host-{index:02}"), &mac, 9_000_000 - index * 1_000)
+    });
+    screen
+        .update(&Action::ClientsUpdated(Arc::new(clients.collect())))
+        .expect("clients");
+
+    let text = draw(&screen, 185, 50);
+    let ranked = text.matches("host-").count();
+    assert!(ranked > 12, "only {ranked} ranked:\n{text}");
+}
+
+#[test]
 fn a_short_terminal_still_shows_the_isp_and_every_subsystem() {
     let mut screen = connected();
     screen
