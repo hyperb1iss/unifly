@@ -30,8 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `events list` and `alarms list` accept `--all`. `vpn servers` and
   `vpn tunnels` accept `list`, like the other groups.
 - The demo fleet previews `firewall policies create --dry-run`, so a policy
-  can be tried without a controller. It also has DNS records, VPNs and vouchers
-  to look at in the TUI.
+  can be tried without a controller. It also has DNS records and vouchers for
+  `dns` and `hotspot` to read, and VPNs to look at in the TUI.
 - A note on stderr when `UNIFI_DEMO_FLEET` turns the demo fleet on, so its data
   is not mistaken for your network.
 - `/unifly:unifly-diagnose` in the Claude Code plugin traces why a client or
@@ -92,7 +92,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   update meant for another kind of VPN is refused.
 - `firewall policies reorder` and `create --after-system` fail when the
   controller answers with an order other than the one asked for.
-- `dns list` and `dns get` show whether a record is enabled.
+- `dns list` and `dns get` show whether a record is enabled, and write an SRV
+  service as `_ldap._tcp`. The dot was missing.
 - `unifly api` writes exit 0 when the change was made but the answer could not
   be printed.
 - `dpi status` honors `-o`, and port writes accept `passive24v`, the name port

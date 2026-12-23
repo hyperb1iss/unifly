@@ -785,6 +785,7 @@ The [environment variable table](@/guide/configuration.md#environment-variables)
 | Networks      | `networks list`, `networks get`                                                                                                                               |
 | WiFi          | `wifi list`, `wifi get`, `wifi neighbors`, `wifi channels`                                                                                                    |
 | Firewall      | `firewall audit`, `firewall policies list/get`, `firewall policies create --dry-run`, `firewall zones list/get/refs`, `nat policies list/get`, `acl list/get` |
+| DNS, hotspot  | `dns list/get`, `hotspot list/get`                                                                                                                            |
 | Events, stats | `events list`, `stats site`, `stats gateway`, `stats dpi`                                                                                                     |
 | Other         | `topology`, `sites list`                                                                                                                                      |
 

@@ -1636,6 +1636,27 @@ fn test_demo_fleet_clients_list_json_holds_the_whole_fleet() {
 }
 
 #[test]
+fn test_demo_fleet_dns_and_vouchers_answer_offline() {
+    let records = demo_json(&["dns", "list"]);
+    let off = records
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|record| record["enabled"] == false)
+        .expect("a disabled record");
+    let name = off["domain"].as_str().unwrap();
+    unifly_cmd()
+        .args(["--demo-fleet", "dns", "get", name])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Enabled: no"));
+
+    let vouchers = demo_json(&["hotspot", "list"]);
+    let id = vouchers[0]["id"].as_str().unwrap();
+    assert_eq!(demo_json(&["hotspot", "get", id])["id"], id);
+}
+
+#[test]
 fn test_demo_fleet_networks_and_stats_answer_offline() {
     let networks = demo_json(&["networks", "list"]);
     let names: Vec<&str> = networks
