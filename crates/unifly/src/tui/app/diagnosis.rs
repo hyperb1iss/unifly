@@ -22,6 +22,7 @@ use super::App;
 use super::navigation::is_ctrl;
 use crate::cli::diagnosis::{Diagnosis, collect};
 use crate::tui::action::{Action, Notification};
+use crate::tui::copy::Copyable;
 use crate::tui::theme;
 use crate::tui::widgets::click::Hint;
 use crate::tui::widgets::detail_grid::render_empty;
@@ -45,7 +46,7 @@ pub(super) const HELP: &[(&str, &str)] = &[
     ("^d/^u", "Half a page down, up"),
     ("g/G", "Top, bottom"),
     ("^r", "Read it again"),
-    ("Esc  D  q", "Back to the clients"),
+    ("Esc  D  q", "Back"),
     ("^c", "Quit"),
 ];
 
@@ -126,6 +127,9 @@ impl App {
             panel.half_page(is_ctrl(key, 'd'));
             return None;
         }
+        if is_ctrl(key, 'k') {
+            return Some(Action::TogglePalette);
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('q' | 'D') => self.diagnosis = None,
             KeyCode::Down | KeyCode::Char('j') => panel.scroll(1),
@@ -143,6 +147,12 @@ impl App {
 }
 
 impl Panel {
+    /// What `y` copies: the client the view is about, which need not be
+    /// the row selected behind it.
+    pub(super) fn copyable(&self) -> Vec<Copyable> {
+        vec![Copyable::new("MAC", self.shown.to_string())]
+    }
+
     pub(super) fn scroll(&mut self, rows: isize) {
         self.scroll = self.scroll.saturating_add_signed(rows);
     }
@@ -158,7 +168,7 @@ impl Panel {
 
     /// What the status bar offers for the open view.
     pub(super) fn hints() -> Vec<(u8, Hint)> {
-        vec![(0, Hint::button("Esc", "back to clients", KeyCode::Esc))]
+        vec![(0, Hint::button("Esc", "back", KeyCode::Esc))]
     }
 
     pub(super) fn render(&mut self, frame: &mut Frame, area: Rect) {

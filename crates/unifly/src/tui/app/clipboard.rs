@@ -8,6 +8,9 @@ impl App {
     /// What the active screen's selection offers to copy, the most useful
     /// first. A redacting session offers only what its screens draw.
     pub(super) fn copyable(&self) -> Vec<Copyable> {
+        if let Some(panel) = &self.diagnosis {
+            return panel.copyable();
+        }
         let mut offered = self
             .screens
             .get(&self.active_screen)

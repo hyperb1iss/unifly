@@ -1,3 +1,4 @@
+use crossterm::event::KeyModifiers;
 use jiff::{SignedDuration, Timestamp, tz};
 use ratatui::text::Line;
 use unifly_api::{Controller, DemoFleetOptions};
@@ -259,7 +260,9 @@ async fn the_view_reads_in_words_and_keeps_the_app_around_it() {
             "ap-beacon via sw-core",
             "from ap-lounge to ap-gallery",
             "Not known",
-            "Esc back to clients",
+            "Esc back",
+            "y copy",
+            "^k jump",
             "connected",
         ] {
             assert!(text.contains(needle), "no {needle} at {width}: {text}");
@@ -268,6 +271,30 @@ async fn the_view_reads_in_words_and_keeps_the_app_around_it() {
             assert!(!text.contains(raw), "{raw} at {width}: {text}");
         }
     }
+    controller.disconnect().await;
+}
+
+#[tokio::test]
+async fn copying_takes_the_client_in_view_and_the_palette_opens_over_it() {
+    let controller = demo().await;
+    let mut app = open(&controller).await;
+    let press = |app: &mut App, key: KeyEvent| {
+        if let Some(action) = app.handle_key_event(key).expect("key") {
+            app.process_action(&action).expect("action");
+        }
+    };
+
+    press(&mut app, KeyCode::Char('y').into());
+    assert_eq!(app.clipboard.take().as_deref(), Some(MAC));
+
+    press(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL),
+    );
+    assert!(draw(&mut app, 120, 30).contains("Jump to"));
+    press(&mut app, KeyCode::Esc.into());
+    assert!(app.palette.is_none());
+    assert!(app.diagnosis.is_some(), "Esc closes one thing at a time");
     controller.disconnect().await;
 }
 
