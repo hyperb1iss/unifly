@@ -654,7 +654,7 @@ fn the_whole_detail_fits_a_24_row_terminal_and_shows_a_disabled_network() {
     };
     // Three fields to a row: labels and values each start in one column
     // whichever row they are on.
-    assert_eq!(column("Purpose", "Status"), column("Lease", "Lease"));
+    assert_eq!(column("Purpose", "Status"), column("Lease", "DHCP"));
     assert_eq!(column("Purpose", "Purpose"), column("Cellular", "IPv6"));
     assert_eq!(
         column("Purpose", "Corporate"),
@@ -686,16 +686,32 @@ fn the_screen_draws_no_hint_row_and_the_detail_takes_only_its_rows() {
     for dead in ["navigate", "Esc close", "e edit", "D delete"] {
         assert!(!text.contains(dead), "{dead} is drawn:\n{text}");
     }
-    // The panel is its border and one row per line of fields, and its
-    // last row is the last row inside the screen's border.
+    // The panel is its border and one row per line of fields, right under
+    // the last network.
     let top = rows
         .iter()
         .position(|row| row.contains("\u{256d} Primary LAN "))
         .expect("the panel is drawn");
     assert!(rows[top + 1].contains("Status"), "{}", rows[top + 1]);
-    assert!(rows[38].starts_with("\u{2502}\u{2570}"), "{}", rows[38]);
-    assert!(rows[37].contains("Addresses"), "{}", rows[37]);
-    assert!(top >= 27, "the panel takes {} rows:\n{text}", 39 - top);
+    assert!(rows[top - 1].contains("Studio"), "{}", rows[top - 1]);
+    let bottom = rows
+        .iter()
+        .position(|row| row.starts_with("\u{2502}\u{2570}"))
+        .expect("the panel ends");
+    assert!(
+        rows[bottom - 1].contains("Addresses"),
+        "{}",
+        rows[bottom - 1]
+    );
+    assert!(bottom - top <= 12, "the panel is too tall:\n{text}");
+
+    // A wide terminal has room for it beside the list.
+    let wide = draw(&screen, 160, 40);
+    let title = wide
+        .iter()
+        .find(|row| row.contains("\u{256d} Primary LAN "))
+        .expect("the panel is drawn");
+    assert!(title.contains("Name") && title.contains("VLAN"), "{title}");
 }
 
 #[test]

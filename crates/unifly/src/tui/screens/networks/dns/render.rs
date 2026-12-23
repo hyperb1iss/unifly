@@ -4,77 +4,19 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::Line;
-use ratatui::widgets::{Cell, Row, Table};
 
 use unifly_api::Client;
 use unifly_api::model::{DnsPolicy, DnsPolicyType};
 
 use crate::tui::screens::networks::NetworksScreen;
 use crate::tui::screens::networks::list::Cursor;
+use crate::tui::screens::networks::render::{name_cell, stepped_back};
 use crate::tui::screens::networks::state::format_lease_time;
-use crate::tui::table::{Column, header_row, plan_columns};
+use crate::tui::table::{Sheet, known};
 use crate::tui::theme;
 use crate::tui::widgets::detail_grid::{DetailGrid, NONE};
 
 use super::{answer, owner_name};
-
-struct RecordCells {
-    name: String,
-    kind: String,
-    answer: String,
-    ttl: String,
-    enabled: bool,
-}
-
-impl RecordCells {
-    fn new(record: &DnsPolicy) -> Self {
-        Self {
-            name: owner_name(record),
-            kind: record.policy_type.to_string(),
-            answer: answer(record),
-            ttl: record
-                .ttl_seconds
-                .map_or_else(|| NONE.into(), |ttl| format_lease_time(ttl.into())),
-            enabled: record.enabled,
-        }
-    }
-
-    fn row(self, is_selected: bool) -> Row<'static> {
-        let prefix = if is_selected { "\u{25B8}" } else { " " };
-        // A record that is switched off answers nothing, so its row steps
-        // back.
-        let color = |color| {
-            Style::default().fg(if self.enabled {
-                color
-            } else {
-                theme::text_muted()
-            })
-        };
-        let name_style = if is_selected {
-            theme::row_name(true)
-        } else {
-            color(theme::accent_secondary())
-        };
-        let (glyph, glyph_color) = if self.enabled {
-            ("\u{2713}", theme::success())
-        } else {
-            ("\u{2717}", theme::border_unfocused())
-        };
-        let row_style = if is_selected {
-            theme::table_selected()
-        } else {
-            color(theme::text_secondary())
-        };
-        Row::new(vec![
-            Cell::from(format!("{prefix}{}", self.name)).style(name_style),
-            Cell::from(self.kind),
-            Cell::from(self.answer).style(color(theme::accent_tertiary())),
-            Cell::from(Line::from(self.ttl).right_aligned()),
-            Cell::from(glyph).style(Style::default().fg(glyph_color)),
-        ])
-        .style(row_style)
-    }
-}
 
 impl NetworksScreen {
     pub(in crate::tui::screens::networks) fn render_dns_table(
@@ -82,41 +24,44 @@ impl NetworksScreen {
         frame: &mut Frame,
         area: Rect,
     ) {
+        let rows = self.dns.rows();
         let selected = self.dns.selected_index();
-        let cells: Vec<RecordCells> = self
-            .dns
-            .rows()
-            .iter()
-            .map(|record| RecordCells::new(record))
-            .collect();
-        let columns = [
-            Column::fit("Name", cells.iter().map(|c| &c.name), 48)
-                .pad(1)
-                .shrink_to(20),
-            Column::fit("Type", cells.iter().map(|c| &c.kind), 7),
-            Column::fit("Answers with", cells.iter().map(|c| &c.answer), 72).shrink_to(16),
-            Column::fit("TTL", cells.iter().map(|c| &c.ttl), 7),
-            Column::fixed(2),
-        ];
-        let header = header_row([
-            Line::from(" Name"),
-            Line::from("Type"),
-            Line::from("Answers with"),
-            Line::from("TTL").right_aligned(),
-            Line::from("On"),
-        ]);
-        let len = cells.len();
-        let rows: Vec<Row> = cells
-            .into_iter()
-            .enumerate()
-            .map(|(index, cells)| cells.row(index == selected))
-            .collect();
-        let table = Table::new(rows, plan_columns(&columns, area.width)).header(header);
-        let state = self
-            .dns
-            .scroll
-            .render(frame, table, area, self.dns.state(), len);
-        self.hits.borrow_mut().push_table_rows(area, &state, len);
+        // A record that is switched off answers nothing, so its row steps
+        // back.
+        let cell = |index: usize, line: Line<'static>| stepped_back(rows[index].enabled, line);
+
+        let mut sheet = Sheet::new(rows.len(), Some(selected));
+        sheet
+            .column(" Name", |index| {
+                let record = &rows[index];
+                name_cell(index == selected, record.enabled, owner_name(record))
+            })
+            .max(49)
+            .shrink_to(21);
+        sheet.column("Type", |index| {
+            cell(index, rows[index].policy_type.to_string().into())
+        });
+        sheet
+            .column("Answers with", |index| {
+                let answer = Line::styled(answer(&rows[index]), theme::accent_tertiary());
+                cell(index, answer)
+            })
+            .max(72)
+            .shrink_to(16);
+        sheet
+            .column("TTL", |index| {
+                let ttl = rows[index].ttl_seconds;
+                cell(index, known(ttl.map(|ttl| format_lease_time(ttl.into()))))
+            })
+            .number();
+        sheet.column("On", |index| {
+            if rows[index].enabled {
+                Line::styled("\u{2713}", theme::success())
+            } else {
+                Line::styled("\u{2717}", theme::border_unfocused())
+            }
+        });
+        self.draw_sheet(frame, area, &self.dns, sheet);
     }
 
     /// Everything known about a record, and which host has the address it

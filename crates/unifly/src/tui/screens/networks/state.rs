@@ -8,6 +8,7 @@ use super::NetworksScreen;
 use super::edit::FormError;
 use super::form::OpenForm;
 use super::list::{Cursor, List, Listed};
+use super::usage;
 use super::vpn::VpnTab;
 use crate::cli::commands::util::order;
 use crate::tui::action::{Action, NetworksSubTab, ServiceWrite};
@@ -53,6 +54,7 @@ impl NetworksScreen {
             zones: Arc::default(),
             clients: Arc::default(),
             devices: Arc::default(),
+            usage: None,
             form: None,
             hits: RefCell::default(),
             action_tx: None,
@@ -86,12 +88,18 @@ impl NetworksScreen {
 
     pub(super) fn apply_action(&mut self, action: &Action) {
         match action {
-            Action::NetworksUpdated(networks) => self.networks.replace(order::networks(networks)),
+            Action::NetworksUpdated(networks) => {
+                self.networks.replace(order::networks(networks));
+                if self.usage.is_some() {
+                    self.measure_usage();
+                }
+            }
             Action::DnsPoliciesUpdated(records) => self.dns.replace(order::dns_policies(records)),
             Action::FirewallZonesUpdated(zones) => self.zones = Arc::clone(zones),
             Action::ClientsUpdated(clients) => {
                 self.clients = Arc::clone(clients);
                 self.vpn.rebuild(&self.clients);
+                self.measure_usage();
             }
             Action::HealthUpdated(health) => {
                 self.vpn.follow_health(health, &self.clients);
@@ -148,6 +156,10 @@ impl NetworksScreen {
             Action::ServiceCreated(result) => self.settle_create(result),
             _ => {}
         }
+    }
+
+    fn measure_usage(&mut self) {
+        self.usage = Some(usage::measure(self.networks.all(), &self.clients));
     }
 
     /// A create form's request is back: the form closes over the new

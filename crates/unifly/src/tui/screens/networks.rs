@@ -10,9 +10,11 @@ mod list;
 mod render;
 mod state;
 mod subnet;
+mod usage;
 mod vpn;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use color_eyre::eyre::Result;
@@ -22,7 +24,7 @@ use ratatui::layout::Rect;
 use tokio::sync::mpsc::UnboundedSender;
 
 use unifly_api::model::{DnsPolicy, FirewallZone};
-use unifly_api::{Client, Device, Network};
+use unifly_api::{Client, Device, EntityId, Network};
 
 use crate::tui::action::{Access, Action, NetworksSubTab};
 use crate::tui::component::{Component, LIST_HELP};
@@ -31,6 +33,7 @@ use crate::tui::widgets::click::{Click, Hint, HitMap};
 
 use self::form::OpenForm;
 use self::list::List;
+use self::usage::Usage;
 use self::vpn::VpnTab;
 
 pub(crate) use self::dns::owner_name as dns_record_name;
@@ -48,6 +51,8 @@ pub struct NetworksScreen {
     /// Clients and devices, for what is at an address.
     clients: Arc<Vec<Arc<Client>>>,
     devices: Arc<Vec<Arc<Device>>>,
+    /// How much each network is used. Unknown until the clients arrive.
+    usage: Option<HashMap<EntityId, Usage>>,
     form: Option<OpenForm>,
     /// What the last frame drew where, for clicks.
     hits: RefCell<HitMap<Click>>,

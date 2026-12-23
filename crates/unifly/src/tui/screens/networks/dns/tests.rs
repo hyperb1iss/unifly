@@ -101,10 +101,9 @@ fn records_show_what_they_answer_with_and_a_disabled_one_is_marked() {
             .unwrap_or_else(|| panic!("no {label} row:\n{text}"))
             .to_owned()
     };
-    assert!(
-        row("nas.").contains("10.40.20.5") && row("nas.").contains("5m \u{2713}"),
-        "{text}"
-    );
+    for shown in ["10.40.20.5", "5m", "\u{2713}"] {
+        assert!(row("nas.").contains(shown), "{shown}: {text}");
+    }
     assert!(row("old.").contains('\u{2717}'), "{text}");
     // The name a client looks up, and the host and port it gets.
     assert!(

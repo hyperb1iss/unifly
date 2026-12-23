@@ -12,15 +12,11 @@ use ratatui::widgets::{Block, BorderType, Borders};
 use super::NetworksScreen;
 use super::list::{Cursor, List, Listed};
 use crate::tui::action::NetworksSubTab;
-use crate::tui::table::{Sheet, marker};
+use crate::tui::table::{Sheet, marker, place_detail};
 use crate::tui::theme;
 use crate::tui::widgets::click::{Click, ClickLine, Hint};
-use crate::tui::widgets::detail_grid::{render_empty, render_panel, split_detail};
+use crate::tui::widgets::detail_grid::{render_empty, render_panel};
 use crate::tui::widgets::{sub_tabs, toolbar};
-
-/// Rows a table keeps when the detail panel opens: its header and four
-/// entries.
-const MIN_TABLE_ROWS: u16 = 5;
 
 /// A row's first cell: the cursor, then the entry's name.
 pub(super) fn name_cell(is_selected: bool, on: bool, name: impl Into<String>) -> Line<'static> {
@@ -109,10 +105,9 @@ impl NetworksScreen {
         }
     }
 
-    /// The table on show, over the selected entry's detail when it is open.
+    /// The table on show, with the selected entry's detail when it is open.
     fn render_list(&self, frame: &mut Frame, area: Rect) {
-        let width = area.width.saturating_sub(2);
-        let detail = match self.sub_tab {
+        let detail = |width: u16| match self.sub_tab {
             NetworksSubTab::Networks => self
                 .networks
                 .detailed()
@@ -127,17 +122,20 @@ impl NetworksScreen {
                 .detailed()
                 .map(|row| Self::vpn_detail(row, width)),
         };
-        let (table, panel) = match &detail {
-            Some((_, lines)) => split_detail(area, lines.len(), MIN_TABLE_ROWS),
-            None => (area, Rect::default()),
-        };
+        let list = self.active();
+        let rows = u16::try_from(list.len() + 1).unwrap_or(u16::MAX);
+        let place = place_detail(area, rows, |width, _| {
+            let lines = detail(width.saturating_sub(2)).map_or(0, |(_, lines)| lines.len() + 2);
+            u16::try_from(lines).unwrap_or(u16::MAX)
+        });
+        let table = if list.detail_open() { place.list } else { area };
         match self.sub_tab {
             NetworksSubTab::Networks => self.render_network_table(frame, table),
             NetworksSubTab::Dns => self.render_dns_table(frame, table),
             NetworksSubTab::Vpn => self.render_vpn_table(frame, table),
         }
-        if let Some((title, lines)) = detail {
-            render_panel(frame, panel, &title, lines);
+        if let Some((title, lines)) = detail(place.detail.width.saturating_sub(2)) {
+            render_panel(frame, place.detail, &title, lines);
         }
     }
 
