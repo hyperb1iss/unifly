@@ -1,6 +1,7 @@
 pub mod action;
 pub mod app;
 pub mod component;
+pub mod copy;
 pub mod data_bridge;
 mod demo_fleet;
 pub mod effects;

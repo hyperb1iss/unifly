@@ -24,6 +24,7 @@ use unifly_api::model::{AclRule, FirewallPolicy, FirewallZone, NatPolicy};
 
 use crate::tui::action::{Access, Action, FirewallSubTab};
 use crate::tui::component::{Component, LIST_HELP};
+use crate::tui::copy::Copyable;
 use crate::tui::table::TableScroll;
 use crate::tui::widgets::click::{Click, Hint, HitMap};
 
@@ -90,6 +91,24 @@ impl Component for FirewallScreen {
 
     fn hints(&self) -> Vec<(u8, Hint)> {
         self.status_hints()
+    }
+
+    fn copyable(&self) -> Vec<Copyable> {
+        let row = match self.sub_tab {
+            FirewallSubTab::Policies => self
+                .selected_policy()
+                .map(|policy| Copyable::named(policy.name.as_str(), &policy.id)),
+            FirewallSubTab::Zones => self
+                .selected_zone()
+                .map(|zone| Copyable::named(zone.name.as_str(), &zone.id)),
+            FirewallSubTab::AclRules => self
+                .selected_acl_rule()
+                .map(|rule| Copyable::named(rule.name.as_str(), &rule.id)),
+            FirewallSubTab::NatPolicies => self
+                .selected_nat_policy()
+                .map(|rule| Copyable::named(rule.name.as_str(), &rule.id)),
+        };
+        row.unwrap_or_default()
     }
 
     fn help(&self) -> Vec<(&'static str, &'static str)> {

@@ -435,7 +435,7 @@ impl WifiScreen {
         ssids.get(index).copied()
     }
 
-    fn selected_neighbor(&self) -> Option<&RogueAp> {
+    pub(super) fn selected_neighbor(&self) -> Option<&RogueAp> {
         let neighbors = self.visible_neighbors();
         let index = self.neighbor_table_state.selected().unwrap_or(0);
         neighbors.get(index).copied()

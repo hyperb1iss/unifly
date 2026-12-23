@@ -25,6 +25,7 @@ use unifly_api::EntityId;
 
 use crate::tui::action::Action;
 use crate::tui::component::Component;
+use crate::tui::copy::Copyable;
 use crate::tui::screens::link::Link;
 use crate::tui::widgets::click::{Click, Hint, HitMap};
 
@@ -93,6 +94,13 @@ impl Component for TopologyScreen {
 
     fn hints(&self) -> Vec<(u8, Hint)> {
         self.status_hints()
+    }
+
+    fn copyable(&self) -> Vec<Copyable> {
+        self.selected_index()
+            .and_then(|index| self.site.devices.get(index))
+            .map(|device| Copyable::device(device))
+            .unwrap_or_default()
     }
 
     fn help(&self) -> Vec<(&'static str, &'static str)> {

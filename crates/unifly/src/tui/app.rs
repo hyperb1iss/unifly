@@ -1,5 +1,6 @@
 //! Application core — event loop, screen management, action dispatch.
 
+mod clipboard;
 mod commands;
 mod devices_clients;
 mod diagnosis;
@@ -88,6 +89,10 @@ pub struct App {
     recent_jumps: VecDeque<palette::Target>,
     /// The open theme picker.
     theme_picker: Option<ThemePicker>,
+    /// Text on its way to the terminal's clipboard.
+    clipboard: Option<String>,
+    /// The toast that said what was last copied.
+    copy_toast: Option<u64>,
     /// Where a picked theme is saved. `None` in a session that keeps
     /// nothing, such as the demo fleet.
     config_path: Option<PathBuf>,
@@ -200,6 +205,8 @@ impl App {
             inventory: palette::Inventory::default(),
             recent_jumps: VecDeque::new(),
             theme_picker: None,
+            clipboard: None,
+            copy_toast: None,
             config_path: None,
             terminal_size: (0, 0),
             hits: HitMap::default(),
@@ -350,6 +357,9 @@ impl App {
 
             while let Ok(action) = self.action_rx.try_recv() {
                 self.process_action(&action)?;
+                if let Some(text) = self.clipboard.take() {
+                    tui.copy(&text)?;
+                }
 
                 if let Action::Render = action {
                     if let Some(notice) = self.take_update_notice() {

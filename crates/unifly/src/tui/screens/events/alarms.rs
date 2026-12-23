@@ -162,9 +162,12 @@ impl EventsScreen {
     }
 
     /// Ask before archiving the alarm under the cursor.
+    pub(super) fn selected_alarm(&self) -> Option<&Alarm> {
+        self.alarms.active().get(self.alarms.cursor).copied()
+    }
+
     fn archive_selected(&self) -> Option<Action> {
-        let active = self.alarms.active();
-        let alarm = active.get(self.alarms.cursor)?;
+        let alarm = self.selected_alarm()?;
         Some(Action::ShowConfirm(
             ConfirmRequest::new(
                 "Archive this alarm?",

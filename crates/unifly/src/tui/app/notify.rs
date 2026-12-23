@@ -126,6 +126,20 @@ impl Notices {
         });
     }
 
+    /// Show a toast that takes over from toast `id`, when that is still on
+    /// screen, and return the id it is under. For a key whose last answer
+    /// is the only one that counts.
+    pub(super) fn show_over(&mut self, id: Option<u64>, notification: Notification) -> Option<u64> {
+        let message = notification.message.clone();
+        self.toasts
+            .retain(|toast| Some(toast.id) != id || toast.notification.message == message);
+        self.show(notification);
+        self.toasts
+            .iter()
+            .find(|toast| toast.notification.message == message)
+            .map(|toast| toast.id)
+    }
+
     fn push(&mut self, toast: Toast) {
         self.toasts.push_back(toast);
         while self.toasts.len() > MAX_VISIBLE {

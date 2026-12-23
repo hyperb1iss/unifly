@@ -17,6 +17,8 @@ use crossterm::{
 };
 use ratatui::{Terminal, backend::CrosstermBackend};
 
+use crate::tui::copy::clipboard_sequence;
+
 pub type Backend = CrosstermBackend<Stdout>;
 
 /// Terminal wrapper that handles setup, teardown, and panic recovery.
@@ -108,6 +110,17 @@ impl Tui {
             self.terminal.backend_mut().write_all(deletes.as_bytes())?;
         }
 
+        Ok(())
+    }
+
+    /// Put `text` on the terminal's clipboard. This writes through the
+    /// backend and flushes, as a frame does, so call it between two of
+    /// them. The terminal never answers, so a refusal cannot be seen.
+    pub fn copy(&mut self, text: &str) -> Result<()> {
+        let sequence = clipboard_sequence(text, std::env::var_os("TMUX").is_some());
+        let backend = self.terminal.backend_mut();
+        backend.write_all(sequence.as_bytes())?;
+        Write::flush(backend)?;
         Ok(())
     }
 

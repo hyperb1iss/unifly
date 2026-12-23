@@ -21,6 +21,7 @@ use unifly_api::model::FirewallZone;
 
 use crate::tui::action::{Access, Action};
 use crate::tui::component::{Component, LIST_HELP};
+use crate::tui::copy::Copyable;
 use crate::tui::table::TableScroll;
 use crate::tui::widgets::click::{Click, Hint, HitMap};
 
@@ -86,6 +87,17 @@ impl Component for NetworksScreen {
 
     fn hints(&self) -> Vec<(u8, Hint)> {
         self.status_hints()
+    }
+
+    fn copyable(&self) -> Vec<Copyable> {
+        let Some(network) = self.selected_network() else {
+            return Vec::new();
+        };
+        let known_by = network.subnet.as_ref().map_or_else(
+            || Copyable::new("name", network.name.as_str()),
+            |subnet| Copyable::new("subnet", subnet.as_str()),
+        );
+        vec![known_by, Copyable::id(&network.id)]
     }
 
     fn help(&self) -> Vec<(&'static str, &'static str)> {

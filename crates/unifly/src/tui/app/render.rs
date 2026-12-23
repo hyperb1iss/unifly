@@ -156,14 +156,18 @@ impl App {
                 .map(|screen| screen.help())
                 .unwrap_or_default();
             let searches = self.active_screen_searches();
-            let global: Vec<(&'static str, &'static str)> =
+            let owned = |(key, label): (&'static str, &str)| (key, label.to_owned());
+            let global: Vec<(&'static str, String)> =
                 if self.fills_frame() || self.active_screen_captures_input() {
-                    FORM_KEYS.to_vec()
+                    FORM_KEYS.iter().copied().map(owned).collect()
                 } else {
                     GLOBAL_KEYS
                         .iter()
                         .filter(|(key, _)| searches || *key != "/")
-                        .copied()
+                        .filter_map(|row| match *row {
+                            COPY_KEY => self.copy_help(),
+                            row => Some(owned(row)),
+                        })
                         .collect()
                 };
             Self::render_help_overlay(
@@ -374,11 +378,14 @@ impl App {
         // on a terminal wide enough to hold a screen's main actions beside
         // it. The width decides, not what the actions are, so the keys at
         // the right never shift as the selection or the screen changes.
-        let offered = self
+        let mut offered = self
             .screens
             .get(&self.active_screen)
             .map(|screen| screen.hints())
             .unwrap_or_default();
+        if !self.active_screen_captures_input() && !self.copyable().is_empty() {
+            offered.push((u8::MAX, Hint::action("y", "copy", Action::CopySelection(0))));
+        }
         let donate = self.show_donate && area.width >= DONATE_FROM;
         let (global_x, left_room, hint_room) = place(donate);
         let context = click::fit_hints(offered, hint_room);
@@ -527,7 +534,7 @@ impl App {
         area: Rect,
         screen: ScreenId,
         screen_keys: &[(&'static str, &'static str)],
-        global: &[(&'static str, &'static str)],
+        global: &[(&'static str, String)],
         hits: &mut HitMap<Click>,
     ) {
         let help_width = 78u16.min(area.width.saturating_sub(2));
@@ -793,14 +800,20 @@ fn close_button(text: &'static str) -> ClickLine<'static, Click> {
     close
 }
 
-/// Keys that work on every screen.
+/// The row that says what the selection has to copy.
+const COPY_KEY: (&str, &str) = ("y  Y", "Copy the selection");
+
+/// Keys that work on every screen. A row that has nothing to work on is
+/// left out: search where nothing filters, copying where nothing is
+/// selected.
 const GLOBAL_KEYS: &[(&str, &str)] = &[
     ("1-9", "Jump to screen"),
     ("Tab", "Next screen"),
     ("Shift+Tab", "Previous screen"),
     ("Esc", "Close, unfilter, or back"),
     ("^k", "Jump to anything"),
-    ("/", "Search the list"),
+    ("/", "Search this screen"),
+    COPY_KEY,
     ("^r", "Refresh now, or retry"),
     ("n", "Notifications"),
     (",", "Settings"),
@@ -847,7 +860,7 @@ const HELP_KEY_WIDTH: usize = 14;
 /// row under itself, so none is cut.
 fn help_column(
     heading: &str,
-    keys: &[(&'static str, &'static str)],
+    keys: &[(&'static str, impl AsRef<str>)],
     width: usize,
 ) -> Vec<Line<'static>> {
     let mut lines = vec![Line::from(Span::styled(
@@ -868,7 +881,7 @@ fn help_column(
             )));
             key_cell = Some(" ".repeat(HELP_KEY_WIDTH));
         }
-        for part in wrap(label, room) {
+        for part in wrap(label.as_ref(), room) {
             let lead = key_cell
                 .take()
                 .unwrap_or_else(|| " ".repeat(HELP_KEY_WIDTH));

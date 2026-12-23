@@ -370,6 +370,8 @@ impl App {
             KeyCode::Char('n') => Some(Action::ToggleNotices),
             KeyCode::Char('/') => Some(Action::OpenSearch),
             KeyCode::Char(',') => Some(Action::OpenSettings),
+            KeyCode::Char('y') => Some(Action::CopySelection(0)),
+            KeyCode::Char('Y') => Some(Action::CopySelection(1)),
             KeyCode::Char(c @ '1'..='9') => {
                 #[allow(clippy::cast_possible_truncation, clippy::as_conversions)]
                 let n = c.to_digit(10).unwrap_or(0) as u8;
@@ -897,11 +899,11 @@ mod tests {
         let mut app = dashboard_app();
         app.help_visible = true;
         let text = render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
-        assert!(!text.contains("Search the list"), "{text}");
+        assert!(!text.contains("Search this screen"), "{text}");
 
         app.active_screen = ScreenId::Devices;
         let text = render_lines(80, 24, |frame, _| app.render(frame)).join("\n");
-        assert!(text.contains("Search the list"), "{text}");
+        assert!(text.contains("Search this screen"), "{text}");
 
         // A description longer than its column continues on the next row.
         let lines = super::super::render::help_column_text(

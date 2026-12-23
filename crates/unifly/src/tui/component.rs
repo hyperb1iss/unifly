@@ -6,6 +6,7 @@ use ratatui::{Frame, layout::Rect};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::tui::action::Action;
+use crate::tui::copy::Copyable;
 use crate::tui::widgets::click::Hint;
 
 /// The keys every list in the app takes, for a screen's [`Component::help`].
@@ -73,6 +74,12 @@ pub trait Component: Send {
     /// in [`Component::help`]. Each hint carries a rank, and the highest
     /// ranks are dropped first on a narrow terminal.
     fn hints(&self) -> Vec<(u8, Hint)> {
+        Vec::new()
+    }
+
+    /// What `y` (the first) and `Y` (the second) copy from the selected
+    /// row, or nothing where no row is selected. Never a secret.
+    fn copyable(&self) -> Vec<Copyable> {
         Vec::new()
     }
 

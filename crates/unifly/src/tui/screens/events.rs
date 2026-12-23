@@ -26,6 +26,7 @@ use unifly_api::{Client, Device};
 
 use crate::tui::action::{Access, Action};
 use crate::tui::component::Component;
+use crate::tui::copy::Copyable;
 use crate::tui::screens::link::Link;
 use crate::tui::widgets::click::{Click, Hint, HitMap};
 
@@ -179,6 +180,26 @@ impl Component for EventsScreen {
         } else {
             self.feed_hints()
         }
+    }
+
+    fn copyable(&self) -> Vec<Copyable> {
+        let (message, mac) = match self.view {
+            View::Alarms => match self.selected_alarm() {
+                Some(alarm) => (&alarm.message, alarm.device_mac.as_ref()),
+                None => return Vec::new(),
+            },
+            View::Feed => match self.selected() {
+                Some(event) => (
+                    &event.message,
+                    event.client_mac.as_ref().or(event.device_mac.as_ref()),
+                ),
+                None => return Vec::new(),
+            },
+        };
+        let mac = mac.map(|mac| Copyable::new("MAC", mac.to_string()));
+        std::iter::once(Copyable::new("message", message.as_str()))
+            .chain(mac)
+            .collect()
     }
 
     fn help(&self) -> Vec<(&'static str, &'static str)> {

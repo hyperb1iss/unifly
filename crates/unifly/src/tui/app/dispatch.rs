@@ -63,6 +63,7 @@ impl App {
             Action::ShowClient(_) => self.show_entity(ScreenId::Clients, action)?,
             Action::DiagnoseClient(mac) => self.diagnose_client(mac),
             Action::TogglePalette => self.toggle_palette(),
+            Action::CopySelection(index) => self.copy_selection(*index),
             Action::OpenThemePicker => self.open_theme_picker(),
             Action::ToggleHelp => {
                 self.help_visible = !self.help_visible;

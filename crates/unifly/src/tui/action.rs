@@ -456,6 +456,9 @@ pub enum Action {
     /// Show the alarms on the Events screen.
     ShowAlarms,
 
+    /// Copy what the selection offers: its first value, or the one after.
+    CopySelection(usize),
+
     // ── Data Events (from unifly-core streams) ─────────────────────
     DevicesUpdated(Arc<Vec<Arc<Device>>>),
     ClientsUpdated(Arc<Vec<Arc<Client>>>),

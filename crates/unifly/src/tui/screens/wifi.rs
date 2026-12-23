@@ -30,6 +30,7 @@ use unifly_api::{Client, Device, EntityId, MacAddress};
 
 use crate::tui::action::{Access, Action, WifiBand, WifiSortField, WifiSubTab};
 use crate::tui::component::Component;
+use crate::tui::copy::Copyable;
 use crate::tui::table::TableScroll;
 use crate::tui::widgets::click::{Click, Hint, HitMap};
 
@@ -191,6 +192,10 @@ impl Component for WifiScreen {
 
     fn search_query(&self) -> Option<&str> {
         self.active_query()
+    }
+
+    fn copyable(&self) -> Vec<Copyable> {
+        self.copyable_row()
     }
 
     fn help(&self) -> Vec<(&'static str, &'static str)> {

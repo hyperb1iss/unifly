@@ -21,6 +21,7 @@ use unifly_api::{Client, EntityId};
 
 use crate::tui::action::{Access, Action, ClientTypeFilter};
 use crate::tui::component::{Component, LIST_HELP};
+use crate::tui::copy::Copyable;
 use crate::tui::table::TableScroll;
 use crate::tui::widgets::click::{Click, Hint, HitMap};
 
@@ -88,6 +89,12 @@ impl Component for ClientsScreen {
 
     fn hints(&self) -> Vec<(u8, Hint)> {
         self.status_hints()
+    }
+
+    fn copyable(&self) -> Vec<Copyable> {
+        self.action_client()
+            .map(|client| Copyable::client(client))
+            .unwrap_or_default()
     }
 
     fn help(&self) -> Vec<(&'static str, &'static str)> {
