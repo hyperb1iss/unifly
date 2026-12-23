@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, mpsc};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use image::DynamicImage;
 use ratatui::buffer::Buffer;
@@ -24,7 +24,6 @@ const CHART_CACHE_CAPACITY: usize = 48;
 /// ones, so toggling a view back renders without a re-encode.
 const CHART_IMAGES_PER_SLOT: usize = 4;
 const CHART_QUEUE_CAPACITY: usize = 8;
-const CHART_MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 
 static PICKER: OnceLock<RwLock<Option<Picker>>> = OnceLock::new();
 static CHARTS: OnceLock<ChartManager> = OnceLock::new();
@@ -99,7 +98,8 @@ struct ChartCache {
     pending: HashSet<ChartImageKey>,
     failed: HashSet<ChartImageKey>,
     order: VecDeque<ChartImageKey>,
-    last_queued_by_slot: HashMap<ChartSlotKey, Instant>,
+    /// The image each slot asked for last.
+    queued_by_slot: HashMap<ChartSlotKey, ChartImageKey>,
     /// Images dropped from the cache whose terminal copies await deletion.
     retired: Vec<KittyImage>,
     /// Transmit commands for new images, sent ahead of the next frame.
@@ -433,7 +433,7 @@ impl ChartManager {
         let Ok(mut cache) = self.cache.lock() else {
             return false;
         };
-        cache.reserve(slot, key, Instant::now())
+        cache.reserve(slot, key)
     }
 
     fn queue(&self, request: ChartRequest) -> bool {
@@ -490,7 +490,7 @@ impl ChartManager {
 }
 
 impl ChartCache {
-    fn reserve(&mut self, slot: ChartSlotKey, key: ChartImageKey, now: Instant) -> bool {
+    fn reserve(&mut self, slot: ChartSlotKey, key: ChartImageKey) -> bool {
         if self.ready.contains_key(&key)
             || self.pending.contains(&key)
             || self.failed.contains(&key)
@@ -499,17 +499,18 @@ impl ChartCache {
             return false;
         }
 
-        if self.latest_by_slot.contains_key(&slot)
-            && self
-                .last_queued_by_slot
-                .get(&slot)
-                .is_some_and(|last| now.duration_since(*last) < CHART_MIN_REFRESH_INTERVAL)
+        // One image at a time per slot. Its arrival draws a frame, and that
+        // frame asks for the newest one.
+        if self
+            .queued_by_slot
+            .get(&slot)
+            .is_some_and(|queued| self.pending.contains(queued))
         {
             return false;
         }
 
         self.pending.insert(key);
-        self.last_queued_by_slot.insert(slot, now);
+        self.queued_by_slot.insert(slot, key);
         true
     }
 
@@ -566,16 +567,15 @@ impl ChartCache {
 #[cfg(test)]
 mod tests {
     use super::{
-        CHART_CACHE_CAPACITY, CHART_IMAGES_PER_SLOT, CHART_MIN_REFRESH_INTERVAL, ChartCache,
-        ChartImageKey, ChartSlotKey, EncodedChart, KittyImage, delete_commands,
-        picker_protocol_from_graphics, probe_options, protocol_from_picker,
+        CHART_CACHE_CAPACITY, CHART_IMAGES_PER_SLOT, ChartCache, ChartImageKey, ChartSlotKey,
+        EncodedChart, KittyImage, delete_commands, picker_protocol_from_graphics, probe_options,
+        protocol_from_picker,
     };
     use crate::tui::render_caps::GraphicsProtocol;
     use image::DynamicImage;
     use ratatui::layout::Size;
     use ratatui_image::protocol::Protocol;
     use ratatui_image::protocol::kitty::Kitty;
-    use std::time::Instant;
 
     fn kitty_chart(id: u32) -> EncodedChart {
         let kitty = Kitty::new(
@@ -627,19 +627,21 @@ mod tests {
     }
 
     #[test]
-    fn chart_cache_reserve_throttles_stale_slot_refreshes() {
+    fn a_slot_draws_its_newest_data_as_soon_as_the_image_before_is_done() {
         let slot = ChartSlotKey(1);
-        let first_key = ChartImageKey(10);
-        let second_key = ChartImageKey(11);
-        let now = Instant::now();
+        let [hour, day, week] = [10, 11, 12].map(ChartImageKey);
         let mut cache = ChartCache::default();
 
-        assert!(cache.reserve(slot, first_key, now));
-        cache.pending.remove(&first_key);
-        cache.latest_by_slot.insert(slot, first_key);
+        assert!(cache.reserve(slot, hour));
+        assert!(!cache.reserve(slot, day), "one image at a time");
+        assert!(
+            cache.reserve(ChartSlotKey(2), day),
+            "slots do not wait on each other"
+        );
 
-        assert!(!cache.reserve(slot, second_key, now + CHART_MIN_REFRESH_INTERVAL / 2));
-        assert!(cache.reserve(slot, second_key, now + CHART_MIN_REFRESH_INTERVAL));
+        cache.pending.remove(&hour);
+        cache.latest_by_slot.insert(slot, hour);
+        assert!(cache.reserve(slot, week));
     }
 
     #[test]
