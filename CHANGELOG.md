@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-23
+
 ### Added
 
 - **Needs attention** on the TUI dashboard lists what is wrong on the site,
@@ -1746,7 +1748,8 @@ same running notes. Each of those releases has its own notes on the
 - Config file permissions restricted to owner (0600) on Unix
 - Credential storage via OS keyring with plaintext fallback only when keyring is unavailable
 
-[Unreleased]: https://github.com/hyperb1iss/unifly/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/hyperb1iss/unifly/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/hyperb1iss/unifly/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/hyperb1iss/unifly/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/hyperb1iss/unifly/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/hyperb1iss/unifly/compare/v0.14.0...v0.15.0

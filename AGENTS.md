@@ -1158,8 +1158,10 @@ Check them by hand only when bumping the version outside `release.yml`.
 - `docs/config.toml`: Zola site configuration
 - `docs/images/`: committed screenshots. The README's promo video is a GitHub
   `user-attachments` upload (a repo file cannot play inline in a README).
-  The source cuts are attached to the v0.11.0 release only; later releases
-  do not carry them
+  To replace it, attach the new file with `gh pr create --attach`, then copy
+  the `user-attachments` URL from the pull request's body into the README
+  (the command itself prints the pull request's URL). The v0.11.0 release
+  carries the source cuts of the first promo; later releases carry none
 
 The docs site deploys via `.github/workflows/docs.yml`, which triggers
 only on `docs/**` changes (and edits to the workflow itself). Root
