@@ -1,6 +1,6 @@
 //! Toasts and the notification history behind them.
 //!
-//! Toasts stack in the top-right corner, wrap instead of clipping, and
+//! Toasts stack in the bottom-right corner, wrap instead of clipping, and
 //! never replace one another, so an error cannot be wiped by the success
 //! that lands a moment later. A command in flight shows a progress toast
 //! that its result takes over. Everything shown is kept in a short history
@@ -29,9 +29,10 @@ const MAX_VISIBLE: usize = 4;
 const HISTORY: usize = 50;
 /// Text rows one toast may wrap to.
 const MAX_ROWS: u16 = 5;
-/// Rows the stack starts below the top of its area: the screen's border
-/// and its toolbar row.
-const TOAST_TOP: u16 = 2;
+/// Rows at the top of its area the stack never grows into: the screen's
+/// border, its toolbar, its column headings, and the first row, which is
+/// where the selection starts.
+const TOAST_TOP: u16 = 5;
 /// A progress toast nobody finished is dropped after this long.
 const PROGRESS_LIMIT: Duration = Duration::from_secs(90);
 
@@ -292,10 +293,10 @@ impl App {
         }
     }
 
-    /// Draw the toast stack down the top-right corner, newest at the
-    /// bottom, under the screen's toolbar row, whose right end says what
-    /// the view is showing, and clear of the bars below. A tap on a toast
-    /// dismisses it.
+    /// Draw the toast stack up from the bottom-right corner, newest at the
+    /// bottom, clear of the bars below. A screen's toolbar, headings, and
+    /// selection start at the top, so this is the corner that hides the
+    /// least of what a toast is about. A tap on a toast dismisses it.
     pub(super) fn render_toasts(&mut self, frame: &mut Frame, area: Rect) {
         if area.width < 12 || area.height < 4 {
             return;
@@ -303,10 +304,10 @@ impl App {
         let width = area.width.saturating_sub(4).min(64);
         let text_width = width.saturating_sub(6);
         let x = area.right().saturating_sub(width.saturating_add(2));
-        let mut y = area.y.saturating_add(TOAST_TOP);
         let floor = area.bottom().saturating_sub(1);
-
-        let mut room = floor.saturating_sub(y);
+        // A short terminal spares fewer rows, so a toast still fits.
+        let spared = TOAST_TOP.min(area.height / 3);
+        let mut room = floor.saturating_sub(area.y.saturating_add(spared));
         self.offer_release(text_width, room);
         if self.notices.is_empty() {
             return;
@@ -327,6 +328,7 @@ impl App {
             })
             .collect();
         let mut first = wrapped.len();
+        let mut y = floor;
         for lines in wrapped.iter().rev() {
             let height = u16::try_from(lines.len())
                 .unwrap_or(MAX_ROWS)
@@ -335,6 +337,7 @@ impl App {
                 break;
             }
             room -= height;
+            y -= height;
             first -= 1;
         }
 
@@ -575,24 +578,26 @@ mod tests {
         );
     }
 
+    /// A toast says what a key just did to the selected row, so it must
+    /// not hide that row, the toolbar over it, or the bars below.
     #[test]
-    fn toasts_stay_clear_of_the_status_bar() {
+    fn toasts_stay_clear_of_the_bars_and_the_top_of_a_list() {
         let mut app = app();
         app.active_screen = ScreenId::Devices;
-        app.show_notification(Notification::error("something went wrong"));
+        let bare = render_lines(80, 24, |frame, _| app.render(frame));
+        for index in 0..MAX_VISIBLE {
+            app.show_notification(Notification::error(format!(
+                "failure {index}, whose reason is long enough to need a second row here"
+            )));
+        }
         let rows = render_lines(80, 24, |frame, _| app.render(frame));
-        let toast_row = rows
-            .iter()
-            .position(|row| row.contains("something went wrong"))
-            .expect("toast drawn");
-        assert!(
-            toast_row < 6,
-            "toast at row {toast_row}:\n{}",
-            rows.join("\n")
-        );
-        let status = rows.last().expect("status bar drawn");
-        assert!(status.contains("? help"), "{status}");
+        let shown = rows.join("\n");
+        assert!(shown.contains("failure 3"), "{shown}");
+        let top = usize::from(TOAST_TOP);
+        assert_eq!(rows[..top], bare[..top], "{shown}");
+        assert_eq!(rows[21..], bare[21..], "{shown}");
     }
+
     /// The history opens at its newest entry and scrolls to the oldest
     /// when the terminal cannot show it all.
     #[test]
