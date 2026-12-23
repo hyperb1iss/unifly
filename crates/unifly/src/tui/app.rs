@@ -163,6 +163,8 @@ pub struct App {
     policy_move: Arc<std::sync::atomic::AtomicBool>,
     /// In-flight work and caches for the monitoring screens.
     monitor: monitor::MonitorState,
+    /// In-flight work for the Networks screen's service tabs.
+    services: services::ServicesState,
     /// What the WiFi screen's controller work is fenced by.
     wifi: wifi::WifiState,
 }
@@ -242,6 +244,7 @@ impl App {
             needs_redraw: true,
             policy_move: Arc::default(),
             monitor: monitor::MonitorState::default(),
+            services: services::ServicesState::default(),
             wifi: wifi::WifiState::default(),
         }
     }

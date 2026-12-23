@@ -7,6 +7,7 @@ mod dns;
 use std::sync::Arc;
 
 use color_eyre::eyre::Result;
+use tokio::task::AbortHandle;
 use tracing::warn;
 
 use unifly_api::model::Voucher;
@@ -16,6 +17,14 @@ use super::App;
 use super::networks_firewall::accepts_writes;
 use crate::tui::action::{Action, Notification, ServiceWrite};
 use crate::tui::screen::ScreenId;
+
+/// In-flight work for the service tabs.
+#[derive(Default)]
+pub(super) struct ServicesState {
+    /// The VPN read that is running. There is only ever one, so an older
+    /// answer cannot replace a newer one.
+    vpn_read: Option<AbortHandle>,
+}
 
 fn voucher(controller: &Controller, id: &EntityId) -> Option<Arc<Voucher>> {
     controller
@@ -64,11 +73,16 @@ impl App {
             // just went.
             Action::ControllerChanged => {
                 self.notices.abandon_work();
+                self.drop_vpn_read();
                 return Ok(false);
             }
             // The VPNs are not in the store, so a refresh the user asked
-            // for reads them again, and so does a new connection.
+            // for reads them again, and so does a new connection. A read
+            // from before either starts over.
             Action::Refresh | Action::Connected => {
+                if self.drop_vpn_read() {
+                    self.fetch_vpns();
+                }
                 self.forward_to_screen(ScreenId::Networks, action)?;
                 return Ok(false);
             }
@@ -220,16 +234,28 @@ impl App {
         });
     }
 
-    /// Read the site's VPNs for the Networks screen. A failure is drawn in
-    /// the tab, never toasted, since the read repeats on a timer.
-    fn fetch_vpns(&self) {
+    /// Stop the VPN read that is running. Returns whether there was one.
+    fn drop_vpn_read(&mut self) -> bool {
+        let read = self.services.vpn_read.take();
+        let running = read.filter(|read| !read.is_finished());
+        running.inspect(AbortHandle::abort).is_some()
+    }
+
+    /// Read the site's VPNs for the Networks screen, unless a read is
+    /// running already. A failure is drawn in the tab, never toasted, since
+    /// the read repeats on a timer.
+    fn fetch_vpns(&mut self) {
+        let running = self.services.vpn_read.as_ref();
+        if running.is_some_and(|read| !read.is_finished()) {
+            return;
+        }
         let reply = self.reply();
         let Some(controller) = self.controller.clone() else {
             reply(Action::VpnFetched(Err("not connected".into())));
             return;
         };
         let sanitizer = self.sanitizer.clone();
-        tokio::spawn(async move {
+        let read = tokio::spawn(async move {
             let read = controller.vpn_inventory().await;
             let result = match (&read, sanitizer.as_deref()) {
                 (Ok(vpn), Some(sanitizer)) => Ok(Arc::new(sanitizer.sanitize_vpn_inventory(vpn))),
@@ -242,18 +268,19 @@ impl App {
             };
             reply(Action::VpnFetched(result));
         });
+        self.services.vpn_read = Some(read.abort_handle());
     }
 
     /// Dial a VPN client connection again. The controller answers before
-    /// the connection is up, so the toast says it was asked, and the tab
-    /// shows how it goes.
+    /// the connection is up, and answers the same when it does nothing, so
+    /// the toast says only that it was asked. The tab shows how it goes.
     fn restart_vpn(&mut self, id: &EntityId, name: &str) {
         let Some(controller) = self.controller.clone() else {
             self.show_notification(Notification::error("Not connected"));
             return;
         };
         let command = Command::RestartVpnClientConnection { id: id.clone() };
-        let done = format!("{name} is reconnecting");
+        let done = format!("Restart requested for {name}");
         let reply = self.reply();
         self.spawn_op(&format!("Restarting {name}\u{2026}"), async move {
             if let Err(error) = controller.execute(command).await {
@@ -261,7 +288,7 @@ impl App {
                 return Notification::error(error.to_string());
             }
             reply(Action::RequestVpn);
-            Notification::success(done)
+            Notification::info(done)
         });
     }
 

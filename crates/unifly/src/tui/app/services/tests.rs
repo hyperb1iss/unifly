@@ -377,23 +377,55 @@ async fn a_vpn_connection_restarts_and_the_tab_follows_it() {
     assert!(
         app.notices
             .messages()
-            .contains(&"Location truck is reconnecting"),
+            .contains(&"Restart requested for Location truck"),
         "{:?}",
         app.notices.messages()
     );
 }
 
-/// A read that was asked of the controller just left must not fill the tab
-/// of the one that replaced it.
+/// The VPN reads that have answered once nothing is left running.
+async fn vpn_answers(app: &mut App) -> usize {
+    let mut answers = 0;
+    while let Ok(Some(action)) =
+        tokio::time::timeout(Duration::from_millis(200), app.action_rx.recv()).await
+    {
+        app.process_action(&action).expect("action");
+        answers += usize::from(matches!(answer(action), Action::VpnFetched(_)));
+    }
+    answers
+}
+
+/// The palette reads the VPNs when it opens and the tab does on its next
+/// tick. Two reads at once could answer in the wrong order, and the older
+/// would stay on screen.
 #[tokio::test]
-async fn a_vpn_read_from_before_a_controller_change_is_dropped() {
+async fn one_vpn_read_runs_at_a_time_and_a_new_controller_starts_its_own() {
     let mut app = App::new(Some(demo().await), None, false, true);
     open(&mut app, NetworksSubTab::Vpn);
-    app.process_action(&Action::RequestVpn).expect("request");
-    app.process_action(&Action::ControllerChanged)
-        .expect("change");
-    let text = read_vpns(&mut app).await;
-    assert!(!text.contains("Crew VPN"), "{text}");
+    let ask = |app: &mut App, action: Action| app.process_action(&action).expect("request");
+    ask(&mut app, Action::RequestVpn);
+    ask(&mut app, Action::RequestVpn);
+    assert_eq!(vpn_answers(&mut app).await, 1);
+    ask(&mut app, Action::RequestVpn);
+    assert_eq!(vpn_answers(&mut app).await, 1, "the first has ended");
+
+    // A read that was stuck on a lost link does not hold up the one after
+    // the link is back.
+    ask(&mut app, Action::RequestVpn);
+    ask(&mut app, Action::Connected);
+    assert_eq!(vpn_answers(&mut app).await, 1);
+
+    // What the controller just left still has to say is dropped, and does
+    // not keep the next one from being asked.
+    ask(&mut app, Action::RequestVpn);
+    ask(&mut app, Action::ControllerChanged);
+    assert_eq!(vpn_answers(&mut app).await, 0);
+    assert!(!drawn(&app).contains("Crew VPN"), "{}", drawn(&app));
+    ask(&mut app, Action::RequestVpn);
+    ask(&mut app, Action::ControllerChanged);
+    ask(&mut app, Action::RequestVpn);
+    assert_eq!(vpn_answers(&mut app).await, 1);
+    assert!(drawn(&app).contains("Crew VPN"), "{}", drawn(&app));
 }
 
 #[tokio::test]
