@@ -214,7 +214,7 @@ impl App {
         self.spawn_op(&notice.pending, async move {
             if let Err(error) = controller.execute(command).await {
                 tracing::warn!(%error, "archiving alarms failed");
-                return Notification::error(format!("{error}"));
+                return Notification::failure(error);
             }
             let read = read_alarms(&controller, sanitizer.as_deref()).await;
             let still_active = match (&read, &target) {

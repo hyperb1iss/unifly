@@ -307,11 +307,11 @@ impl App {
 
     pub(super) fn open_confirm(&mut self, request: &ConfirmRequest) {
         let request = ConfirmRequest {
-            prompt: self.shown_text(&request.prompt),
+            prompt: self.shown_message(&request.prompt),
             detail: request
                 .detail
                 .as_deref()
-                .map(|detail| self.shown_text(detail)),
+                .map(|detail| self.shown_message(detail)),
             action: request.action.clone(),
         };
         let named = request.prompt.clone();
@@ -329,7 +329,7 @@ impl App {
 
     pub(super) fn open_prompt(&mut self, request: &PromptRequest) {
         let request = PromptRequest {
-            title: self.shown_text(&request.title),
+            title: self.shown_message(&request.title),
             ..request.clone()
         };
         let named = format!("{}.", request.title);

@@ -59,7 +59,7 @@ impl App {
             };
             if let Err(error) = controller.execute(command).await {
                 warn!(%error, "DNS record switch failed");
-                return Notification::error(error.to_string());
+                return Notification::failure(error);
             }
             if let Err(error) = controller.refresh_dns_policies().await {
                 return unread(&format!("The change to {name} was sent"), &error);
@@ -85,7 +85,7 @@ impl App {
             let command = Command::DeleteDnsPolicy { id: id.clone() };
             if let Err(error) = controller.execute(command).await {
                 warn!(%error, "deleting a DNS record failed");
-                return Notification::error(error.to_string());
+                return Notification::failure(error);
             }
             if let Err(error) = controller.refresh_dns_policies().await {
                 return unread(&format!("Deleting {name} was sent"), &error);

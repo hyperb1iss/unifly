@@ -341,7 +341,7 @@ impl Sanitizer {
 
     /// Replace the WAN addresses and MACs in `text`, as their settings
     /// say.
-    fn redact_addresses(&self, text: &str) -> String {
+    pub(crate) fn redact_addresses(&self, text: &str) -> String {
         // IPv6 first: an IPv4-mapped address must reach its stand-in whole,
         // not with its IPv4 tail already replaced.
         let mut result = if self.redacts_ipv6() {

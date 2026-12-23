@@ -167,10 +167,7 @@ impl Notices {
         let id = self.next_id();
         self.push(Toast {
             id,
-            notification: Notification {
-                message,
-                level: NotificationLevel::Info,
-            },
+            notification: Notification::info(message),
             shown: Instant::now(),
             progress: true,
         });
@@ -253,26 +250,36 @@ impl App {
     /// Show a toast. Every toast passes through here, so its text is
     /// sanitized once for all of them.
     pub(super) fn show_notification(&mut self, notification: Notification) {
-        let Notification { message, level } = notification;
-        let message = self.shown_text(&message);
-        self.notices.show(Notification { message, level });
+        let shown = self.shown_notification(notification);
+        self.notices.show(shown);
     }
 
     /// Start a progress toast and return the id to finish it with.
     pub(super) fn begin_progress(&mut self, message: &str) -> u64 {
-        let message = self.shown_text(message);
+        let message = self.shown_message(message);
         self.notices.begin(message)
     }
 
     pub(super) fn finish_progress(&mut self, id: Option<u64>, notification: &Notification) {
-        let message = self.shown_text(&notification.message);
-        self.notices.finish(
-            id,
-            Notification {
-                message,
-                level: notification.level,
-            },
-        );
+        let shown = self.shown_notification(notification.clone());
+        self.notices.finish(id, shown);
+    }
+
+    /// `notification` as it is drawn, with its cause in the message.
+    fn shown_notification(&self, notification: Notification) -> Notification {
+        let mut message = self.shown_message(&notification.message);
+        let cause = notification.cause.map(|cause| self.shown_text(&cause));
+        if let Some(cause) = cause {
+            if !message.is_empty() {
+                message.push_str(": ");
+            }
+            message.push_str(&cause);
+        }
+        Notification {
+            message,
+            cause: None,
+            level: notification.level,
+        }
     }
 
     pub(super) fn has_sticky_notification(&self) -> bool {

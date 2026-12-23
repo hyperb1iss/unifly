@@ -141,7 +141,7 @@ impl App {
         // stays on screen until dismissed.
         for notice in notices {
             self.action_tx
-                .send(Action::Notify(Notification::warning(notice.clone())))?;
+                .send(Action::Notify(Notification::warning("").because(notice)))?;
         }
         self.action_tx
             .send(Action::Notify(Notification::success(format!(

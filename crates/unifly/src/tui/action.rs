@@ -311,36 +311,50 @@ pub enum NotificationLevel {
 /// A toast notification.
 #[derive(Debug, Clone)]
 pub struct Notification {
+    /// The app's own words. A name in them is as the screens show it.
     pub message: String,
+    /// What the controller or the system said, as it came. It can name
+    /// anything, so a redacting session hides more in it.
+    pub cause: Option<String>,
     pub level: NotificationLevel,
 }
 
 impl Notification {
-    pub fn success(msg: impl Into<String>) -> Self {
+    fn new(message: impl Into<String>, level: NotificationLevel) -> Self {
         Self {
-            message: msg.into(),
-            level: NotificationLevel::Success,
+            message: message.into(),
+            cause: None,
+            level,
         }
+    }
+
+    pub fn success(msg: impl Into<String>) -> Self {
+        Self::new(msg, NotificationLevel::Success)
     }
 
     pub fn error(msg: impl Into<String>) -> Self {
-        Self {
-            message: msg.into(),
-            level: NotificationLevel::Error,
-        }
+        Self::new(msg, NotificationLevel::Error)
     }
 
     pub fn info(msg: impl Into<String>) -> Self {
-        Self {
-            message: msg.into(),
-            level: NotificationLevel::Info,
-        }
+        Self::new(msg, NotificationLevel::Info)
     }
 
     pub fn warning(msg: impl Into<String>) -> Self {
+        Self::new(msg, NotificationLevel::Warning)
+    }
+
+    /// An error with nothing to add to what the controller said.
+    pub fn failure(error: impl std::fmt::Display) -> Self {
+        Self::error("").because(error)
+    }
+
+    /// Add what the controller or the system said, after a colon.
+    #[must_use]
+    pub fn because(self, cause: impl std::fmt::Display) -> Self {
         Self {
-            message: msg.into(),
-            level: NotificationLevel::Warning,
+            cause: Some(cause.to_string()),
+            ..self
         }
     }
 

@@ -101,7 +101,7 @@ mod tests {
             sent.iter().any(|a| matches!(
                 a,
                 Action::Notify(n) if n.level == NotificationLevel::Warning
-                    && n.message.contains("plaintext")
+                    && n.cause.as_ref().is_some_and(|cause| cause.contains("plaintext"))
             )),
             "{sent:?}"
         );

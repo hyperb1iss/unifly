@@ -74,7 +74,7 @@ impl App {
                         }
                         Err(error) => {
                             warn!(%error, "locate failed");
-                            Notification::error(format!("{error}"))
+                            Notification::failure(error)
                         }
                     }
                 });
@@ -270,10 +270,20 @@ impl App {
             .is_some_and(|sanitizer| sanitizer.holds_stand_in(name))
     }
 
-    /// Text as it may be drawn. With a sanitizer on, SSIDs, names, WAN
-    /// addresses, and MACs inside it become the stand-ins the screens use,
-    /// so an error carrying a real identifier cannot leak one onto the
-    /// screen.
+    /// The app's own words as they may be drawn. The names in them are the
+    /// ones the screens show, and looking for names again would take the
+    /// client `Guest` for the SSID `Guest` and call it by that one's
+    /// stand-in. Addresses are replaced wherever they stand.
+    pub(super) fn shown_message(&self, text: &str) -> String {
+        self.sanitizer.as_ref().map_or_else(
+            || text.to_owned(),
+            |sanitizer| sanitizer.redact_addresses(text),
+        )
+    }
+
+    /// Text from outside, such as an error, as it may be drawn. With a
+    /// sanitizer on, SSIDs, names, WAN addresses, and MACs inside it become
+    /// the stand-ins the screens use.
     pub(super) fn shown_text(&self, text: &str) -> String {
         let Some(sanitizer) = &self.sanitizer else {
             return text.to_owned();
@@ -318,7 +328,7 @@ impl App {
                 }
                 Err(error) => {
                     warn!(%error, "command execution failed");
-                    Notification::error(format!("{error}"))
+                    Notification::failure(error)
                 }
             }
         });
@@ -696,11 +706,62 @@ mod tests {
         }
 
         // An error from the controller can carry real identifiers too.
-        app.process_action(&Action::Notify(Notification::error(format!(
+        app.process_action(&Action::Notify(Notification::failure(format!(
             "{device_name} ({device_mac}) did not answer"
         ))))
         .expect("show the error");
         assert_hidden(&mut app, &secrets, "an error toast");
+    }
+
+    /// A name the screens show as it is can be the same word as an SSID or
+    /// hold a redacted one. The question and the toasts call the record what
+    /// its row does, or they would name another one.
+    #[test]
+    fn a_question_and_its_toasts_name_the_record_as_the_screens_do() {
+        use crate::tui::screens::devices::fixtures::client;
+
+        let sanitizer = std::sync::Arc::new(crate::sanitizer::Sanitizer::new(
+            &crate::config::DemoConfig {
+                redact_ssids: true,
+                redact_names: vec!["Alice".into()],
+                keep_names: vec!["Bliss".into()],
+                ..crate::config::DemoConfig::default()
+            },
+        ));
+        assert_eq!(sanitizer.sanitize_ssid("Guest"), "NeonWave");
+        let mut app = App::new(None, Some(sanitizer), false, true);
+        for (n, name) in [(1, "Guest"), (2, "Alice and Bliss")] {
+            let mut held = (*client(n, name, &serde_json::json!({}))).clone();
+            held.blocked = true;
+            let id = held.id.clone();
+            let blocked = std::sync::Arc::new(vec![std::sync::Arc::new(held)]);
+            app.process_action(&Action::BlockedClientsLoaded(blocked))
+                .expect("a blocked client");
+            app.process_action(&Action::RequestUnblockClient(id))
+                .expect("unblock");
+            let ask = app.action_rx.try_recv().expect("a question");
+            app.process_action(&ask).expect("ask");
+            let question = app.asked().expect("it is open").clone();
+            assert_eq!(question.prompt, format!("Unblock {name}?"));
+            app.overlay = None;
+            let Action::Run { notice, .. } = *question.action else {
+                panic!("yes runs the unblock");
+            };
+            app.show_notification(Notification::success(notice.done));
+            let toast = app.notices.latest().expect("a toast").message.clone();
+            assert_eq!(toast, format!("Unblocked {name}"));
+        }
+
+        // What the controller says is no name off a screen, and an address
+        // is hidden whoever says it.
+        app.show_notification(
+            Notification::warning("Guest keeps 8.8.8.8").because("SSID Guest of Alice is full"),
+        );
+        let toast = app.notices.latest().expect("a toast").message.clone();
+        assert_eq!(
+            toast,
+            "Guest keeps 198.51.100.2: SSID NeonWave of Moonbeam is full"
+        );
     }
 
     #[tokio::test]
@@ -762,7 +823,7 @@ mod tests {
         );
         assert_hidden(&mut app, &secrets, "the Events screen");
 
-        app.process_action(&Action::Notify(Notification::error(format!(
+        app.process_action(&Action::Notify(Notification::failure(format!(
             "roamed to {ssid} via {}",
             ap_macs.first().map_or("", String::as_str)
         ))))

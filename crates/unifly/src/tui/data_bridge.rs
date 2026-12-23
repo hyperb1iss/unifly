@@ -157,10 +157,9 @@ pub async fn spawn_data_bridge(
     }));
     // Surface any warnings from connect (e.g. Session auth failure)
     for warning in controller.take_warnings().await {
-        deliveries.send(Action::Notify(crate::tui::action::Notification {
-            message: warning,
-            level: crate::tui::action::NotificationLevel::Warning,
-        }));
+        deliveries.send(Action::Notify(
+            crate::tui::action::Notification::warning("").because(warning),
+        ));
     }
 
     // Subscribe to entity streams

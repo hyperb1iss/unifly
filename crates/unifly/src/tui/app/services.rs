@@ -60,9 +60,7 @@ fn as_asked(request: &CreateVouchersRequest, held: &Voucher) -> bool {
 /// What to say when a write went through and reading its result did not.
 fn unread(what: &str, error: &unifly_api::CoreError) -> Notification {
     warn!(%error, "refresh after a service write failed");
-    Notification::warning(format!(
-        "{what}, but the result could not be read back: {error}"
-    ))
+    Notification::warning(format!("{what}, but the result could not be read back")).because(error)
 }
 
 impl App {
@@ -242,7 +240,7 @@ impl App {
             let command = Command::DeleteVoucher { id: id.clone() };
             if let Err(error) = controller.execute(command).await {
                 warn!(%error, "deleting a voucher failed");
-                return Notification::error(error.to_string());
+                return Notification::failure(error);
             }
             if let Err(error) = controller.refresh_vouchers().await {
                 return unread(&format!("Deleting {name} was sent"), &error);
@@ -307,7 +305,7 @@ impl App {
         self.spawn_op(&format!("Restarting {name}\u{2026}"), async move {
             if let Err(error) = controller.execute(command).await {
                 warn!(%error, "restarting a VPN client connection failed");
-                return Notification::error(error.to_string());
+                return Notification::failure(error);
             }
             deliveries.send(Action::RequestVpn);
             Notification::info(done)

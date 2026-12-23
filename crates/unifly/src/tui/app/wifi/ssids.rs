@@ -24,6 +24,13 @@ impl App {
             .map_or_else(|| wifi.clone(), |sanitizer| sanitizer.sanitize_wifi(wifi))
     }
 
+    fn shown_ssid(&self, name: &str) -> String {
+        self.sanitizer.as_ref().map_or_else(
+            || name.to_owned(),
+            |sanitizer| sanitizer.sanitize_ssid(name),
+        )
+    }
+
     /// The SSID `id`'s name on the controller, and the name the screens
     /// show for it.
     fn ssid_names(&self, id: &EntityId) -> Option<(String, String)> {
@@ -117,8 +124,9 @@ impl App {
                     deliveries.send(Action::OpFinished {
                         progress: Some(progress),
                         notification: Notification::error(format!(
-                            "Could not read {name} from the controller: {error}"
-                        )),
+                            "Could not read {name} from the controller"
+                        ))
+                        .because(error),
                         write: false,
                     });
                 }
@@ -242,8 +250,9 @@ impl App {
                 .any(|other| other.name == name || self.shown_wifi(other).name == name)
         });
         if taken {
+            let taken = self.shown_ssid(name);
             self.show_notification(Notification::warning(format!(
-                "Another SSID is already named {name}"
+                "Another SSID is already named {taken}"
             )));
             let _ = self.action_tx.send(Action::RequestSsidRename {
                 id: id.clone(),
@@ -251,6 +260,9 @@ impl App {
             });
             return;
         }
+        // The question repeats what was typed, so a slip shows. The toasts
+        // stay in the history, and name it as the lists will.
+        let renamed = self.shown_ssid(name);
         let write = Action::WifiSsidWrite {
             id: id.clone(),
             change: SsidChange::Update(Box::new(UpdateWifiBroadcastRequest {
@@ -258,8 +270,8 @@ impl App {
                 ..Default::default()
             })),
             notice: Notice::new(
-                format!("Renaming {shown} to {name}\u{2026}"),
-                format!("Renamed {shown} to {name}"),
+                format!("Renaming {shown} to {renamed}\u{2026}"),
+                format!("Renamed {shown} to {renamed}"),
             ),
         };
         self.confirm(
@@ -338,7 +350,7 @@ async fn apply(
     };
     if let Err(error) = controller.execute(command).await {
         warn!(%error, "an SSID write failed");
-        return (Notification::error(format!("{error}")), None);
+        return (Notification::failure(error), None);
     }
     let refreshed = controller.full_refresh().await;
     if let Err(error) = &refreshed {
@@ -352,8 +364,9 @@ async fn apply(
             .any(|ssid| &ssid.id == id);
         let notification = match refreshed {
             Err(error) => Notification::warning(format!(
-                "{done}, but the SSID list could not be read again to check: {error}"
-            )),
+                "{done}, but the SSID list could not be read again to check"
+            ))
+            .because(error),
             Ok(()) if listed => Notification::error(format!(
                 "The controller accepted the delete but still lists {name}"
             )),
@@ -380,9 +393,8 @@ async fn apply(
             (notification, Some(detail))
         }
         Err(error) => (
-            Notification::warning(format!(
-                "{done}, but it could not be read back to check: {error}"
-            )),
+            Notification::warning(format!("{done}, but it could not be read back to check"))
+                .because(error),
             None,
         ),
     }
@@ -405,9 +417,10 @@ async fn passphrase_result(
         Ok(None) => Notification::warning(format!(
             "{done}, but the controller's record shows no passphrase to check it against"
         )),
-        Err(error) => Notification::warning(format!(
-            "{done}, but it could not be read back to check: {error}"
-        )),
+        Err(error) => {
+            Notification::warning(format!("{done}, but it could not be read back to check"))
+                .because(error)
+        }
     }
 }
 
@@ -718,11 +731,19 @@ mod tests {
             panic!("a free name is asked about");
         };
         assert_eq!(confirm.prompt, format!("Rename {shown} to Visitors?"));
-        assert!(matches!(
-            &*confirm.action,
-            Action::WifiSsidWrite { change: SsidChange::Update(update), .. }
-                if update.name.as_deref() == Some("Visitors")
-        ));
+        let Action::WifiSsidWrite {
+            change: SsidChange::Update(update),
+            notice,
+            ..
+        } = *confirm.action
+        else {
+            panic!("yes renames it");
+        };
+        assert_eq!(update.name.as_deref(), Some("Visitors"));
+        // The toasts stay in the history, where the name is one more SSID.
+        let listed_as = app.shown_ssid("Visitors");
+        assert_ne!(listed_as, "Visitors");
+        assert_eq!(notice.done, format!("Renamed {shown} to {listed_as}"));
         controller.disconnect().await;
     }
 

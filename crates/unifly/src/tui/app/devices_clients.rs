@@ -184,7 +184,10 @@ impl App {
                     ..PortProfileUpdate::default()
                 },
                 format!("Renaming port {port} on {name}\u{2026}"),
-                format!("Port {port} on {name} is now \"{label}\""),
+                format!(
+                    "Port {port} on {name} is now \"{}\"",
+                    self.shown_name(label)
+                ),
             ),
             PortChange::Poe(mode) => {
                 let state = match mode {
@@ -211,7 +214,7 @@ impl App {
         self.spawn_op(&pending, async move {
             if let Err(error) = controller.update_device_port(&mac, port, &update).await {
                 warn!(%error, "port update failed");
-                return Notification::error(format!("{error}"));
+                return Notification::failure(error);
             }
             if let Err(error) = controller.full_refresh().await {
                 warn!(%error, "refresh after a port update failed");
@@ -338,11 +341,12 @@ impl App {
             match controller.execute(command).await {
                 Ok(_) => {}
                 Err(CoreError::ValidationFailed { message }) => {
-                    return Notification::warning(format!("{name} keeps its address: {message}"));
+                    return Notification::warning(format!("{name} keeps its address"))
+                        .because(message);
                 }
                 Err(error) => {
                     warn!(%error, "setting a fixed IP failed");
-                    return Notification::error(error.to_string());
+                    return Notification::failure(error);
                 }
             }
             if let Err(error) = controller.full_refresh().await {
@@ -483,7 +487,8 @@ mod tests {
         assert!(
             matches!(&refused, Action::OpFinished { notification, .. }
                 if notification.level == NotificationLevel::Warning
-                    && notification.message.contains("not inside any network's subnet")),
+                    && notification.cause.as_ref().is_some_and(|cause|
+                        cause.contains("not inside any network's subnet"))),
             "{refused:?}"
         );
         assert!(

@@ -1051,6 +1051,13 @@ Check them by hand only when bumping the version outside `release.yml`.
   looks it up in the sanitizer's own record of what it handed out, never in
   the store: a refresh may have changed the network or the client since the
   form opened.
+- **Map a name once.** Under redaction a name the App puts in a question or a
+  toast comes from `shown_name` or from a screen, so it already reads as the
+  rows do, and nothing looks for names in it again: the client `Guest` is not
+  the SSID `Guest`. Text from the controller or the system can name anything
+  and goes through `shown_text`; in a toast, hand it to
+  `Notification::because` or `Notification::failure`, never into the message.
+  Addresses are replaced in both.
 - **Firewall reordering is a draft.** `K`/`J` move the policy on screen
   only; `Enter` sends one `Action::MovePolicy` with the net steps and
   `Esc` drops the draft. Nothing is written per keypress.

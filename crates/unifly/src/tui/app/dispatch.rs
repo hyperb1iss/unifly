@@ -282,7 +282,7 @@ impl App {
             refreshing.store(false, std::sync::atomic::Ordering::SeqCst);
             match result {
                 Ok(()) => Notification::success("Data refreshed"),
-                Err(error) => Notification::error(format!("Refresh failed: {error}")),
+                Err(error) => Notification::error("Refresh failed").because(error),
             }
         });
         if self.active_screen == ScreenId::Stats {

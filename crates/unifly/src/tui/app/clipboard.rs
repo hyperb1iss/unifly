@@ -44,7 +44,7 @@ impl App {
         } = copied;
         // The same text goes to the clipboard and into the toast, so a
         // redacted session cannot copy what it does not say.
-        let text = self.shown_text(value);
+        let text = self.shown_message(value);
         let said = if *unsaid {
             format!("Copied the {what}")
         } else {

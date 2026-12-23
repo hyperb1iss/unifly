@@ -343,9 +343,10 @@ impl App {
         };
         let saved = write_default_to(path, |defaults| defaults.theme = Some(theme_id));
         if let Err(error) = saved {
-            self.show_notification(Notification::error(format!(
-                "The theme is on for this session, but could not be saved: {error}"
-            )));
+            self.show_notification(
+                Notification::error("The theme is on for this session, but could not be saved")
+                    .because(error),
+            );
         }
     }
 }

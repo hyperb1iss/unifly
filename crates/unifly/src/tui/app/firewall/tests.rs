@@ -6,6 +6,7 @@ use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
+use crate::tui::action::NotificationLevel;
 
 fn uuid(n: u128) -> Uuid {
     Uuid::from_u128(n)

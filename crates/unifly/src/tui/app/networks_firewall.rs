@@ -235,6 +235,7 @@ impl App {
         let checking = self.begin_progress(&format!("Checking what uses {name}\u{2026}"));
         let id = id.clone();
         let deliveries = self.deliveries();
+        let sanitizer = self.sanitizer.clone();
         tokio::spawn(async move {
             // The controller refuses to delete a network that is in use
             // unless told to. Yes to a question that listed the uses is
@@ -244,6 +245,9 @@ impl App {
                 Ok(references) => reference_summary(&references),
                 Err(error) => {
                     warn!(%error, "network reference check failed");
+                    let error = error.to_string();
+                    let error =
+                        sanitizer.map_or_else(|| error.clone(), |s| s.sanitize_text(&error));
                     (
                         format!(
                             "What uses it could not be checked ({error}). The controller \
