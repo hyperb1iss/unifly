@@ -7,7 +7,10 @@ use uuid::Uuid;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use unifly_api::{Command, Controller, CreateDnsPolicyRequest, DemoFleetOptions, EntityId};
+use unifly_api::{
+    Command, CommandResult, Controller, CreateDnsPolicyRequest, CreateVouchersRequest,
+    DemoFleetOptions, EntityId,
+};
 
 use crate::config::DemoConfig;
 use crate::sanitizer::Sanitizer;
@@ -271,8 +274,9 @@ async fn a_write_that_outlives_its_controller_says_nothing_on_the_next_one() {
     let demo = demo().await;
     let (id, _) = dns_record(&demo, "nas.neonharbor.example").expect("the demo record");
     let voucher = demo.vouchers_snapshot()[0].id.clone();
-    let vouchers = serde_json::from_value(json!({ "count": 2, "time_limit_minutes": 60 }))
-        .expect("a voucher request");
+    let vouchers: CreateVouchersRequest =
+        serde_json::from_value(json!({ "count": 2, "time_limit_minutes": 60 }))
+            .expect("a voucher request");
     let writes = [
         ServiceWrite::SetDnsEnabled {
             id: id.clone(),
@@ -474,23 +478,43 @@ async fn a_voucher_that_outlives_its_delete_is_an_error() {
     assert_eq!(notification.level, NotificationLevel::Error);
     assert_eq!(
         notification.message,
-        "The controller accepted the delete, but voucher 4861409510 is still there"
+        "The controller accepted the delete, but the Press day voucher is still there"
     );
     server.verify().await;
 }
 
-/// The store holds the real code, and a toast is on the same shared screen
-/// as the list.
+/// Toasts are kept in a history and warnings in the log, and neither is a
+/// place for a code. The voucher goes by its note, as this session draws
+/// it, and by nothing more when it has none.
 #[tokio::test]
-async fn a_redacting_session_never_names_a_voucher_by_its_code() {
+async fn a_toast_never_names_a_voucher_by_its_code() {
     let demo = demo().await;
-    let sanitizer = Arc::new(Sanitizer::new(&DemoConfig::default()));
-    let held = demo.vouchers_snapshot().first().cloned().expect("voucher");
-    let stand_in = sanitizer.sanitize_voucher(&held).code;
-    let mut app = App::new(Some(demo), Some(sanitizer), false, true);
-    write(&mut app, ServiceWrite::DeleteVoucher(held.id.clone()));
-    let progress = app.notices.messages().join(" ");
-    let notification = toast(&mut app).await;
-    assert_eq!(notification.message, format!("Deleted voucher {stand_in}"));
-    assert!(!progress.contains(&held.code), "{progress}");
+    let sanitizer = Arc::new(Sanitizer::new(&DemoConfig {
+        redact_names: vec!["press day".into()],
+        ..DemoConfig::default()
+    }));
+    for (name, sanitizer, shown) in [
+        (Some("Press day"), None, "Deleted the Press day voucher"),
+        (Some("Press day"), Some(sanitizer), "Deleted the "),
+        (None, None, "Deleted the voucher"),
+    ] {
+        let made: CreateVouchersRequest =
+            serde_json::from_value(json!({ "count": 1, "name": name, "time_limit_minutes": 60 }))
+                .expect("a voucher request");
+        let made = demo.execute(Command::CreateVouchers(made)).await;
+        let Ok(CommandResult::Vouchers(made)) = made else {
+            panic!("the demo makes vouchers: {made:?}");
+        };
+        demo.refresh_vouchers().await.expect("refresh");
+        let redacting = sanitizer.is_some();
+        let mut app = App::new(Some(demo.clone()), sanitizer, false, true);
+        write(&mut app, ServiceWrite::DeleteVoucher(made[0].id.clone()));
+        let progress = app.notices.messages().join(" ");
+        let done = toast(&mut app).await.message;
+        assert!(done.starts_with(shown), "{done}");
+        for text in [&progress, &done] {
+            assert!(!text.contains(&made[0].code), "{text}");
+            assert!(!redacting || !text.contains("Press day"), "{text}");
+        }
+    }
 }

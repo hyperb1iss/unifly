@@ -3,12 +3,15 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use unifly_api::model::Voucher;
 use unifly_api::{Client, Device, EntityId};
 
 /// One value of the selected row worth pasting somewhere else.
 ///
-/// Never a secret: a passphrase or a preshared key is typed or read, not
-/// left in a clipboard that every other program can read.
+/// Never a secret, with one exception. A passphrase or a preshared key is
+/// typed or read, not left in a clipboard that every other program can
+/// read. A voucher's code ([`Copyable::voucher_code`]) is the exception,
+/// because handing it to a guest is what the voucher is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Copyable {
     /// What the value is, as the toast names it: `Copied IP 10.40.0.2`.
@@ -18,6 +21,9 @@ pub struct Copyable {
     /// what it shows has no stand-in for one it does not draw, so there
     /// the value is not offered.
     pub drawn: bool,
+    /// Whether the toast says what was copied and leaves the value out. It
+    /// stays in the notification history long after the copy is used.
+    pub unsaid: bool,
 }
 
 impl Copyable {
@@ -26,15 +32,23 @@ impl Copyable {
             what,
             value: value.into(),
             drawn: true,
+            unsaid: false,
+        }
+    }
+
+    /// The code a guest types in. The only secret that may be copied.
+    pub fn voucher_code(voucher: &Voucher) -> Self {
+        Self {
+            unsaid: true,
+            ..Self::new("voucher code", voucher.code.as_str())
         }
     }
 
     /// The ID the CLI takes for a record.
     pub fn id(id: &EntityId) -> Self {
         Self {
-            what: "ID",
-            value: id.to_string(),
             drawn: false,
+            ..Self::new("ID", id.to_string())
         }
     }
 

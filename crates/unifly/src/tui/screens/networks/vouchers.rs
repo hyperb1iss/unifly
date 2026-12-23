@@ -70,12 +70,9 @@ fn away(time: Timestamp) -> String {
     }
 }
 
-/// The code is what a guest types in, so it is what `y` copies.
+/// The code for a guest, then the ID the CLI takes.
 pub(super) fn copyable(voucher: &Voucher) -> Vec<Copyable> {
-    vec![
-        Copyable::new("code", voucher.code.as_str()),
-        Copyable::id(&voucher.id),
-    ]
+    vec![Copyable::voucher_code(voucher), Copyable::id(&voucher.id)]
 }
 
 fn guests(count: u32) -> String {

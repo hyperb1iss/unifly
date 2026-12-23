@@ -279,6 +279,8 @@ impl App {
         });
     }
 
+    /// Delete a voucher. The toasts name it by its note: its code would
+    /// stay in the notification history and, on a failure, in the log.
     fn delete_voucher(&mut self, id: &EntityId) {
         let Some(controller) = self.controller.clone() else {
             self.show_notification(Notification::error("Not connected"));
@@ -288,26 +290,31 @@ impl App {
             self.report_gone("That voucher");
             return;
         };
-        let code = self.sanitizer.as_ref().map_or_else(
-            || held.code.clone(),
-            |sanitizer| sanitizer.sanitize_voucher(&held).code,
-        );
+        let note = match &self.sanitizer {
+            Some(sanitizer) => sanitizer.sanitize_voucher(&held).name,
+            None => held.name.clone(),
+        };
+        // One made without a note is noted down as "Voucher".
+        let name = match note.filter(|note| !note.is_empty() && note != "Voucher") {
+            Some(note) => format!("the {note} voucher"),
+            None => "the voucher".to_owned(),
+        };
         let id = id.clone();
-        self.spawn_op(&format!("Deleting voucher {code}\u{2026}"), async move {
+        self.spawn_op(&format!("Deleting {name}\u{2026}"), async move {
             let command = Command::DeleteVoucher { id: id.clone() };
             if let Err(error) = controller.execute(command).await {
                 warn!(%error, "deleting a voucher failed");
                 return Notification::error(error.to_string());
             }
             if let Err(error) = controller.refresh_vouchers().await {
-                return unread(&format!("Deleting voucher {code} was sent"), &error);
+                return unread(&format!("Deleting {name} was sent"), &error);
             }
             if voucher(&controller, &id).is_some() {
                 return Notification::error(format!(
-                    "The controller accepted the delete, but voucher {code} is still there"
+                    "The controller accepted the delete, but {name} is still there"
                 ));
             }
-            Notification::success(format!("Deleted voucher {code}"))
+            Notification::success(format!("Deleted {name}"))
         });
     }
 
