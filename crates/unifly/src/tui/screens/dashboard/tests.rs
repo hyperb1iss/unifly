@@ -565,9 +565,13 @@ fn a_network_is_one_headed_line_and_its_ipv6_is_only_a_mark() {
     let screen = with_networks();
     let panel = networks_panel(&screen, 80, 60);
 
-    assert_eq!(panel[0].trim_end(), " Name  VLAN Subnet  Clients v6");
-    assert_eq!(panel[1].trim_end(), " Mgmt     1 10.40.1.0/24  0 on");
-    assert_eq!(panel[2].trim_end(), " Studio  10 10.40.10.0/24 1");
+    // A bar in the spare columns shows each network's share of clients.
+    assert_eq!(panel[0].trim_end(), " Name  VLAN Subnet  Clients        v6");
+    assert_eq!(panel[1].trim_end(), " Mgmt     1 10.40.1.0/24  0        on");
+    assert_eq!(
+        panel[2].trim_end(),
+        " Studio  10 10.40.10.0/24 1 \u{2584}\u{2584}\u{2584}\u{2584}\u{2584}\u{2584}"
+    );
     assert_eq!(panel[3].trim_end(), " Cameras 50 10.40.50.0/24 0");
     let text = panel.join("\n");
     for gone in ["2001:db8", "\u{2026}", "\u{2B21}", "1c"] {
@@ -601,6 +605,44 @@ fn a_narrow_networks_panel_drops_columns_whole() {
             assert!(text.contains("10.40.50.0/24"), "{width}:\n{text}");
         }
     }
+}
+
+#[test]
+fn a_network_counts_clients_by_whatever_ties_them_to_it() {
+    let mut screen = with_networks();
+    let mut by_name = Arc::unwrap_or_clone(client("cam-dock", "00:00:00:00:10:03", 9_000));
+    by_name.network_name = Some("Cameras".into());
+    let mut by_id = Arc::unwrap_or_clone(client("cam-lobby", "00:00:00:00:10:04", 9_000));
+    by_id.network_id = screen
+        .networks
+        .iter()
+        .find(|network| network.name == "Cameras")
+        .map(|network| network.id.clone());
+    // The ID settles it when the VLAN points somewhere else.
+    by_id.vlan = Some(10);
+    screen
+        .update(&Action::ClientsUpdated(Arc::new(vec![
+            Arc::new(by_name),
+            Arc::new(by_id),
+        ])))
+        .expect("clients");
+    let panel = networks_panel(&screen, 80, 60);
+    assert!(panel[2].contains("10.40.10.0/24 0"), "{panel:?}");
+    assert!(panel[3].contains("10.40.50.0/24 2 "), "{panel:?}");
+
+    // Clients that say nothing of their network, or give an ID the list
+    // does not use, have not said that the networks are empty.
+    let unplaced = client("nas", "00:00:00:00:10:05", 9_000);
+    let mut elsewhere = Arc::unwrap_or_clone(client("tv", "00:00:00:00:10:06", 9_000));
+    elsewhere.network_id = Some("5f0c".into());
+    screen
+        .update(&Action::ClientsUpdated(Arc::new(vec![
+            unplaced,
+            Arc::new(elsewhere),
+        ])))
+        .expect("clients");
+    let panel = networks_panel(&screen, 80, 60);
+    assert!(panel[3].trim_end().ends_with(" \u{2500}"), "{panel:?}");
 }
 
 #[test]
