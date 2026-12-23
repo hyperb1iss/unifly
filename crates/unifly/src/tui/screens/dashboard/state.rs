@@ -11,8 +11,8 @@ use super::attention::Alarms;
 use super::standing;
 use super::subsystems::Health;
 use super::{
-    BANDWIDTH_SCALE_PERCENTILE, BANDWIDTH_SCALE_WINDOW_SAMPLES, BANDWIDTH_TICK_COUNT,
-    DashboardScreen, LIVE_CHART_SAMPLE_INTERVAL, LIVE_CHART_WINDOW_SAMPLES, MIN_BANDWIDTH_SCALE,
+    BANDWIDTH_TICK_COUNT, DashboardScreen, LIVE_CHART_SAMPLE_INTERVAL, LIVE_CHART_WINDOW_SAMPLES,
+    MIN_BANDWIDTH_SCALE,
 };
 
 impl DashboardScreen {
@@ -83,26 +83,10 @@ impl DashboardScreen {
         (peak && self.focused).then_some(Action::ChartPeak)
     }
 
-    pub(super) fn bandwidth_scale_reference(series: &[(f64, f64)]) -> f64 {
-        let mut values: Vec<f64> = series
-            .iter()
-            .rev()
-            .take(BANDWIDTH_SCALE_WINDOW_SAMPLES)
-            .map(|&(_, value)| value)
-            .filter(|value| *value > 0.0)
-            .collect();
-
-        if values.is_empty() {
-            return 0.0;
-        }
-
-        values.sort_by(f64::total_cmp);
-        let percentile_index =
-            ((values.len().saturating_sub(1)) * BANDWIDTH_SCALE_PERCENTILE) / 100;
-        let percentile_value = values[percentile_index];
-        let current_value = series.last().map_or(0.0, |&(_, value)| value);
-
-        percentile_value.max(current_value)
+    /// What the axis has to reach: the highest sample on screen, however
+    /// short the burst, so that no part of the curve is cut off.
+    fn bandwidth_scale_reference(series: &[(f64, f64)]) -> f64 {
+        series.iter().map(|&(_, value)| value).fold(0.0, f64::max)
     }
 
     /// How long ago the WAN rate was last measured, when there is none now.
@@ -334,19 +318,21 @@ mod tests {
     }
 
     #[test]
-    fn bandwidth_scaling_uses_recent_visible_samples() {
+    fn a_burst_stays_below_the_top_of_the_chart_while_it_is_on_screen() {
         let mut screen = DashboardScreen::new();
-        for idx in 1..=4 {
-            screen
-                .bandwidth_tx
-                .push((f64::from(idx), f64::from(idx * 1000)));
-            screen
-                .bandwidth_rx
-                .push((f64::from(idx), f64::from(idx * 500)));
+        let burst = 30_000_000;
+        for second in 0..LIVE_CHART_WINDOW_SAMPLES {
+            let rate = if (20..24).contains(&second) {
+                burst
+            } else {
+                20_000_000
+            };
+            screen.push_bandwidth_sample(rate, rate);
         }
 
-        let reference = DashboardScreen::bandwidth_scale_reference(&screen.bandwidth_tx);
-        assert!(reference >= 4_000.0);
+        for top in [screen.chart_tx_y_max, screen.chart_rx_y_max] {
+            assert!(top > 30_000_000.0, "the burst is cut off at {top}");
+        }
     }
 
     #[test]
