@@ -189,8 +189,9 @@ pub async fn spawn_data_bridge(
         };
     }
 
-    // A network or an access point is often named after an SSID, and a port
-    // after the client on it. Both reach the screens before those do.
+    // A network or an access point is often named after an SSID, a port after
+    // the client on it, and text can hold either. All of them reach the
+    // screens before the WiFi list does.
     let learn = |clients: &[Arc<Client>]| {
         sanitizer
             .as_ref()
@@ -560,6 +561,67 @@ mod tests {
         })
         .await
         .expect("the zones are sent again under their new name");
+
+        cancel.cancel();
+        bridge.await.expect("bridge task");
+    }
+
+    /// The WiFi list goes out last, and no client names this SSID earlier.
+    #[tokio::test]
+    async fn text_never_shows_an_ssid_nobody_is_on() {
+        const SSID: &str = "neonharbor";
+        let controller = Controller::demo(unifly_api::DemoFleetOptions::default());
+        controller.connect().await.expect("demo");
+        let rename = unifly_api::Command::UpdateWifiBroadcast {
+            id: controller.wifi_broadcasts_snapshot()[0].id.clone(),
+            update: unifly_api::UpdateWifiBroadcastRequest {
+                name: Some(SSID.to_owned()),
+                ..Default::default()
+            },
+        };
+        controller.execute(rename).await.expect("rename");
+        controller.full_refresh().await.expect("refresh");
+        let on_it = || {
+            let mut clients = controller.clients_snapshot().to_vec();
+            clients.retain(|client| {
+                let wireless = client.wireless.as_ref();
+                wireless.and_then(|w| w.ssid.as_deref()) == Some(SSID)
+            });
+            clients
+        };
+        for client in on_it() {
+            let mac = client.mac.clone();
+            let block = unifly_api::Command::BlockClient { mac };
+            controller.execute(block).await.expect("block");
+        }
+        controller.full_refresh().await.expect("refresh");
+        assert!(on_it().is_empty());
+        let shows_it = |records: &[Arc<unifly_api::model::DnsPolicy>]| {
+            records.iter().any(|record| record.domain.contains(SSID))
+        };
+        assert!(shows_it(&controller.dns_policies_snapshot()));
+
+        let (deliveries, mut rx) = deliveries();
+        let cancel = CancellationToken::new();
+        let bridge = tokio::spawn(Box::pin(spawn_data_bridge(
+            controller.clone(),
+            deliveries,
+            cancel.clone(),
+            Some(Arc::new(Sanitizer::new(
+                &crate::config::DemoConfig::default(),
+            ))),
+        )));
+        let records = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let action = rx.recv().await.expect("the bridge is still running");
+                if let Action::DnsPoliciesUpdated(records) = action.inner() {
+                    break records.clone();
+                }
+            }
+        })
+        .await
+        .expect("the DNS records are sent");
+        assert!(!records.is_empty() && !shows_it(&records), "{records:?}");
 
         cancel.cancel();
         bridge.await.expect("bridge task");

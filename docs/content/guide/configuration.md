@@ -259,7 +259,9 @@ redact_names = ["alice", "smith"]  # hide every name that holds one of these wor
 keep_names = ["printer"]           # but keep a name that holds one of these
 ```
 
-A network or an access point with the same name as one of your SSIDs is hidden along with it. One that adds to it, such as `Home WiFi IoT`, is a name like any other, so list a word from it. In event and alarm text, `keep_names` keeps a name that one of the lists shows; any other name with a listed word is hidden.
+A network or an access point with the same name as one of your SSIDs is hidden along with it. One that adds to it, such as `Home WiFi IoT`, is a name like any other, so list a word from it. A profile without an API key knows an SSID only once a client is on it, so list a word from any other.
+
+In event and alarm text, a name that holds a listed word shows as it does in the lists. When no list has the name, as with a client that left long ago, only the word itself is replaced: with `alice` listed, `Alice Johnson's iPad` still shows `Johnson`. List every word you want gone.
 
 While `redact_names` is empty, the TUI says at launch that names still show. To show something that is hidden, name it in `show`, for example `show = ["isp", "macs"]`. It takes `ssids`, `macs`, `isp`, and `wan_ips`.
 

@@ -57,6 +57,10 @@ pub struct Sanitizer {
     ssid_map: DashMap<String, String>,
     /// The SSIDs of this site, not those of its neighbors.
     own_ssids: DashMap<String, ()>,
+    /// The MACs of this site's clients. The stand-ins do not tell: an event
+    /// may have named a client before the lists do.
+    #[cfg(feature = "tui")]
+    client_macs: DashMap<String, ()>,
     ip_map: DashMap<Ipv4Addr, Ipv4Addr>,
     ipv6_map: DashMap<Ipv6Addr, Ipv6Addr>,
     /// The address each stand-in was handed out for, the first one should
@@ -133,6 +137,8 @@ impl Sanitizer {
             listed_names: DashMap::new(),
             ssid_map: DashMap::new(),
             own_ssids: DashMap::new(),
+            #[cfg(feature = "tui")]
+            client_macs: DashMap::new(),
             ip_map: DashMap::new(),
             ipv6_map: DashMap::new(),
             real_ips: DashMap::new(),
@@ -158,23 +164,28 @@ impl Sanitizer {
         !self.redact_patterns.is_empty()
     }
 
-    /// Learn what a name can be made of before any is shown: the site's
-    /// SSIDs, and the MACs of its clients. Returns whether an SSID is new,
-    /// since a name already on screen may be that one.
+    /// Learn what names and text can hold before any is shown: the site's
+    /// SSIDs, and the MACs of its clients. Returns whether one is new, since
+    /// a list already on screen may hold it.
     #[cfg(feature = "tui")]
     pub(crate) fn learn(&self, broadcasts: &[Arc<WifiBroadcast>], clients: &[Arc<Client>]) -> bool {
+        let mut new = false;
         for mac in clients.iter().filter_map(|client| client.hardware_mac()) {
-            self.sanitize_mac(mac);
+            if self.redact_macs && !self.client_macs.contains_key(mac.as_str()) {
+                self.client_macs.insert(mac.as_str().to_owned(), ());
+                self.sanitize_mac(mac);
+                new = true;
+            }
         }
         // The WiFi list is empty for a profile without the Integration API,
         // so the clients' SSIDs count as well.
         let used = clients
             .iter()
             .filter_map(|client| client.wireless.as_ref()?.ssid.as_deref());
-        let mut new = false;
         for ssid in broadcasts.iter().map(|wifi| wifi.name.as_str()).chain(used) {
             if self.redact_ssids && !ssid.trim().is_empty() && !self.own_ssids.contains_key(ssid) {
                 self.own_ssids.insert(ssid.to_owned(), ());
+                self.sanitize_ssid(ssid);
                 new = true;
             }
         }
@@ -2052,7 +2063,7 @@ mod tests {
         assert_eq!(s.sanitize_name("Cameras"), "Cameras");
 
         let shown = Sanitizer::new(&DemoConfig {
-            show: vec![DemoShow::Ssids],
+            show: vec![DemoShow::Ssids, DemoShow::Macs],
             ..DemoConfig::default()
         });
         assert!(!shown.learn(&[], &[on("Smith Family WiFi")]));
@@ -2060,6 +2071,20 @@ mod tests {
             shown.sanitize_name("Smith Family WiFi"),
             "Smith Family WiFi"
         );
+    }
+
+    /// Port labels are often a client's hostname, and the devices are on
+    /// screen before a client joins.
+    #[cfg(feature = "tui")]
+    #[test]
+    fn a_client_that_joins_is_new_even_after_an_event_named_it() {
+        let printer = client("Printer", "", "1c:2d:3e:4f:5a:6b", None);
+        let s = Sanitizer::new(&DemoConfig::default());
+        s.sanitize_text("1c:2d:3e:4f:5a:6b joined");
+        assert!(s.learn(&[], std::slice::from_ref(&printer)));
+        assert!(!s.learn(&[], &[printer]));
+        let label = s.sanitize_name("BRW1C2D3E4F5A6B");
+        assert!(!label.contains("1C2D3E4F5A6B"), "{label}");
     }
 
     #[test]
