@@ -112,7 +112,7 @@ pub(super) async fn handle(
                     crate::cli::output::render_single(&global.output, &zone, zone_detail, |z| {
                         z.id.to_string()
                     });
-                crate::cli::output::print_created(&out, global.quiet);
+                crate::cli::output::print_after_write(&out, global.quiet);
             } else {
                 crate::cli::output::warn_unrenderable_create(global.quiet);
             }

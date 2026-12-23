@@ -315,7 +315,7 @@ pub async fn handle(
                 let wifi = Arc::new(wifi);
                 let out =
                     output::render_single(&global.output, &wifi, detail, |w| w.id.to_string());
-                output::print_created(&out, global.quiet);
+                output::print_after_write(&out, global.quiet);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }

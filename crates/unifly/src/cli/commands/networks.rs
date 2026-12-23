@@ -220,7 +220,7 @@ pub async fn handle(
                 let network = Arc::new(network);
                 let out =
                     output::render_single(&global.output, &network, detail, |n| n.id.to_string());
-                output::print_created(&out, global.quiet);
+                output::print_after_write(&out, global.quiet);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }

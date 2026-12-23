@@ -1,3 +1,12 @@
+/// Write a note to stderr. The standard macro panics once stderr is gone,
+/// and a panic after a write would report a change that was made as a crash.
+macro_rules! eprintln {
+    ($($note:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($note)*);
+    }};
+}
+
 pub mod args;
 pub mod commands;
 pub mod demo_fleet;

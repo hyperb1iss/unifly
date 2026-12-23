@@ -269,7 +269,7 @@ async fn handle_site_to_site(
                 .execute(CoreCommand::CreateSiteToSiteVpn(req))
                 .await?;
             if let unifly_api::CommandResult::Json(record) = result {
-                print_created_record(global, &record);
+                print_after_write_record(global, &record);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }
@@ -310,7 +310,7 @@ async fn handle_site_to_site(
 
 /// Render a session record returned by a VPN create on stdout. Sensitive
 /// fields are already redacted at the library layer.
-fn print_created_record(global: &GlobalOpts, value: &serde_json::Value) {
+fn print_after_write_record(global: &GlobalOpts, value: &serde_json::Value) {
     let out = output::render_single(
         &global.output,
         value,
@@ -322,7 +322,7 @@ fn print_created_record(global: &GlobalOpts, value: &serde_json::Value) {
                 .to_owned()
         },
     );
-    output::print_created(&out, global.quiet);
+    output::print_after_write(&out, global.quiet);
 }
 
 async fn handle_remote_access(
@@ -366,7 +366,7 @@ async fn handle_remote_access(
                 .execute(CoreCommand::CreateRemoteAccessVpnServer(req))
                 .await?;
             if let unifly_api::CommandResult::Json(record) = result {
-                print_created_record(global, &record);
+                print_after_write_record(global, &record);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }
@@ -530,7 +530,7 @@ async fn handle_clients(
                 .execute(CoreCommand::CreateVpnClientProfile(req))
                 .await?;
             if let unifly_api::CommandResult::Json(record) = result {
-                print_created_record(global, &record);
+                print_after_write_record(global, &record);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }
@@ -615,7 +615,7 @@ async fn handle_peers(
                 })
                 .await?;
             if let unifly_api::CommandResult::Json(record) = result {
-                print_created_record(global, &record);
+                print_after_write_record(global, &record);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }

@@ -256,6 +256,51 @@ fn output_that_cannot_be_written_fails_the_command() {
     }
 }
 
+/// The change is made by the time its answer is printed, so a full disk
+/// must not read as a failed write that is safe to send again.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_raw_write_whose_answer_cannot_be_printed_still_succeeds() {
+    let server = mock_api_key_controller().await;
+    Mock::given(method("POST"))
+        .and(path("/proxy/network/api/s/default/cmd/devmgr"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let full = || {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .expect("/dev/full opens")
+    };
+    let status = std::process::Command::new(assert_cmd::cargo::cargo_bin!("unifly"))
+        .env("HOME", "/tmp/unifly-test-nonexistent")
+        .env("XDG_CONFIG_HOME", "/tmp/unifly-test-nonexistent")
+        .args(["--controller", &server.uri(), "--api-key", "key"])
+        .args(["api", "api/s/default/cmd/devmgr", "-m", "post", "-d", "{}"])
+        .stdout(full())
+        .stderr(full())
+        .status()
+        .expect("unifly runs");
+    assert_eq!(status.code(), Some(0));
+    server.verify().await;
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn completions_stop_quietly_when_the_reader_does() {
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    drop(reader);
+    let output = std::process::Command::new(assert_cmd::cargo::cargo_bin!("unifly"))
+        .args(["completions", "bash"])
+        .stdout(writer)
+        .output()
+        .expect("unifly runs");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+}
+
 #[tokio::test]
 async fn a_request_file_that_is_not_there_is_named() {
     let server = mock_api_key_controller().await;

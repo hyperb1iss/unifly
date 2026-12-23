@@ -277,12 +277,12 @@ pub fn print_output(output: &str, quiet: bool) -> io::Result<()> {
     write_stdout(&format!("{output}\n"))
 }
 
-/// Print the record a create returned. The record exists by now, so output
-/// that cannot be written is a warning: a failure would invite a retry that
-/// creates it twice.
-pub fn print_created(output: &str, quiet: bool) {
+/// Print what the controller answered to a write. The change is made by now,
+/// so output that cannot be written is a warning: a failure would invite a
+/// retry that makes it twice.
+pub fn print_after_write(output: &str, quiet: bool) {
     if let Err(error) = print_output(output, quiet) {
-        eprintln!("warning: created, but the new record could not be printed: {error}");
+        eprintln!("warning: done, but the controller's answer could not be printed: {error}");
     }
 }
 

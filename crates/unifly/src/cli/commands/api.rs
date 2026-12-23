@@ -46,6 +46,9 @@ pub async fn handle(
         OutputFormat::Yaml => output::render_yaml(&result),
         _ => output::render_json_pretty(&result),
     };
-    output::print_output(&out, global.quiet)?;
+    match args.method {
+        ApiMethod::Get => output::print_output(&out, global.quiet)?,
+        _ => output::print_after_write(&out, global.quiet),
+    }
     Ok(())
 }

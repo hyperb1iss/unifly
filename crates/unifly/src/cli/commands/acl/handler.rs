@@ -58,7 +58,7 @@ pub(super) async fn handle(
                     super::render::detail,
                     |r| r.id.to_string(),
                 );
-                crate::cli::output::print_created(&out, global.quiet);
+                crate::cli::output::print_after_write(&out, global.quiet);
             } else {
                 crate::cli::output::warn_unrenderable_create(global.quiet);
             }

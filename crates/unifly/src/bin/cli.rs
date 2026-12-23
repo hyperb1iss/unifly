@@ -40,7 +40,7 @@ fn main() {
     let runtime = match build_runtime(worker_threads_for(&cli.command)) {
         Ok(runtime) => runtime,
         Err(err) => {
-            eprintln!("failed to start async runtime: {err}");
+            let _ = writeln!(std::io::stderr(), "failed to start async runtime: {err}");
             std::process::exit(1);
         }
     };
@@ -204,7 +204,10 @@ async fn run_command(
             use clap_complete::generate;
 
             let mut cmd = Cli::command();
-            generate(args.shell, &mut cmd, "unifly", &mut std::io::stdout());
+            // Written whole: `generate` panics when its writer fails.
+            let mut script = Vec::new();
+            generate(args.shell, &mut cmd, "unifly", &mut script);
+            unifly::cli::output::write_stdout(&String::from_utf8_lossy(&script))?;
             Ok(())
         }
 
@@ -256,7 +259,7 @@ async fn run_command(
             }
             for warning in controller.take_warnings().await {
                 if !global.quiet {
-                    eprintln!("warning: {warning}");
+                    let _ = writeln!(std::io::stderr(), "warning: {warning}");
                 }
             }
 
@@ -269,7 +272,7 @@ async fn run_command(
                 && let Some(mut task) = check
                 && let Ok(notice) = task.try_recv()
             {
-                eprintln!("{}", notice.message());
+                let _ = writeln!(std::io::stderr(), "{}", notice.message());
                 notice.shown();
             }
             result

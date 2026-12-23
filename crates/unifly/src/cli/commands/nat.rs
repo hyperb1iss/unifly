@@ -285,7 +285,7 @@ async fn handle_create(
     if let unifly_api::CommandResult::NatPolicy(policy) = result {
         let policy = Arc::new(policy);
         let out = output::render_single(&global.output, &policy, nat_detail, |p| p.id.to_string());
-        output::print_created(&out, global.quiet);
+        output::print_after_write(&out, global.quiet);
     } else {
         output::warn_unrenderable_create(global.quiet);
     }

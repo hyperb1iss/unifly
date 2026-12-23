@@ -126,7 +126,7 @@ pub async fn handle(
                 let list = Arc::new(list);
                 let out =
                     output::render_single(&global.output, &list, detail, |t| t.id.to_string());
-                output::print_created(&out, global.quiet);
+                output::print_after_write(&out, global.quiet);
             } else {
                 output::warn_unrenderable_create(global.quiet);
             }
