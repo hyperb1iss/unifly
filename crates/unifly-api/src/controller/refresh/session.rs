@@ -29,6 +29,7 @@ pub(super) struct OptionalSessionRefresh {
 pub(super) struct SessionOnlyRefresh {
     pub(super) devices: Vec<Device>,
     pub(super) clients: Vec<Client>,
+    pub(super) health: Option<Vec<HealthSummary>>,
     pub(super) events: Option<Vec<Event>>,
     pub(super) sites: Vec<Site>,
     pub(super) firewall_groups: Option<Vec<FirewallGroup>>,
@@ -68,9 +69,10 @@ pub(super) async fn fetch_required(
     session: Arc<SessionClient>,
     scope: RefreshScope,
 ) -> Result<SessionOnlyRefresh, CoreError> {
-    let (devices_res, clients_res, events_res, sites_res, fwg_res, nat_res) = tokio::join!(
+    let (devices_res, clients_res, health_res, events_res, sites_res, fwg_res, nat_res) = tokio::join!(
         session.list_devices(),
         session.list_clients(),
+        session.get_health(),
         fetch_event_history(&session, scope),
         session.list_sites(),
         session.list_firewall_groups(),
@@ -80,6 +82,7 @@ pub(super) async fn fetch_required(
     Ok(SessionOnlyRefresh {
         devices: devices_res?.into_iter().map(Device::from).collect(),
         clients: clients_res?.into_iter().map(Client::from).collect(),
+        health: keep_on_failure("stat/health", health_res).map(convert_health_summaries),
         events: events_res,
         sites: sites_res?.into_iter().map(Site::from).collect(),
         firewall_groups: firewall_groups(fwg_res),

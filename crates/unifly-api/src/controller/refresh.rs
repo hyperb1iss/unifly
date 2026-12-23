@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tracing::debug;
 
 use crate::core_error::CoreError;
-use crate::model::Event;
+use crate::model::{Event, HealthSummary};
 use crate::store::RefreshSnapshot;
 
 use super::Controller;
@@ -113,9 +113,7 @@ impl Controller {
             carry::delegated_prefixes(&mut integration.networks, |id| store.network_by_id(id));
         }
 
-        if let Some(health) = session.health {
-            let _previous = self.inner.store.site_health.send_replace(Arc::new(health));
-        }
+        self.keep_health(session.health);
 
         let fresh_events =
             unseen_events(self.store(), session.events.as_deref().unwrap_or_default());
@@ -151,6 +149,7 @@ impl Controller {
             .clone()
             .ok_or(CoreError::ControllerDisconnected)?;
         let session = session::fetch_required(session_client, scope).await?;
+        self.keep_health(session.health);
         let fresh_events =
             unseen_events(self.store(), session.events.as_deref().unwrap_or_default());
 
@@ -177,6 +176,13 @@ impl Controller {
         self.publish_events(fresh_events);
 
         Ok(())
+    }
+
+    /// Store site health, or keep what is there when it was not read.
+    fn keep_health(&self, health: Option<Vec<HealthSummary>>) {
+        if let Some(health) = health {
+            let _previous = self.inner.store.site_health.send_replace(Arc::new(health));
+        }
     }
 
     fn publish_events(&self, events: Vec<Event>) {

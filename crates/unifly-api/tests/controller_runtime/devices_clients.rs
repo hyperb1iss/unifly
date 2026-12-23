@@ -552,3 +552,20 @@ async fn an_api_key_profile_locates_a_device_over_session_http() {
     );
     controller.disconnect().await;
 }
+
+#[tokio::test]
+async fn a_session_only_profile_reads_site_health() {
+    let server = MockServer::start().await;
+    mock_legacy_connect(&server, legacy_site_envelope()).await;
+    let health = legacy_envelope(&json!([{"subsystem": "wan", "status": "warning"}]));
+    mount_get(&server, "/api/s/default/stat/health", health).await;
+    let controller = legacy_controller(&server);
+    controller.connect().await.unwrap();
+
+    let health = controller.site_health().borrow().clone();
+    assert_eq!(health.len(), 1);
+    assert_eq!(health[0].subsystem, "wan");
+    assert_eq!(health[0].status, "warning");
+
+    controller.disconnect().await;
+}
