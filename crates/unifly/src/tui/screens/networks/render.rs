@@ -148,7 +148,15 @@ impl NetworksScreen {
     /// A note that what the tab shows is older than the last read, which
     /// failed.
     fn staleness(&self) -> ClickLine<'static, Click> {
-        if self.sub_tab == NetworksSubTab::Vpn && self.vpn.is_stale() {
+        let stale = match self.sub_tab {
+            // The status bar tells when these are not read: no refresh
+            // succeeds without them.
+            NetworksSubTab::Networks => false,
+            NetworksSubTab::Dns => self.failed_reads.dns_policies && self.dns.total() > 0,
+            NetworksSubTab::Vpn => self.vpn.is_stale(),
+            NetworksSubTab::Vouchers => self.failed_reads.vouchers && self.vouchers.total() > 0,
+        };
+        if stale {
             let refresh = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
             toolbar::chip(Some(("^r", refresh)), "last read", "failed".into())
         } else {

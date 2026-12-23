@@ -25,6 +25,7 @@ use ratatui::layout::Rect;
 use tokio::sync::mpsc::UnboundedSender;
 
 use unifly_api::model::{DnsPolicy, FirewallZone, Voucher};
+use unifly_api::store::FailedReads;
 use unifly_api::{Client, Device, EntityId, Network};
 
 use crate::tui::action::{Access, Action, NetworksSubTab};
@@ -49,6 +50,8 @@ pub struct NetworksScreen {
     dns: List<DnsPolicy>,
     vpn: VpnTab,
     vouchers: List<Voucher>,
+    /// Which of the DNS records and vouchers could not be read last time.
+    failed_reads: FailedReads,
     /// Firewall zones, for a network's zone name.
     zones: Arc<Vec<Arc<FirewallZone>>>,
     /// Clients and devices, for what is at an address.

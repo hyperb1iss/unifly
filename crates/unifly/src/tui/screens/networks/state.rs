@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::net::IpAddr;
 use std::sync::Arc;
 
+use unifly_api::store::FailedReads;
 use unifly_api::{EntityId, Network};
 
 use super::NetworksScreen;
@@ -51,6 +52,7 @@ impl NetworksScreen {
             dns: List::default(),
             vpn: VpnTab::default(),
             vouchers: List::default(),
+            failed_reads: FailedReads::default(),
             zones: Arc::default(),
             clients: Arc::default(),
             devices: Arc::default(),
@@ -98,6 +100,7 @@ impl NetworksScreen {
             }
             Action::DnsPoliciesUpdated(records) => self.dns.replace(order::dns_policies(records)),
             Action::VouchersUpdated(vouchers) => self.vouchers.replace(order::vouchers(vouchers)),
+            Action::ServiceReads(failed) => self.failed_reads = *failed,
             Action::FirewallZonesUpdated(zones) => self.zones = Arc::clone(zones),
             Action::ClientsUpdated(clients) => {
                 self.clients = Arc::clone(clients);

@@ -594,3 +594,77 @@ async fn a_toast_never_names_a_voucher_by_its_code() {
         }
     }
 }
+
+/// The rest of a refresh succeeds without these two lists, so nothing but
+/// the tab can say that one is missing or old.
+#[tokio::test]
+async fn a_list_that_could_not_be_read_is_neither_empty_nor_fresh() {
+    let server = MockServer::start().await;
+    mount_refresh(&server).await;
+    let controller = controller(&server).await;
+    controller.full_refresh().await.expect("refresh");
+    let mut app = App::new(Some(controller.clone()), None, false, true);
+    let tabs = [
+        (
+            NetworksSubTab::Dns,
+            "dns/policies",
+            "DNS records could not be read",
+        ),
+        (
+            NetworksSubTab::Vouchers,
+            "hotspot/vouchers",
+            "Vouchers could not be read",
+        ),
+    ];
+    for (sub_tab, _, why) in tabs {
+        open(&mut app, sub_tab);
+        app.process_action(&Action::Tick).expect("tick");
+        let text = drawn(&app);
+        assert!(text.contains(why), "{text}");
+        assert!(!text.contains("last read"), "there is nothing old: {text}");
+    }
+
+    let rows = [
+        json!({
+            "id": Uuid::from_u128(1), "type": "A_RECORD", "enabled": true,
+            "domain": "nas.example", "ipv4Address": "192.168.1.9", "ttlSeconds": 300,
+            "metadata": {"origin": "USER_DEFINED"},
+        }),
+        json!({
+            "id": Uuid::from_u128(2), "name": "Front desk", "code": "4819203374",
+            "createdAt": "2026-01-01T00:00:00Z", "expired": false, "timeLimitMinutes": 60,
+            "authorizedGuestCount": 0,
+        }),
+    ];
+    for ((_, route, _), row) in tabs.iter().zip(&rows) {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/proxy/network/integration/v1/sites/{SITE}/{route}"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(std::slice::from_ref(row))))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+    }
+    // The first reads both lists, and the second fails to again.
+    for old in [false, true] {
+        controller.full_refresh().await.expect("refresh");
+        app.hand_over_services().expect("lists");
+        app.process_action(&Action::Tick).expect("tick");
+        for ((sub_tab, ..), entry) in tabs.iter().zip(["nas.example", "Front desk"]) {
+            open(&mut app, *sub_tab);
+            let text = drawn(&app);
+            assert!(text.contains(entry), "{text}");
+            assert_eq!(text.contains("last read failed"), old, "{text}");
+        }
+    }
+
+    app.process_action(&Action::ControllerChanged)
+        .expect("switch");
+    app.controller = Some(demo().await);
+    app.process_action(&Action::Tick).expect("tick");
+    for (sub_tab, _, why) in tabs {
+        open(&mut app, sub_tab);
+        assert!(!drawn(&app).contains(why), "that was the one before");
+    }
+}

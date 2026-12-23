@@ -9,6 +9,7 @@ use unifly_api::model::{
     Voucher, WifiBroadcast,
 };
 use unifly_api::session_models::{ChannelAvailability, RogueAp};
+use unifly_api::store::FailedReads;
 use unifly_api::{
     Client, CreateDnsPolicyRequest, CreateNetworkRequest, CreateVouchersRequest, Device, EntityId,
     Event, EventHistoryQuery, Network, UpdateNetworkRequest, VpnInventory,
@@ -672,6 +673,9 @@ pub enum Action {
     NetworksSubTab(NetworksSubTab),
     DnsPoliciesUpdated(Arc<Vec<Arc<DnsPolicy>>>),
     VouchersUpdated(Arc<Vec<Arc<Voucher>>>),
+    /// Which of the two could not be read last time, so what screens hold
+    /// of it is old, or missing.
+    ServiceReads(FailedReads),
     ServiceWrite(ServiceWrite),
     /// The open create form's request is back: the new entry to select
     /// once the list shows it, or why nothing was created.

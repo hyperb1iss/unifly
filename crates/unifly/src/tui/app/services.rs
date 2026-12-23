@@ -11,6 +11,7 @@ use tokio::task::AbortHandle;
 use tracing::warn;
 
 use unifly_api::model::Voucher;
+use unifly_api::store::FailedReads;
 use unifly_api::{Command, CommandResult, Controller, CreateVouchersRequest, EntityId};
 
 use super::App;
@@ -24,6 +25,8 @@ pub(super) struct ServicesState {
     /// The VPN read that is running. There is only ever one, so an older
     /// answer cannot replace a newer one.
     vpn_read: Option<AbortHandle>,
+    /// What the screen was last told of the lists that were not read.
+    failed_reads: FailedReads,
 }
 
 fn voucher(controller: &Controller, id: &EntityId) -> Option<Arc<Voucher>> {
@@ -74,6 +77,7 @@ impl App {
             Action::ControllerChanged => {
                 self.notices.abandon_work();
                 self.drop_vpn_read();
+                self.services.failed_reads = FailedReads::default();
                 return Ok(false);
             }
             // The VPNs are not in the store, so a refresh the user asked
@@ -84,6 +88,10 @@ impl App {
                     self.fetch_vpns();
                 }
                 self.forward_to_screen(ScreenId::Networks, action)?;
+                return Ok(false);
+            }
+            Action::Tick => {
+                self.report_failed_reads()?;
                 return Ok(false);
             }
             Action::RequestVpn => self.fetch_vpns(),
@@ -129,6 +137,21 @@ impl App {
         move |answer| {
             let _ = tx.send(fenced(answer));
         }
+    }
+
+    /// Tell the screen when a list stops or starts being readable. The
+    /// store keeps what it had, and publishes no change that would say so.
+    fn report_failed_reads(&mut self) -> Result<()> {
+        let Some(controller) = &self.controller else {
+            return Ok(());
+        };
+        let failed = controller.store().failed_reads();
+        if failed != self.services.failed_reads {
+            self.services.failed_reads = failed;
+            self.forward_to_screen(ScreenId::Networks, &Action::ServiceReads(failed))?;
+            self.needs_redraw = true;
+        }
+        Ok(())
     }
 
     /// Give the screens the store's DNS records and vouchers.

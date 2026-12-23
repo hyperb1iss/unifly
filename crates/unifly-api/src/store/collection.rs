@@ -84,6 +84,15 @@ impl<T: Clone + Send + Sync + 'static> EntityCollection<T> {
             .map(|time| time.elapsed())
     }
 
+    /// Whether the last complete read failed, so that what is here is from
+    /// an earlier one, or was never read.
+    pub(crate) fn read_failed(&self) -> bool {
+        self.refresh
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .failed
+    }
+
     /// Begin a mutation batch.
     ///
     /// While the returned guard is alive, mutations update the collection

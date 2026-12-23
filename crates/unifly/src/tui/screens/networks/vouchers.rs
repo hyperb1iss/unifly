@@ -170,6 +170,9 @@ impl NetworksScreen {
                 "Vouchers come from the Integration API, which this profile cannot reach. Add \
                  an API key to it to see them."
             }
+            Some(true) if self.failed_reads.vouchers => {
+                "Vouchers could not be read. Press ^r to try again."
+            }
             Some(true) => "No hotspot vouchers on this site. Press c to make some.",
         }
     }

@@ -199,6 +199,9 @@ impl NetworksScreen {
                 "DNS records come from the Integration API, which this profile cannot reach. \
                  Add an API key to it to see them."
             }
+            Some(_) if self.failed_reads.dns_policies => {
+                "DNS records could not be read. Press ^r to try again."
+            }
             Some(_) => "No local DNS records on this site. Press c to add one.",
         }
     }
