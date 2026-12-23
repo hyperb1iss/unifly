@@ -290,6 +290,42 @@ fn an_alarm_a_device_row_explains_is_not_repeated() {
 }
 
 #[test]
+fn a_device_row_hides_only_the_alarm_it_explains() {
+    let mut screen = healthy();
+    let mut fleet = fleet();
+    fleet[1] = with("sw-core", SW, "Switch", |switch| {
+        switch.state = DeviceState::Offline;
+        switch.firmware_updatable = true;
+    });
+    fleet[2] = with("ap-loft", AP, "AccessPoint", |ap| {
+        ap.firmware_updatable = true;
+    });
+    devices(&mut screen, fleet);
+    alarms(
+        &mut screen,
+        vec![
+            alarm("a", "Warning", "sw-core disconnected.", Some(SW)),
+            alarm("b", "Error", "sw-core was disconnected", Some(SW)),
+            alarm("c", "Critical", "Power supply 2 failed", Some(SW)),
+            alarm("d", "Info", "Firmware 7.1 is available", Some(AP)),
+            alarm("e", "Info", "ap-loft changed its channel", Some(AP)),
+            alarm("f", "Error", "Port 4 disconnected", Some(SW)),
+        ],
+    );
+
+    assert_eq!(
+        texts(&screen),
+        [
+            "sw-core is offline",
+            "Power supply 2 failed",
+            "Port 4 disconnected",
+            "ap-loft changed its channel",
+            "ap-loft has a firmware update",
+        ]
+    );
+}
+
+#[test]
 fn a_backlog_of_alarms_shares_a_row_that_opens_the_list() {
     let mut screen = healthy();
     let backlog = (0..40).map(|index| {
@@ -379,6 +415,36 @@ fn a_failed_alarm_read_clears_no_alarm_and_admits_the_gap() {
     );
     let text = draw(&screen, 120, 34);
     assert!(text.contains("Alarms could not be read"), "{text}");
+}
+
+#[test]
+fn health_that_was_not_read_again_or_says_nothing_is_not_all_clear() {
+    let gap = |screen: &DashboardScreen, why: &'static str| {
+        assert_eq!(screen.coverage(), Coverage::Except(why));
+        let text = draw(screen, 185, 50);
+        assert!(!text.contains("All clear"), "{text}");
+        assert!(text.contains(why), "{text}");
+    };
+    let mut screen = healthy();
+    assert_eq!(screen.coverage(), Coverage::Full);
+
+    let mut failing = ok("wan");
+    failing["status"] = json!("warning");
+    send(&mut screen, &health(&[failing]));
+    send(&mut screen, &Action::HealthFailed);
+    // The rest of the site is still fresh, and clears no old problem.
+    devices(&mut screen, fleet());
+    gap(&screen, "Site health could not be read");
+    assert_eq!(texts(&screen), ["The internet connection is unsteady"]);
+
+    let mut unknown = ok("wan");
+    unknown["status"] = json!("unknown");
+    send(&mut screen, &health(&[unknown.clone()]));
+    gap(&screen, "The controller reports no site health");
+
+    // One part it knows nothing of, such as a VPN nobody set up, is no gap.
+    send(&mut screen, &health(&[unknown, ok("wlan")]));
+    assert_eq!(screen.coverage(), Coverage::Full);
 }
 
 #[test]

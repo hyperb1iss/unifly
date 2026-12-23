@@ -54,7 +54,8 @@ fn fields(screen: &ClientsScreen, client: &Client) -> Vec<Field> {
     ];
     fields.extend(grid::ipv6_fields(&client.ipv6_addresses));
     fields.extend([
-        Field::new("MAC", client.mac.to_string()).color(theme::accent_tertiary()),
+        Field::optional("MAC", client.hardware_mac().map(ToString::to_string))
+            .color(theme::accent_tertiary()),
         Field::optional("Network", network(screen, client)),
         Field::optional("Uplink", screen.links.uplink_label(client)),
         Field::optional("Connected", client.connected_at.map(connected_for)),

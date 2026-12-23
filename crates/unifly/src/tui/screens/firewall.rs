@@ -3,7 +3,7 @@
 //! for (enable, disable, delete, and moving a policy).
 
 #[cfg(test)]
-mod fixtures;
+pub(super) mod fixtures;
 mod input;
 mod render;
 mod reorder;

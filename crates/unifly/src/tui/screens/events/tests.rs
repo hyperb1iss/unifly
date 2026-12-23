@@ -316,7 +316,7 @@ fn a_paused_feed_holds_still_and_counts_what_arrived() {
 #[test]
 fn a_paused_cursor_follows_its_event_through_evictions_and_late_arrivals() {
     let mut screen = connected(FULL);
-    screen.feed = super::feed::Feed::new(5);
+    screen.feed = super::listing::Listing::new(5);
     receive(&mut screen, 2..7);
     press(&mut screen, KeyCode::Char(' '));
     press(&mut screen, KeyCode::Char('k'));
@@ -563,7 +563,7 @@ fn h_and_l_step_the_category_filter() {
     assert!(draw(&screen)[0].contains("Events (6)"));
     // The strip wraps.
     press(&mut screen, KeyCode::Char('h'));
-    assert_eq!(screen.category, Some(EventCategory::Unknown));
+    assert_eq!(screen.feed.category(), Some(EventCategory::Unknown));
     assert!(
         draw(&screen)
             .iter()
@@ -1037,7 +1037,7 @@ fn an_empty_window_widens_by_itself_until_there_is_nothing_older() {
 #[test]
 fn a_full_feed_says_the_limit_is_why_nothing_older_shows() {
     let mut screen = connected(FULL);
-    screen.feed = super::feed::Feed::new(6);
+    screen.feed = super::listing::Listing::new(6);
     receive(&mut screen, 10..14);
 
     // The page fills the feed and its oldest rows have nowhere to go.
@@ -1184,7 +1184,7 @@ fn a_paused_feed_holds_its_rows_when_older_history_lands() {
 #[test]
 fn a_paused_feed_at_its_cap_holds_its_rows_as_new_events_arrive() {
     let mut screen = connected(FULL);
-    screen.feed = super::feed::Feed::new(40);
+    screen.feed = super::listing::Listing::new(40);
     receive(&mut screen, 10..50);
     press(&mut screen, KeyCode::Char(' '));
     let before = shown_events(&screen);
@@ -1201,7 +1201,7 @@ fn a_paused_feed_at_its_cap_holds_its_rows_as_new_events_arrive() {
 #[test]
 fn a_detail_closes_when_its_event_falls_off_a_full_feed() {
     let mut screen = connected(FULL);
-    screen.feed = super::feed::Feed::new(5);
+    screen.feed = super::listing::Listing::new(5);
     receive(&mut screen, 0..5);
     press(&mut screen, KeyCode::Char('g'));
     press(&mut screen, KeyCode::Enter);

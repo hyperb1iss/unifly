@@ -543,6 +543,9 @@ pub enum Action {
     WifiBroadcastsUpdated(Arc<Vec<Arc<WifiBroadcast>>>),
     EventReceived(Arc<Event>),
     HealthUpdated(Arc<Vec<unifly_api::HealthSummary>>),
+    /// The last refresh could not read site health, so what screens hold
+    /// is from an earlier one.
+    HealthFailed,
     WifiNeighborsUpdated(Arc<Vec<RogueAp>>),
     WifiChannelsUpdated(Arc<Vec<ChannelAvailability>>),
     WifiClientDetailLoaded {

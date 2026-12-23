@@ -227,7 +227,7 @@ impl DashboardScreen {
     pub(super) fn render_health(&self, frame: &mut Frame, area: Rect) {
         let block = self.panel_block(Panel::Health, "Health");
         let width = usize::from(block.inner(area).width);
-        let mut lines: Vec<Line> = if self.health.is_empty() {
+        let mut lines: Vec<Line> = if self.health.reports.is_empty() {
             let why = if self.access.is_some_and(|access| !access.session) {
                 "Site health needs a controller session"
             } else {

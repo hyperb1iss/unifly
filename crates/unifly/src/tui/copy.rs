@@ -60,14 +60,15 @@ impl Copyable {
             .collect()
     }
 
-    /// The address the client lists show, then its MAC.
+    /// The address the client lists show, then its MAC when it has one.
     pub fn client(client: &Client) -> Vec<Self> {
         let ip = client
             .primary_address()
             .map(|ip| Self::new("IP", ip.to_string()));
-        ip.into_iter()
-            .chain([Self::new("MAC", client.mac.to_string())])
-            .collect()
+        let mac = client
+            .hardware_mac()
+            .map(|mac| Self::new("MAC", mac.to_string()));
+        ip.into_iter().chain(mac).collect()
     }
 
     /// A record known by its name, then its ID.

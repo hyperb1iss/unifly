@@ -1,9 +1,20 @@
 //! The site's subsystems as the controller's health report describes them:
 //! their state, and why one is not ok when the report says.
 
+use std::sync::Arc;
+
 use unifly_api::{DeviceType, HealthSummary};
 
 use super::DashboardScreen;
+
+/// The last site health report the controller gave.
+#[derive(Debug, Default)]
+pub(super) struct Health {
+    pub(super) reports: Arc<Vec<HealthSummary>>,
+    /// The last refresh could not read it, so `reports` may be out of
+    /// date.
+    pub(super) failed: bool,
+}
 
 /// What a person calls the parts of a network. The controller reports the
 /// first as two subsystems: the WAN link and the internet beyond it.
@@ -83,7 +94,10 @@ fn field(health: &HealthSummary, key: &str) -> Option<usize> {
 
 impl DashboardScreen {
     pub(super) fn report(&self, name: &str) -> Option<&HealthSummary> {
-        self.health.iter().find(|health| health.subsystem == name)
+        self.health
+            .reports
+            .iter()
+            .find(|health| health.subsystem == name)
     }
 
     /// The worst state among the reports that make up `subsystem`.

@@ -108,7 +108,8 @@ impl EventsScreen {
                 .name
                 .clone()
                 .or_else(|| client.hostname.clone())
-                .unwrap_or_else(|| client.mac.to_string());
+                .or_else(|| client.hardware_mac().map(ToString::to_string))
+                .unwrap_or_else(|| "unnamed client".into());
             lines.push(address_line(label("IP now"), name, address));
         }
 

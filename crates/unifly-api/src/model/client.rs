@@ -113,6 +113,15 @@ pub struct Client {
 }
 
 impl Client {
+    /// The client's MAC address. A VPN client has none, and `mac` then
+    /// holds a stand-in made from the record's ID, which keys the client
+    /// but is no address of anything.
+    pub fn hardware_mac(&self) -> Option<&MacAddress> {
+        MacAddress::try_new(self.mac.as_str())
+            .is_ok()
+            .then_some(&self.mac)
+    }
+
     /// Every address the client holds: its IPv4 one, then its IPv6 ones.
     pub fn addresses(&self) -> impl Iterator<Item = IpAddr> + '_ {
         self.ip

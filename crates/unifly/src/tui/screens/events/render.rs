@@ -147,14 +147,14 @@ impl EventsScreen {
             return;
         }
 
-        let view = self.view();
+        let view = self.feed.view();
         self.place_chips(inner.width);
         let title = self.feed_title(view.len());
         let history = self.history_line(border.saturating_sub(title.width() + 2));
         let block = block
             .title(title)
             .title(history)
-            .title_bottom(self.position_line(&view));
+            .title_bottom(self.position_line(view));
         frame.render_widget(block, area);
 
         let [toolbar, body] =
@@ -162,7 +162,7 @@ impl EventsScreen {
         self.render_toolbar(frame, toolbar);
 
         let detail = self.detail_open && self.selected().is_some();
-        let list_rows = self.list_rows(&view, usize::from(body.height));
+        let list_rows = self.list_rows(view, usize::from(body.height));
         let place = |area: Rect| {
             place_detail(area, list_rows, |width, _| {
                 let lines = self.detail_lines(width).map_or(0, |lines| lines.len() + 2);
@@ -186,11 +186,11 @@ impl EventsScreen {
         }
 
         if !detail {
-            self.render_event_list(frame, body, &view);
+            self.render_event_list(frame, body, view);
             return;
         }
         let place = place(body);
-        self.render_event_list(frame, place.list, &view);
+        self.render_event_list(frame, place.list, view);
         if let Some((event, lines)) = self.selected().zip(self.detail_lines(place.detail.width)) {
             Self::render_detail(frame, place.detail, event, lines);
         }
@@ -245,7 +245,7 @@ impl EventsScreen {
         // The event fills it alone. The day line under it says it is older.
         let bare_top = days.leaves_a_line(first, view.len() - 1, rows);
         first -= usize::from(bare_top);
-        let cursor_row = self.paused.then(|| self.cursor_row(view));
+        let cursor_row = self.paused.then(|| self.cursor_row());
         let width = usize::from(area.width);
         let message_columns = width.saturating_sub(LEAD_COLUMNS + TIME_COLUMNS + CATEGORY_COLUMNS);
 
@@ -316,7 +316,7 @@ impl EventsScreen {
         let first = if self.paused {
             // The row the anchored event is on now, wherever arrivals and
             // evictions have moved it.
-            let cursor = self.cursor_row(view);
+            let cursor = self.cursor_row();
             view.partition_point(|index| *index < self.anchor.get())
                 .clamp(days.earliest_first(cursor, rows), cursor)
                 .min(last_first)

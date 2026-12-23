@@ -1,15 +1,16 @@
 use std::sync::Arc;
 
 use super::ClientsScreen;
+use super::labels::LinkIndex;
 use super::view::{ClientSort, filter_matches};
 
 use ratatui::widgets::TableState;
-use unifly_api::{Client, EntityId};
+use unifly_api::{Client, EntityId, MacAddress};
 
 use crate::cli::commands::util::order;
 use crate::tui::action::{Action, ClientTypeFilter, Notification};
 use crate::tui::screens::devices::view::wrapped;
-use crate::tui::table::{TableScroll, reselect};
+use crate::tui::table::{Rows, TableScroll, reselect};
 
 /// Where a list the screen asks the controller for stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,7 +29,7 @@ impl ClientsScreen {
         Self {
             focused: false,
             clients: Arc::new(Vec::new()),
-            links: super::labels::LinkIndex::default(),
+            links: LinkIndex::default(),
             access: None,
             table_state: TableState::default(),
             table_scroll: TableScroll::default(),
@@ -42,43 +43,58 @@ impl ClientsScreen {
             offline_blocked: Arc::new(Vec::new()),
             offline_blocked_status: Fetch::default(),
             blocked_rows: Vec::new(),
+            rows: Rows::default(),
         }
     }
 
-    /// Clients shown in the table: the ones passing the type filter and
-    /// the search query, in the chosen order. The Blocked filter also
-    /// lists the blocked clients that are off the network.
-    pub(super) fn filtered_clients(&self) -> Vec<&Arc<Client>> {
+    /// Clients shown in the table, in the order it shows them.
+    pub(super) fn filtered_clients(&self) -> &[Arc<Client>] {
+        &self.rows
+    }
+
+    /// List the clients again: the ones passing the type filter and the
+    /// search query, in the chosen order. The Blocked filter also lists
+    /// the blocked clients that are off the network.
+    fn relist(&mut self) {
         let query = self.search_query.to_lowercase();
         let rows: &[Arc<Client>] = if self.filter == ClientTypeFilter::Blocked {
             &self.blocked_rows
         } else {
             &self.clients
         };
-        let mut clients: Vec<&Arc<Client>> = rows
+        let mut clients: Vec<Arc<Client>> = rows
             .iter()
             .filter(|client| filter_matches(self.filter, client))
             .filter(|client| query.is_empty() || matches_query(client, &query))
+            .cloned()
             .collect();
         self.sort.apply(&mut clients);
-        clients
+        self.rows = clients.into();
+    }
+
+    /// Take new device or network names. The rows hold the same clients,
+    /// but are measured again when what they say about where one is has
+    /// changed. Most device snapshots bring only new figures.
+    fn relabel(&mut self, set: impl FnOnce(&mut LinkIndex)) {
+        let before = self.links.clone();
+        set(&mut self.links);
+        if self.links != before {
+            self.relist();
+        }
     }
 
     pub(super) fn selected_index(&self) -> usize {
         self.table_state.selected().unwrap_or(0)
     }
 
-    pub(super) fn detail_client_index(&self, filtered: &[&Arc<Client>]) -> Option<usize> {
+    /// The row of the client the detail is open on.
+    pub(super) fn detail_client_index(&self) -> Option<usize> {
         let id = self.detail_client_id.as_ref()?;
-        filtered.iter().position(|client| client.id == *id)
+        self.rows.iter().position(|client| client.id == *id)
     }
 
-    pub(super) fn detail_client<'a>(
-        &self,
-        filtered: &'a [&Arc<Client>],
-    ) -> Option<&'a Arc<Client>> {
-        let idx = self.detail_client_index(filtered)?;
-        filtered.get(idx).copied()
+    pub(super) fn detail_client(&self) -> Option<&Arc<Client>> {
+        self.rows.get(self.detail_client_index()?)
     }
 
     pub(super) fn select(&mut self, idx: usize) {
@@ -171,37 +187,30 @@ impl ClientsScreen {
         self.request_offline_blocked()
     }
 
-    /// Re-point the cursor after the rows changed. An open detail keeps
+    /// List the clients again after something that decides the rows
+    /// changed, and re-point the cursor in them. An open detail keeps
     /// the cursor on its client and closes when the rows no longer hold
     /// it, so the pane never describes a client the table hides.
     /// Otherwise the cursor follows `follow`; when that client is gone it
     /// goes to the top after a view change (`reset_to_top`) and holds its
     /// row after a refresh.
     fn reconcile_selection(&mut self, follow: Option<&EntityId>, reset_to_top: bool) {
-        let (detail_idx, followed) = {
-            let filtered = self.filtered_clients();
-            let detail_idx = if self.detail_open {
-                self.detail_client_index(&filtered)
-            } else {
-                None
-            };
-            let previous = if reset_to_top {
-                Some(0)
-            } else {
-                self.table_state.selected()
-            };
-            let followed = reselect(filtered.iter().map(|client| &client.id), follow, previous);
-            (detail_idx, followed)
-        };
-
+        self.relist();
         if self.detail_open {
-            if let Some(index) = detail_idx {
+            if let Some(index) = self.detail_client_index() {
                 self.table_state.select(Some(index));
                 return;
             }
             self.close_detail();
         }
 
+        let previous = if reset_to_top {
+            Some(0)
+        } else {
+            self.table_state.selected()
+        };
+        let ids = self.rows.iter().map(|client| &client.id);
+        let followed = reselect(ids, follow, previous);
         self.table_state.select(Some(followed.unwrap_or(0)));
     }
 
@@ -213,7 +222,7 @@ impl ClientsScreen {
     }
 
     pub(super) fn selected_client(&self) -> Option<&Arc<Client>> {
-        self.filtered_clients().get(self.selected_index()).copied()
+        self.rows.get(self.selected_index())
     }
 
     pub(super) fn selected_client_id(&self) -> Option<EntityId> {
@@ -254,14 +263,10 @@ impl ClientsScreen {
                 "That client is no longer connected",
             )));
         }
-        let listed = |screen: &Self| {
-            screen
-                .filtered_clients()
-                .iter()
-                .any(|client| client.id == *id)
-        };
+        let listed = |screen: &Self| screen.rows.iter().any(|client| client.id == *id);
         if !listed(self) {
             self.search_query.clear();
+            self.relist();
         }
         if !listed(self) {
             self.filter = ClientTypeFilter::All;
@@ -294,8 +299,8 @@ impl ClientsScreen {
                     Fetch::Unavailable(reason.clone()),
                 );
             }
-            Action::DevicesUpdated(devices) => self.links.set_devices(devices),
-            Action::NetworksUpdated(networks) => self.links.set_networks(networks),
+            Action::DevicesUpdated(devices) => self.relabel(|links| links.set_devices(devices)),
+            Action::NetworksUpdated(networks) => self.relabel(|links| links.set_networks(networks)),
             Action::AccessUpdated(access) => self.access = Some(*access),
             Action::ControllerChanged => self.reset(),
             Action::ShowClient(id) => return self.show_client(id),
@@ -316,7 +321,7 @@ fn matches_query(client: &Client, query: &str) -> bool {
     holds(client.name.as_deref())
         || holds(client.hostname.as_deref())
         || crate::tui::search::address_matches(client.addresses(), query)
-        || client.mac.to_string().to_lowercase().contains(query)
+        || holds(client.hardware_mac().map(MacAddress::as_str))
 }
 
 #[cfg(test)]

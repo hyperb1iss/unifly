@@ -297,12 +297,15 @@ fn ports_up(device: &Device) -> Option<String> {
     if !device.has_switching || device.ports.is_empty() {
         return None;
     }
-    let up = device
-        .ports
-        .iter()
-        .filter(|port| port.state == PortState::Up)
-        .count();
-    Some(format!("{up}/{}", device.ports.len()))
+    // A port whose state nobody reported is neither up nor down, so it is
+    // in neither number.
+    let known = || {
+        let ports = device.ports.iter();
+        ports.filter(|port| port.state != PortState::Unknown)
+    };
+    let up = known().filter(|port| port.state == PortState::Up).count();
+    let total = known().count();
+    (total > 0).then(|| format!("{up}/{total}"))
 }
 
 /// `text` with the update marker after it in the warning color.
@@ -621,6 +624,26 @@ mod tests {
                 assert_eq!(end(&rows[4], bravo), edge, "{rows:#?}");
             }
         }
+    }
+
+    #[test]
+    fn a_port_of_unknown_state_is_not_counted_as_down() {
+        let counted = |states: [&str; 4]| {
+            let mut switch = Arc::unwrap_or_clone(switch(1, "sw-core", 4));
+            for (port, state) in switch.ports.iter_mut().zip(states) {
+                port.state = serde_json::from_value(json!(state)).expect("port state");
+            }
+            super::ports_up(&switch)
+        };
+        assert_eq!(
+            counted(["Up", "Down", "Up", "Down"]).as_deref(),
+            Some("2/4")
+        );
+        assert_eq!(
+            counted(["Up", "Down", "Unknown", "Unknown"]).as_deref(),
+            Some("1/2")
+        );
+        assert_eq!(counted(["Unknown"; 4]), None);
     }
 
     #[test]

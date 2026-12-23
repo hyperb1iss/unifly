@@ -7,7 +7,7 @@
 //! row explains is left out.
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
@@ -217,6 +217,26 @@ fn is_down(state: DeviceState) -> bool {
     )
 }
 
+/// Whether the row that `device` has in the list already says what `alarm`
+/// does. A device that is down may have raised the fault that took it down,
+/// so only the loss of contact itself goes without saying.
+fn explains(device: &Device, alarm: &Alarm) -> bool {
+    let message = alarm.message.trim().trim_end_matches('.').to_lowercase();
+    if is_down(device.state) {
+        let name = device_name(device).to_lowercase();
+        let rest = message.strip_prefix(&name).unwrap_or(&message);
+        return message.contains("lost contact")
+            || matches!(
+                rest.trim_start(),
+                "disconnected" | "was disconnected" | "is offline" | "went offline"
+            );
+    }
+    device.state == DeviceState::Online
+        && device.firmware_updatable
+        && alarm.severity == EventSeverity::Info
+        && message.contains("firmware")
+}
+
 /// What a device that is not online is doing, as the end of a sentence.
 fn doing(state: DeviceState) -> &'static str {
     match state {
@@ -293,8 +313,14 @@ impl DashboardScreen {
             Coverage::Except("Alarms could not be read")
         } else if self.alarms.active.is_none() {
             Coverage::Except("Reading the alarms\u{2026}")
-        } else if self.health.is_empty() {
+        } else if self.health.failed {
+            Coverage::Except("Site health could not be read")
+        } else if self.health.reports.is_empty() {
             Coverage::Except("Site health has not been read")
+        } else if Subsystem::ALL.map(|subsystem| self.health_state(subsystem))
+            == [HealthState::Unknown; 4]
+        {
+            Coverage::Except("The controller reports no site health")
         } else {
             Coverage::Full
         }
@@ -437,19 +463,13 @@ impl DashboardScreen {
 
     /// Alarms no device's own row explains already.
     fn alarm_concerns(&self) -> Vec<Concern> {
-        // One that is only updating says nothing about a fault it raised.
-        let explained: HashSet<&MacAddress> = self
-            .devices
-            .iter()
-            .filter(|device| is_down(device.state))
-            .map(|device| &device.mac)
-            .collect();
-        let outdated: HashSet<&MacAddress> = self
-            .devices
-            .iter()
-            .filter(|device| device.firmware_updatable)
-            .map(|device| &device.mac)
-            .collect();
+        let explained = |alarm: &Alarm| {
+            alarm.device_mac.as_ref().is_some_and(|mac| {
+                self.devices
+                    .iter()
+                    .any(|device| device.mac == *mac && explains(device, alarm))
+            })
+        };
         // Some controllers raise the same alarm again each time it recurs.
         let mut raised: HashMap<(&str, Option<&MacAddress>), usize> = HashMap::new();
         let mut alarms: Vec<&Alarm> = self
@@ -457,12 +477,7 @@ impl DashboardScreen {
             .active
             .iter()
             .flatten()
-            .filter(|alarm| {
-                !alarm.device_mac.as_ref().is_some_and(|mac| {
-                    explained.contains(mac)
-                        || (alarm.severity == EventSeverity::Info && outdated.contains(mac))
-                })
-            })
+            .filter(|alarm| !explained(alarm))
             .collect();
         alarms.sort_by_key(|alarm| std::cmp::Reverse((alarm.severity, alarm.timestamp)));
         alarms.retain(|alarm| {

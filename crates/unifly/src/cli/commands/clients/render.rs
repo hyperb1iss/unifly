@@ -4,8 +4,8 @@ use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 use tabled::Tabled;
-use unifly_api::Client;
 use unifly_api::session_models::SessionUserEntry;
+use unifly_api::{Client, MacAddress};
 
 use crate::cli::output::Painter;
 
@@ -49,7 +49,10 @@ pub(super) fn detail(client: &Arc<Client>) -> String {
         format!("ID:        {}", client.id),
         format!("Name:      {}", client.name.as_deref().unwrap_or("-")),
         format!("Hostname:  {}", client.hostname.as_deref().unwrap_or("-")),
-        format!("MAC:       {}", client.mac),
+        format!(
+            "MAC:       {}",
+            client.hardware_mac().map_or("-", MacAddress::as_str)
+        ),
         format!(
             "IP:        {}",
             client.ip.map_or_else(|| "-".into(), |ip| ip.to_string())

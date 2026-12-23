@@ -1,11 +1,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use jiff::Timestamp;
+
 use crate::tui::action::Action;
 use crate::tui::widgets::hyperchart::axis;
 use unifly_api::DeviceType;
 
 use super::attention::Alarms;
+use super::subsystems::Health;
 use super::{
     BANDWIDTH_SCALE_PERCENTILE, BANDWIDTH_SCALE_WINDOW_SAMPLES, BANDWIDTH_TICK_COUNT,
     BandwidthSample, DashboardScreen, LIVE_CHART_SAMPLE_INTERVAL, LIVE_CHART_WINDOW_SAMPLES,
@@ -82,6 +85,13 @@ impl DashboardScreen {
         self.peak_tx.max(self.peak_rx) > previous_peak
     }
 
+    /// The pulse for a rate that just arrived and tops the ones before it.
+    fn pulse_on_new_peak(&mut self) -> Option<Action> {
+        let (tx_bps, rx_bps) = self.current_bandwidth()?;
+        let peak = self.update_peaks(tx_bps, rx_bps);
+        (peak && self.focused).then_some(Action::ChartPeak)
+    }
+
     pub(super) fn bandwidth_scale_reference(series: &[(f64, f64)]) -> f64 {
         let mut values: Vec<f64> = series
             .iter()
@@ -119,19 +129,21 @@ impl DashboardScreen {
         }
     }
 
-    /// Record that a WAN rate arrived at `now`. Two sources report in the
-    /// same refresh, so arrivals a moment apart count as one.
-    fn note_bandwidth(&mut self, now: Instant) {
+    /// Record that a WAN rate was measured at `at`. Two sources report in
+    /// the same refresh, so readings a moment apart count as one, and one
+    /// seen before is no news however often its device reports.
+    fn note_bandwidth(&mut self, at: Instant) {
         if let Some(seen) = self.bandwidth_seen_at {
-            let gap = now.duration_since(seen);
-            if gap >= SAME_REFRESH {
-                self.bandwidth_gap = Some(gap);
+            let gap = at.saturating_duration_since(seen);
+            if gap < SAME_REFRESH {
+                return;
             }
+            self.bandwidth_gap = Some(gap);
         }
-        self.bandwidth_seen_at = Some(now);
+        self.bandwidth_seen_at = Some(at);
     }
 
-    /// How long ago the WAN rate last arrived, once that is long enough
+    /// How long ago the WAN rate was last measured, once that is long enough
     /// that it no longer describes the link: three refreshes at the pace
     /// they have been arriving, or at once when the controller is gone.
     /// One failed refresh is neither: the rate it would have brought is
@@ -222,6 +234,7 @@ impl DashboardScreen {
             Action::DevicesUpdated(_)
                 | Action::ClientsUpdated(_)
                 | Action::HealthUpdated(_)
+                | Action::HealthFailed
                 | Action::AlarmsLoaded(_)
                 | Action::AlarmsFailed(_)
                 | Action::AccessUpdated(_)
@@ -263,24 +276,18 @@ impl DashboardScreen {
                     .iter()
                     .find(|d| d.device_type == DeviceType::Gateway)
                     .and_then(|gw| {
-                        gw.stats
-                            .uplink_bandwidth
-                            .as_ref()
-                            .map(|bw| BandwidthSample {
-                                tx_bps: bw.tx_bytes_per_sec,
-                                rx_bps: bw.rx_bytes_per_sec,
-                                captured_at: now,
-                            })
+                        let rate = gw.stats.uplink_bandwidth?;
+                        let measured = gw.stats.uplink_measured_at;
+                        Some(BandwidthSample {
+                            tx_bps: rate.tx_bytes_per_sec,
+                            rx_bps: rate.rx_bytes_per_sec,
+                            captured_at: measured.map_or(now, |at| instant_of(at, now)),
+                        })
                     });
-                if self.device_bandwidth.is_some() {
-                    self.note_bandwidth(now);
+                if let Some(sample) = self.device_bandwidth {
+                    self.note_bandwidth(sample.captured_at);
                 }
-                if let Some((tx_bps, rx_bps)) = self.current_bandwidth()
-                    && self.update_peaks(tx_bps, rx_bps)
-                    && self.focused
-                {
-                    return Some(Action::ChartPeak);
-                }
+                return self.pulse_on_new_peak();
             }
             Action::ClientsUpdated(clients) => {
                 self.clients = Arc::clone(clients);
@@ -315,34 +322,40 @@ impl DashboardScreen {
                 };
             }
             Action::HealthUpdated(health) => {
-                self.health = Arc::clone(health);
+                self.health = Health {
+                    reports: Arc::clone(health),
+                    failed: false,
+                };
                 let now = Instant::now();
                 self.last_data_update = Some(now);
-                self.health_bandwidth = self
-                    .health
+                self.health_bandwidth = health
                     .iter()
                     .find(|health| health.subsystem == "wan")
-                    .filter(|wan| wan.tx_bytes_r.is_some() || wan.rx_bytes_r.is_some())
-                    .map(|wan| BandwidthSample {
-                        tx_bps: wan.tx_bytes_r.unwrap_or(0),
-                        rx_bps: wan.rx_bytes_r.unwrap_or(0),
+                    .and_then(|wan| wan.tx_bytes_r.zip(wan.rx_bytes_r))
+                    .map(|(tx_bps, rx_bps)| BandwidthSample {
+                        tx_bps,
+                        rx_bps,
                         captured_at: now,
                     });
                 if self.health_bandwidth.is_some() {
                     self.note_bandwidth(now);
                 }
-                if let Some((tx_bps, rx_bps)) = self.current_bandwidth()
-                    && self.update_peaks(tx_bps, rx_bps)
-                    && self.focused
-                {
-                    return Some(Action::ChartPeak);
-                }
+                return self.pulse_on_new_peak();
             }
+            // The old report still stands: a failed read clears no problem.
+            Action::HealthFailed => self.health.failed = true,
             _ => {}
         }
 
         None
     }
+}
+
+/// When `at` was on the clock that `now` reads, which cannot go back past
+/// the start of the machine.
+fn instant_of(at: Timestamp, now: Instant) -> Instant {
+    let age = Timestamp::now().duration_since(at).unsigned_abs();
+    now.checked_sub(age).unwrap_or(now)
 }
 
 #[cfg(test)]

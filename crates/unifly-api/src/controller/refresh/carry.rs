@@ -6,11 +6,13 @@ use crate::model::{Client, Device, EntityId, Ipv6Mode, MacAddress, Network};
 /// a fresh Integration client when the session fetch that supplies them
 /// failed this cycle, so a transient error does not blank them.
 ///
-/// The carried fields are exactly the ones `merge` fills from the session:
+/// The carried fields are the ones `merge` fills from the session:
 /// hostname, IPv6 addresses, network name, traffic counters, wireless info,
 /// uplink MAC, and switch port from the session clients fetch, plus DHCP
-/// reservation data from the session users fetch. Guest state follows the clients fetch and blocked
-/// state the users fetch, which lists every blocked client. Integration's
+/// reservation data from the session users fetch. The live rate is not
+/// among them: an old one would pass for what the client moves now. Guest
+/// state follows the clients fetch and blocked state the users fetch,
+/// which lists every blocked client. Integration's
 /// client conversion sets none of them but the guest state, and a field
 /// the fresh record does set is never overwritten. Link fields
 /// (wireless info, uplink MAC, switch port) are carried only while the
@@ -237,6 +239,7 @@ mod tests {
         assert_eq!(client.network_name.as_deref(), Some("Studio"));
         assert_eq!(client.tx_bytes, Some(1234));
         assert_eq!(client.rx_bytes, Some(5678));
+        assert!(client.bandwidth.is_none(), "an old rate is not a live one");
         assert_eq!(
             client.wireless.as_ref().and_then(|w| w.ssid.as_deref()),
             Some("home")

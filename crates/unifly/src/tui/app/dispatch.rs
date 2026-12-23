@@ -150,6 +150,7 @@ impl App {
             | Action::WifiBroadcastsUpdated(_)
             | Action::EventReceived(_)
             | Action::HealthUpdated(_)
+            | Action::HealthFailed
             | Action::WifiNeighborsUpdated(_)
             | Action::WifiChannelsUpdated(_)
             | Action::WifiClientDetailLoaded { .. }

@@ -219,13 +219,11 @@ fn plugged_in(screen: &DevicesScreen, device: &Device, index: u32) -> Option<Str
     if let Some(downstream) = downstream {
         return Some(device_name(downstream).to_owned());
     }
-    let mut clients = screen.clients.iter().filter(|client| {
-        client.switch_port == Some(index)
-            && screen
-                .attach_device(client)
-                .is_some_and(|at| at.id == device.id)
-    });
-    let first = client_name(clients.next()?).to_owned();
+    let mut clients = screen
+        .detail_clients()
+        .iter()
+        .filter(|listed| listed.via.is_none() && listed.client.switch_port == Some(index));
+    let first = client_name(&clients.next()?.client).to_owned();
     Some(match clients.count() {
         0 => first,
         more => format!("{first} +{more}"),

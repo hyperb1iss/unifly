@@ -48,8 +48,8 @@ pub(super) fn render_screen(screen: &ClientsScreen, frame: &mut Frame, area: Rec
         grid::note(frame, body, &empty_state(screen));
         return;
     }
-    let Some(client) = screen.detail_client(&filtered) else {
-        render_client_table(screen, frame, body, &filtered, screen.selected_index());
+    let Some(client) = screen.detail_client() else {
+        render_client_table(screen, frame, body, screen.selected_index());
         return;
     };
     let rows = u16::try_from(filtered.len() + 1).unwrap_or(u16::MAX);
@@ -57,22 +57,21 @@ pub(super) fn render_screen(screen: &ClientsScreen, frame: &mut Frame, area: Rec
         detail_height(screen, client, width, room)
     });
     let selected = screen
-        .detail_client_index(&filtered)
+        .detail_client_index()
         .unwrap_or_else(|| screen.selected_index());
-    render_client_table(screen, frame, place.list, &filtered, selected);
+    render_client_table(screen, frame, place.list, selected);
     render_detail(screen, frame, place.detail, client);
 }
 
 /// What the status bar offers: the commands the selected client can take,
 /// behind the way into its detail or out of it.
 pub(in crate::tui::screens::clients) fn status_hints(screen: &ClientsScreen) -> Vec<(u8, Hint)> {
-    let filtered = screen.filtered_clients();
-    if let Some(client) = screen.detail_client(&filtered) {
+    if let Some(client) = screen.detail_client() {
         let mut hints = command_hints(screen, client);
         hints.push((0, Hint::button("Esc", "close", KeyCode::Esc)));
         return hints;
     }
-    let Some(client) = filtered.get(screen.selected_index()) else {
+    let Some(client) = screen.selected_client() else {
         return Vec::new();
     };
     let mut hints = vec![(0, Hint::button("Enter", "detail", KeyCode::Enter))];
@@ -166,13 +165,8 @@ pub(super) fn command_hints(screen: &ClientsScreen, client: &Client) -> Vec<(u8,
 
 /// The Clients table: what tells the clients apart, then what each is
 /// doing, with more of both where the width allows.
-fn render_client_table(
-    screen: &ClientsScreen,
-    frame: &mut Frame,
-    area: Rect,
-    filtered: &[&Arc<Client>],
-    selected: usize,
-) {
+fn render_client_table(screen: &ClientsScreen, frame: &mut Frame, area: Rect, selected: usize) {
+    let filtered = &screen.rows;
     let len = filtered.len();
     let selected = selected.min(len.saturating_sub(1));
     let now = jiff::Timestamp::now();
@@ -180,7 +174,7 @@ fn render_client_table(
     let mut sheet = Sheet::new(len, Some(selected));
     identity_columns(&mut sheet, screen, filtered, selected);
     sheet
-        .column("Link", |row| link_cell(&screen.links, filtered[row]))
+        .column("Link", |row| link_cell(&screen.links, &filtered[row]))
         .at_least(8)
         .number();
     let rate = |bytes_per_sec: u64| Some(bytes_fmt::fmt_bits_short(bytes_per_sec));
@@ -223,9 +217,7 @@ fn render_client_table(
         })
         .number();
 
-    let table = sheet.lay_out(area.width).into_table();
-    let state = screen.table_state.with_selected(Some(selected));
-    let state = screen.table_scroll.render(frame, table, area, &state, len);
+    let state = sheet.draw(frame, area, &screen.table_scroll, filtered);
     screen.hits.borrow_mut().push_table_rows(area, &state, len);
 }
 
@@ -233,15 +225,15 @@ fn render_client_table(
 fn identity_columns<'a>(
     sheet: &mut Sheet<'a>,
     screen: &'a ClientsScreen,
-    filtered: &'a [&Arc<Client>],
+    filtered: &'a [Arc<Client>],
     selected: usize,
 ) {
     sheet.column(" Type", move |row| {
-        type_cell(row == selected, filtered[row])
+        type_cell(row == selected, &filtered[row])
     });
     sheet
         .column("Name", move |row| {
-            let name = client_name(filtered[row]).to_owned();
+            let name = client_name(&filtered[row]).to_owned();
             Line::styled(name, theme::row_name(row == selected))
         })
         .max(32)
@@ -255,17 +247,19 @@ fn identity_columns<'a>(
         .max(39)
         .shrink_to(15);
     sheet
-        .column("MAC", |row| filtered[row].mac.to_string())
+        .column("MAC", |row| {
+            known(filtered[row].hardware_mac().map(ToString::to_string))
+        })
         .rank(3);
     sheet
         .column("Network", |row| {
-            known(screen.links.network_label(filtered[row]))
+            known(screen.links.network_label(&filtered[row]))
         })
         .max(20)
         .rank(1);
     sheet
         .column("Uplink", |row| {
-            known(screen.links.uplink_label(filtered[row]))
+            known(screen.links.uplink_label(&filtered[row]))
         })
         .max(32)
         .rank(2);
@@ -277,7 +271,7 @@ fn identity_columns<'a>(
         .max(20)
         .rank(5);
     sheet
-        .column("Radio", |row| known(radio_label(filtered[row])))
+        .column("Radio", |row| known(radio_label(&filtered[row])))
         .rank(6);
 }
 
@@ -337,6 +331,7 @@ fn link_cell(links: &LinkIndex, client: &Client) -> Line<'static> {
 
 #[cfg(test)]
 mod tests {
+    use crate::tui::component::Component;
     use std::sync::Arc;
 
     use crossterm::event::{KeyCode, KeyEvent};
@@ -448,6 +443,21 @@ mod tests {
     }
 
     #[test]
+    fn a_network_or_uplink_renamed_after_the_first_draw_shows_whole() {
+        let mut screen = screen();
+        let first = draw(&screen, 183, 10).join("\n");
+        assert!(first.contains("Render") && first.contains("sw-core"));
+
+        let renamed = network(NETWORK, "Render farm, east", 20);
+        screen.apply_action(&Action::NetworksUpdated(Arc::new(vec![renamed])));
+        let renamed = switch(2, "sw-core-basement-rack", 24);
+        screen.apply_action(&Action::DevicesUpdated(Arc::new(vec![renamed])));
+        let text = draw(&screen, 183, 10).join("\n");
+        assert!(text.contains("Render farm, east"), "{text}");
+        assert!(text.contains("sw-core-basement-rack"), "{text}");
+    }
+
+    #[test]
     fn the_type_is_a_word_and_a_wired_client_shows_its_port_speed() {
         let screen = screen_of(vec![
             client(1, "alpha", &wireless(-55, "aa:bb:cc:dd:ee:02")),
@@ -521,6 +531,29 @@ mod tests {
         let screen = screen_of(vec![client(1, "quiet", &json!({}))]);
         let text = draw(&screen, 120, 10).join("\n");
         assert!(!text.contains("0B/0B"), "{text}");
+    }
+
+    #[test]
+    fn a_client_without_a_mac_shows_and_copies_none() {
+        // What an Integration VPN client is keyed by: its record's ID.
+        let stand_in = "9b2f6c1e:7a3d:4c5b:8e9f:0a1b2c3d4e5f";
+        let vpn = json!({ "client_type": "Vpn", "mac": stand_in, "ip": "10.40.70.5" });
+        let mut screen = screen_of(vec![client(1, "selene-vpn", &vpn)]);
+
+        let table = draw(&screen, 185, 12).join("\n");
+        press(&mut screen, KeyCode::Enter);
+        let detail = draw(&screen, 185, 40).join("\n");
+        for text in [&table, &detail] {
+            assert!(text.contains("MAC") && !text.contains("9b2f"), "{text}");
+        }
+        let copied: Vec<_> = screen.copyable().iter().map(|copy| copy.what).collect();
+        assert_eq!(copied, ["IP"]);
+
+        screen.apply_action(&Action::SearchInput("9b2f".into()));
+        assert!(
+            screen.filtered_clients().is_empty(),
+            "nothing shown says so"
+        );
     }
 
     #[test]

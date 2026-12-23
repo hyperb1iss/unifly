@@ -12,7 +12,7 @@ use unifly_api::model::PortState;
 use unifly_api::{Client, ClientType, Device, EntityId, MacAddress, Network};
 
 /// Device and network names keyed the ways a client refers to them.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct LinkIndex {
     /// Display name by device MAC (the uplink MAC, or an AP's MAC as BSSID).
     device_by_mac: HashMap<MacAddress, String>,

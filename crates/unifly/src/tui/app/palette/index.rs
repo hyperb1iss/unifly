@@ -395,15 +395,18 @@ fn device(device: &Device) -> Entry {
 }
 
 fn client(client: &Client) -> Entry {
-    let mac = || Field::mac(client.mac.to_string());
+    let mac = client.hardware_mac().map(|mac| Field::mac(mac.to_string()));
     let hostname = given(client.hostname.as_ref());
     let name = given(client.name.as_ref()).or(hostname);
     let mut facts: Vec<Field> = client.addresses().map(Field::address).collect();
-    if name.is_some() {
-        facts.insert(facts.len().min(1), mac());
+    if let Some(mac) = mac.clone().filter(|_| name.is_some()) {
+        facts.insert(facts.len().min(1), mac);
     }
     facts.extend(hostname.filter(|host| Some(*host) != name).map(Field::name));
-    let label = name.map_or_else(mac, Field::name);
+    let label = name
+        .map(Field::name)
+        .or(mac)
+        .unwrap_or_else(|| Field::plain("Unnamed client"));
     Entry::new(Target::Client(client.id.clone()), label, facts)
 }
 

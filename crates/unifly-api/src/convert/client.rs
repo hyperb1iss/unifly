@@ -2,14 +2,17 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::integration_types;
 use crate::model::client::{Client, ClientType, GuestAuth, WirelessInfo};
-use crate::model::common::DataSource;
+use crate::model::common::{Bandwidth, DataSource};
 use crate::model::entity_id::{EntityId, MacAddress};
 use crate::session::models::{SessionClientEntry, SessionUserEntry};
 
-use super::helpers::{parse_ip, parse_ipv6_list, parse_iso};
+use super::helpers::{parse_ip, parse_ipv6_list, parse_iso, whole_rate};
+use super::interface::session_radio_freq;
 
 // ── Session API ──────────────────────────────────────────────────
 
+/// The band a channel number suggests. 6 GHz numbers its channels from 1
+/// again, so this only stands in where the radio is not reported.
 fn channel_to_frequency(channel: Option<i32>) -> Option<f32> {
     channel.map(|ch| match ch {
         1..=14 => 2.4,
@@ -18,8 +21,22 @@ fn channel_to_frequency(channel: Option<i32>) -> Option<f32> {
     })
 }
 
+/// What `station` moves right now, or `None` unless both directions are
+/// reported: half a rate would draw the other half as idle.
+pub(crate) fn station_rate(station: &SessionClientEntry) -> Option<Bandwidth> {
+    let wired = station.wired_tx_bytes_r.zip(station.wired_rx_bytes_r);
+    let (tx, rx) = wired
+        .filter(|_| station.is_wired == Some(true))
+        .or_else(|| station.tx_bytes_r.zip(station.rx_bytes_r))?;
+    Some(Bandwidth {
+        tx_bytes_per_sec: whole_rate(tx)?,
+        rx_bytes_per_sec: whole_rate(rx)?,
+    })
+}
+
 impl From<SessionClientEntry> for Client {
     fn from(c: SessionClientEntry) -> Self {
+        let bandwidth = station_rate(&c);
         let is_wired = c.is_wired.unwrap_or(false);
         let client_type = if is_wired {
             ClientType::Wired
@@ -34,7 +51,11 @@ impl From<SessionClientEntry> for Client {
                 ssid: c.essid.clone(),
                 bssid: c.bssid.as_deref().map(MacAddress::new),
                 channel: c.channel.and_then(|ch| ch.try_into().ok()),
-                frequency_ghz: channel_to_frequency(c.channel),
+                frequency_ghz: c
+                    .radio
+                    .as_deref()
+                    .and_then(session_radio_freq)
+                    .or_else(|| channel_to_frequency(c.channel)),
                 signal_dbm: c.signal.or(c.rssi),
                 noise_dbm: c.noise,
                 satisfaction: c.satisfaction.and_then(|s| s.try_into().ok()),
@@ -97,7 +118,7 @@ impl From<SessionClientEntry> for Client {
             is_guest,
             tx_bytes: c.tx_bytes.and_then(|b| b.try_into().ok()),
             rx_bytes: c.rx_bytes.and_then(|b| b.try_into().ok()),
-            bandwidth: None,
+            bandwidth,
             os_name: None,
             device_class: None,
             use_fixedip: c.use_fixedip.unwrap_or(false),
@@ -233,6 +254,58 @@ mod tests {
         assert_eq!(channel_to_frequency(Some(36)), Some(5.0));
         assert_eq!(channel_to_frequency(Some(149)), Some(5.0));
         assert_eq!(channel_to_frequency(None), None);
+    }
+
+    fn station(fields: &serde_json::Value) -> Client {
+        let mut entry = serde_json::json!({ "_id": "abc", "mac": "aa:bb:cc:dd:ee:ff" });
+        for (key, value) in fields.as_object().expect("fields") {
+            entry[key] = value.clone();
+        }
+        serde_json::from_value::<SessionClientEntry>(entry)
+            .expect("session client")
+            .into()
+    }
+
+    #[test]
+    fn a_stations_radio_names_its_band_and_the_channel_only_stands_in() {
+        // Channel 5 is a 6 GHz channel as well as a 2.4 GHz one, and 37 to
+        // 177 name channels in both of the upper bands.
+        for (radio, channel, band) in [
+            (Some("6e"), 5, 6.0),
+            (Some("6e"), 37, 6.0),
+            (Some("na"), 36, 5.0),
+            (Some("ng"), 5, 2.4),
+            (Some("new"), 36, 5.0),
+            (None, 5, 2.4),
+        ] {
+            let client = station(&serde_json::json!({ "radio": radio, "channel": channel }));
+            let wireless = client.wireless.expect("wireless");
+            assert_eq!(wireless.frequency_ghz, Some(band), "{radio:?} {channel}");
+        }
+    }
+
+    #[test]
+    fn a_stations_live_rate_is_read_for_its_kind_of_link() {
+        let rate = |fields: serde_json::Value| {
+            station(&fields)
+                .bandwidth
+                .map(|rate| (rate.tx_bytes_per_sec, rate.rx_bytes_per_sec))
+        };
+        let wireless = serde_json::json!({ "tx_bytes-r": 5_120.6, "rx_bytes-r": "880" });
+        assert_eq!(rate(wireless), Some((5_121, 880)));
+        let wired = serde_json::json!({
+            "is_wired": true, "tx_bytes-r": 1, "rx_bytes-r": 2,
+            "wired-tx_bytes-r": 700, "wired-rx_bytes-r": 0
+        });
+        assert_eq!(rate(wired), Some((700, 0)));
+        let plain = serde_json::json!({ "is_wired": true, "tx_bytes-r": 0, "rx_bytes-r": 0 });
+        assert_eq!(rate(plain), Some((0, 0)), "idle is a rate");
+        // Half a rate or none is not a zero.
+        assert_eq!(rate(serde_json::json!({ "tx_bytes-r": 9 })), None);
+        assert_eq!(
+            rate(serde_json::json!({ "tx_bytes": 9, "rx_bytes": 9 })),
+            None
+        );
     }
 
     #[test]
