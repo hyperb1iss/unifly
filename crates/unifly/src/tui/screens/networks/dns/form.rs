@@ -278,7 +278,7 @@ impl ServiceForm for DnsForm {
     }
 
     fn heading(&self) -> &'static str {
-        " New DNS record "
+        "New DNS record"
     }
 
     fn fields(&self) -> &'static [DnsField] {

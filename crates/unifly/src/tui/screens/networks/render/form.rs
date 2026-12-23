@@ -1,17 +1,18 @@
 use crossterm::event::KeyCode;
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 
 use crate::tui::screens::networks::form::{FieldValue, FieldView, Form};
 use crate::tui::theme;
 use crate::tui::widgets::click::{self, Click, Hint, HitMap};
+use crate::tui::widgets::modal::Modal;
 use crate::tui::widgets::wrap::wrap_clamped;
 
 /// Columns the form takes when the screen has them.
-const FORM_WIDTH: u16 = 62;
+const FORM_WIDTH: u16 = 66;
 /// Columns for a field's label, a nested field's indent included.
 const LABEL_WIDTH: usize = 17;
 /// Columns left of the label: the focus arrow and the changed mark.
@@ -145,26 +146,29 @@ fn field_line(field: &FieldView<'_>, focused: bool, failed: bool, width: usize) 
     Line::from(spans)
 }
 
-/// The form's own buttons. It holds the keyboard, so the status bar has
-/// none for it; moving between fields is in the help overlay.
-fn hint_bar(form: &dyn Form, focused: Option<&FieldView<'_>>) -> click::ClickLine<'static, Click> {
+/// The form's own keys. It holds the keyboard, so the status bar has none
+/// for it; moving between fields is in the help overlay.
+fn keys(form: &dyn Form, focused: Option<&FieldView<'_>>) -> Vec<Hint> {
+    // Nothing takes a key back from the controller.
+    if form.is_saving() {
+        return Vec::new();
+    }
     // Space only acts on a field that takes no typing; on a text field it
     // types a space, so its button shows only where it does something.
-    let mut buttons = Vec::new();
-    match focused.map(|field| &field.value) {
-        Some(FieldValue::Switch(_)) => {
-            buttons.push(Hint::button("Space", "toggle", click::char_key(' ')));
-        }
+    let change = match focused.map(|field| &field.value) {
+        Some(FieldValue::Switch(_)) => Some(Hint::button("Space", "toggle", click::char_key(' '))),
         Some(FieldValue::Choice(_)) => {
-            buttons.push(Hint::button("\u{2190}/\u{2192}", "change", KeyCode::Right));
+            Some(Hint::button("\u{2190}/\u{2192}", "change", KeyCode::Right))
         }
-        _ => {}
-    }
-    buttons.extend([
-        Hint::button("Enter", form.submit_label(), KeyCode::Enter),
-        Hint::button("Esc", "cancel", KeyCode::Esc),
-    ]);
-    click::key_hints(&buttons)
+        _ => None,
+    };
+    change
+        .into_iter()
+        .chain([
+            Hint::button("Enter", form.submit_label(), KeyCode::Enter),
+            Hint::button("Esc", "cancel", KeyCode::Esc),
+        ])
+        .collect()
 }
 
 pub(super) fn render_form(
@@ -173,51 +177,32 @@ pub(super) fn render_form(
     form: &dyn Form,
     hits: &mut HitMap<Click>,
 ) {
-    // The form holds the input while it is open, so it swallows taps on
-    // the rows behind it.
-    hits.push(area, Click::Absorb);
-
-    let width = FORM_WIDTH.min(area.width.saturating_sub(4));
-    let inner_width = usize::from(width.saturating_sub(2));
-    let text_width = inner_width.saturating_sub(4).max(1);
+    let width = FORM_WIDTH.min(area.width.saturating_sub(2));
+    let text_width = usize::from(width.saturating_sub(8)).max(1);
     let fields = form.view();
     let problem = form.problem();
     let status = status_lines(form, text_width);
-    let max_height = area.height.saturating_sub(2);
-    let height_with = |rows: &[FormRow], gap: usize| {
-        u16::try_from(rows.len() + gap + status.len() + 3).unwrap_or(u16::MAX)
+    let height_with = |rows: &[FormRow], air: u16| {
+        u16::try_from(rows.len() + status.len() + 2 * usize::from(air) + 2).unwrap_or(u16::MAX)
     };
 
-    // Short terminals drop the gaps between groups before they scroll.
+    // Short terminals drop the gaps between groups, and the air around the
+    // fields, before they scroll.
     let roomy = body_rows(&fields, problem, text_width, true);
-    let (rows, gap) = if height_with(&roomy, 1) <= max_height {
+    let (rows, air) = if height_with(&roomy, 1) <= area.height.saturating_sub(2) {
         (roomy, 1)
     } else {
         (body_rows(&fields, problem, text_width, false), 0)
     };
-    let height = height_with(&rows, gap).min(max_height);
-    let overlay = Rect::new(
-        area.x + (area.width.saturating_sub(width)) / 2,
-        area.y + (area.height.saturating_sub(height)) / 2,
-        width,
-        height,
-    );
+    let inner = Modal::new(&form.title())
+        .keep_open()
+        .footer(&keys(form, fields.get(form.focus())))
+        .draw(frame, area, (width, height_with(&rows, air)), hits);
+    let inner = inner.inner(Margin::new(0, air));
 
-    frame.render_widget(Clear, overlay);
-    let block = Block::default()
-        .title(form.title())
-        .title_style(theme::title_style())
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(theme::border_focused())
-        .style(Style::default().bg(theme::bg_base()));
-    let inner = block.inner(overlay);
-    frame.render_widget(block, overlay);
-
-    // The hint bar and the status above it always show; the fields scroll
-    // in what is left, keeping the focused one and its error in view.
-    let footer = status.len() + 1;
-    let body_height = usize::from(inner.height).saturating_sub(footer + gap);
+    // The status under the fields always shows; the fields scroll in what
+    // is left, keeping the focused one and its error in view.
+    let body_height = usize::from(inner.height).saturating_sub(status.len());
     let focus_row = rows
         .iter()
         .position(|row| matches!(row, FormRow::Field(index) if *index == form.focus()))
@@ -245,20 +230,12 @@ pub(super) fn render_form(
                 let failed = problem.is_some_and(|(at, _)| at == Some(*index));
                 fields.get(*index).map_or_else(
                     || Line::from(""),
-                    |field| field_line(field, focused, failed, inner_width),
+                    |field| field_line(field, focused, failed, usize::from(inner.width)),
                 )
             }
         };
         lines.push(line);
     }
-    lines.resize_with(body_height + gap, || Line::from(""));
     lines.extend(status);
-    if form.is_saving() {
-        lines.push(Line::from(""));
-    } else {
-        let hint_row = click::paragraph_row(inner, lines.len());
-        lines.push(hint_bar(form, fields.get(form.focus())).draw(hint_row, hits));
-    }
-
     frame.render_widget(Paragraph::new(lines), inner);
 }

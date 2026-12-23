@@ -129,7 +129,7 @@ async fn a_refused_save_keeps_the_form_and_a_good_one_closes_it_on_fresh_data() 
         text.contains("Edit network: Studio"),
         "the form is open:\n{text}"
     );
-    assert!(text.contains("used by Render"), "{text}");
+    assert!(text.contains("by Render"), "{text}");
     assert!(
         app.notices.is_empty(),
         "the failure shows in the form, not a toast"

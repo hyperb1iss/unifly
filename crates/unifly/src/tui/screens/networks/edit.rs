@@ -598,8 +598,8 @@ impl Form for NetworkForm {
     fn title(&self) -> String {
         let modified = if self.is_dirty() { " (modified)" } else { "" };
         match &self.target {
-            Target::Edit { name, .. } => format!(" Edit network: {name}{modified} "),
-            Target::Create => " New network ".to_owned(),
+            Target::Edit { name, .. } => format!("Edit network: {name}{modified}"),
+            Target::Create => "New network".to_owned(),
         }
     }
 

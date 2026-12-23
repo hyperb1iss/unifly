@@ -24,6 +24,7 @@ pub struct Modal<'a> {
     title: &'a str,
     border: Style,
     footer: ClickLine<'static, Click>,
+    outside: Click,
 }
 
 impl<'a> Modal<'a> {
@@ -32,7 +33,15 @@ impl<'a> Modal<'a> {
             title,
             border: theme::border_focused(),
             footer: ClickLine::default(),
+            outside: Click::Key(KeyCode::Esc.into()),
         }
+    }
+
+    /// Keep the box open when a tap misses it, for one that holds a draft
+    /// a stray tap must not throw away.
+    pub fn keep_open(mut self) -> Self {
+        self.outside = Click::Absorb;
+        self
     }
 
     /// Draw the border in `color`, for a box that says more than "I have
@@ -54,7 +63,7 @@ impl<'a> Modal<'a> {
     /// starts under the title's first letter.
     ///
     /// A tap outside the box presses `Esc`, which closes it or answers no,
-    /// and a tap inside that misses its buttons does nothing.
+    /// unless it is to [stay open](Self::keep_open), and a tap inside that misses its buttons does nothing.
     pub fn draw(
         self,
         frame: &mut Frame,
@@ -64,7 +73,7 @@ impl<'a> Modal<'a> {
     ) -> Rect {
         let screen = frame.area();
         let modal = centered(within, size);
-        hits.push(screen, Click::Key(KeyCode::Esc.into()));
+        hits.push(screen, self.outside);
         hits.push(modal, Click::Absorb);
 
         fade(frame.buffer_mut(), screen);
@@ -181,6 +190,19 @@ mod tests {
         assert!(presses(0, 0, KeyCode::Esc));
         assert!(matches!(hits.at(inner.x, inner.y), Some(Click::Absorb)));
         assert!(presses(inner.x, inner.bottom(), KeyCode::Enter));
+    }
+
+    #[test]
+    fn a_box_with_a_draft_in_it_ignores_a_tap_outside() {
+        let mut hits = HitMap::default();
+        Terminal::new(TestBackend::new(60, 20))
+            .expect("terminal")
+            .draw(|frame| {
+                let form = Modal::new("Form").keep_open();
+                form.draw(frame, frame.area(), (40, 10), &mut hits);
+            })
+            .expect("draw");
+        assert!(matches!(hits.at(0, 0), Some(Click::Absorb)));
     }
 
     #[test]
