@@ -78,6 +78,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The install script checks the binary it installed and reports one that
   cannot run. It used to report success.
 - Closing the terminal window while the TUI runs no longer crashes it.
+- A TUI confirmation takes `y` only once all of it has been on screen, and
+  never from a key held down since before. A long one scrolls.
+- After a switch to another controller, nothing from the one before shows up.
+  A change sent there that failed is still reported.
+- Client diagnosis counts two disconnects a second apart as two, and says `at
+  least` or `none in what could be read` when part of the history is missing.
+- The TUI shows a dash or `unknown` for what the controller did not say, such
+  as a client's signal, a client count or a VPN tunnel's state, instead of
+  0 or `down`.
 - `devices locate` uses the Session API with an API key on UniFi OS. The
   Integration action it used is not in the controller's published API.
 - A `--from-file` that cannot be read is named in the error.
@@ -103,6 +112,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   on an MX record. It used to report the update as made.
 - `dns list` and `dns get` show whether a record is enabled, and write an SRV
   service as `_ldap._tcp`. The dot was missing.
+- A create the controller accepted with an answer unifly cannot read exits 0
+  with a warning. It used to fail, which invited a second create.
 - `unifly api` writes and `hotspot guests end` exit 0 when the change was made
   but the answer could not be printed.
 - A record unifly cannot decode is reported with the field that is wrong.
@@ -122,6 +133,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and name the field.
 - A VPN update keeps the secrets its file leaves out. Leaving out a WireGuard
   peer's preshared key used to remove it.
+- `--demo` masks addresses it used to miss: a network's gateway, DHCP and DNS
+  servers, a client's fixed IP, a VPN server's subnet, and serial numbers.
+  Editing a network there no longer sends a stand-in address to the
+  controller.
+- Copying a voucher's code no longer writes it to the notification history.
 - Errors about an answer unifly cannot read name its fields without their
   values. They used to quote the start of the answer, which could hold a VPN
   key or a voucher code.

@@ -485,7 +485,8 @@ store, because a redacting session rewrites those updates and the store
 still holds real names. A screen offers values to `y` and `Y` through
 `Component::copyable()`, most useful first; mark a value the screen does
 not draw as such, and a `--demo` session will not offer it. Never offer a
-secret. The copy leaves as OSC 52 between two frames (`Tui::copy`).
+secret, except a voucher's code, which exists to be handed out: mark it
+`unsaid` and no toast repeats it. The copy leaves as OSC 52 between two frames (`Tui::copy`).
 
 **Topology** lays its map out in whole cells (`screens/topology/layout.rs`)
 at one of four levels (`face.rs`). A level drops facts and never cuts one.

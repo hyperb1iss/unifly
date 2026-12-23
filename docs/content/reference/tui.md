@@ -89,7 +89,7 @@ With nothing typed, the palette lists your last four jumps, the screens, and the
 
 ### Copy to the Clipboard
 
-`y` copies what the selected row is reached by and `Y` copies its identifier. A toast shows the text that was copied.
+`y` copies what the selected row is reached by and `Y` copies its identifier. A toast shows the text that was copied, except for a voucher's code, which would otherwise stay in the notification history.
 
 | Selected row                   | `y`     | `Y`                  |
 | ------------------------------ | ------- | -------------------- |
@@ -141,10 +141,10 @@ Typing still needs a keyboard: search, prompts, the forms on the Networks screen
 Everything the TUI does on the controller reports back the same way:
 
 - **Toasts** stack in the bottom-right corner above the tab bar, up to four at a time, clear of the selected row, and wrap long text instead of cutting it. One never replaces another, so an error is not wiped by the success that lands after it. The newest toast is always drawn: when the stack is taller than the screen the older ones give way, and when a fifth arrives the oldest one that is not a warning or an error goes first, never the one that just arrived. Notes and successes clear after 3 seconds, warnings after 8, errors after 10. `Esc` dismisses warnings and errors, and a tap dismisses any toast.
-- **Confirmations** come before anything disruptive (a restart, a block, a delete, turning a rule on or off). The dialog names the target and says what yes costs. `y` confirms; `n` or `Esc` cancels. A question that arrives late, from a check that ran in the background, never replaces a dialog you are reading and never opens over a prompt or the search bar. It is dropped with a notice to press the key again.
+- **Confirmations** come before anything disruptive (a restart, a block, a delete, turning a rule on or off). The dialog names the target and says what yes costs. `y` confirms; `n` or `Esc` cancels. A question longer than the dialog scrolls with the arrows and the page keys, and `y` works once you have reached its end. A key held down since before the dialog opened does not confirm. A question that arrives late, from a check that ran in the background, opens only when nothing else is open. Otherwise it is dropped with a notice to press the key again.
 - **Prompts** ask for a single value, such as a fixed IP, a port name, or a passphrase. `Enter` saves and `Esc` cancels. The field takes the line-editing keys and a paste. A passphrase is masked, and `Ctrl+t` shows or hides it. A value that cannot be used reopens the prompt on what you typed, saying what is wrong with it.
-- **Progress**: a command shows a progress toast the moment it starts, and its result takes that toast over. When the command lands, the TUI fetches the controller's data again, so the screens show the change without waiting for the next poll.
-- **Checked results**: where the controller's record can be read back (a firewall rule's switch, an SSID's settings, a port's PoE mode or name, a fixed IP), the result is checked against it. A change the controller accepted but did not apply is reported as such, not as done.
+- **Progress**: a command shows a progress toast the moment it starts, which goes when its result appears as the newest toast. When the command lands, the TUI fetches the controller's data again, so the screens show the change without waiting for the next poll.
+- **Checked results**: where the controller's record can be read back (a firewall rule's switch, an SSID's settings, a port's PoE mode or name, a fixed IP), the result is checked against it. A change the controller accepted but did not apply is reported as such, not as done. If you switch to another controller while a change is running, you hear about it only if it may have failed.
 - **History**: `n` opens the last 50 notifications, newest first, with the time each was shown. `Esc` or `n` closes it.
 
 A key that cannot do anything for the selected row says why in a toast (an offline device cannot be restarted, a wired client cannot be kicked, a firmware upgrade needs a controller session this profile lacks) instead of sending a command that would fail. A jump to a device or client that has left the controller says so and stays on the screen you are on.
@@ -319,7 +319,7 @@ The records the gateway answers itself: A, AAAA, CNAME, MX, TXT, SRV, and domain
 
 #### VPN
 
-Every VPN the site has, with its state: servers with their remote users under them, site-to-site tunnels, Site Magic links, and VPN clients. The detail adds the far end, the subnets behind it, how long it has been up, and its traffic, as far as the controller reports them. The state is read every 30 seconds while the sub-tab is open. `R` restarts a VPN client's connection.
+Every VPN the site has, with its state: servers with their remote users under them, site-to-site tunnels, Site Magic links, and VPN clients. The detail adds the far end, the subnets behind it, how long it has been up, and its traffic, as far as the controller reports them. A tunnel or a user nothing reports on reads `unknown`. The state is read every 30 seconds while the sub-tab is open. `R` asks the controller to restart a VPN client's connection.
 
 Servers, tunnels, and users are set up with [`unifly vpn`](@/guide/vpn.md). Keys are never shown.
 
