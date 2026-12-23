@@ -171,15 +171,12 @@ pub fn install_hooks() -> Result<()> {
     eyre_hook.install()?;
 
     // Panic hook: restore terminal, then print the panic
-    let panic_hook = panic_hook.into_panic_hook();
     std::panic::set_hook(Box::new(move |info| {
         restore();
 
-        // Now print the panic with full context. The report panics in turn
-        // when nothing can read it, as after the terminal window closed.
-        if writeln!(stderr()).is_ok() {
-            panic_hook(info);
-        }
+        // Not eprintln!, which panics in turn once the terminal window that
+        // would show the report is gone.
+        let _ = writeln!(stderr(), "{}", panic_hook.panic_report(info));
     }));
 
     Ok(())

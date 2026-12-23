@@ -1,5 +1,7 @@
 //! Canvas renderer for hero HyperChart panels.
 
+use std::ops::Range;
+
 use jiff::{Timestamp, tz::TimeZone};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -250,34 +252,47 @@ fn render_x_axis(
     buf: &mut Buffer,
 ) {
     let axis_style = Style::default().fg(theme::border_unfocused());
-    let mut occupied_until = axis_area.x;
-    for (idx, (x, label)) in x_labels(x_axis, bounds).iter().enumerate() {
-        let column = x_to_col(plot_area, bounds, *x);
-        let width = u16::try_from(label.chars().count()).unwrap_or(u16::MAX);
-        let mut start = column.saturating_sub(width / 2);
-        if idx + 1 == X_AXIS_TICK_COUNT {
-            start = column.saturating_sub(width.saturating_sub(1));
-        }
-        start = start.max(plot_area.x);
-        let end = start
-            .saturating_add(width)
-            .min(plot_area.x + plot_area.width);
-        if end <= occupied_until || start >= plot_area.x + plot_area.width {
+    let labels = x_labels(x_axis, bounds);
+    let last = labels.len().saturating_sub(1);
+    let placed: Vec<(Range<u16>, &str)> = labels
+        .iter()
+        .enumerate()
+        .map(|(index, (x, label))| {
+            let column = x_to_col(plot_area, bounds, *x);
+            let width = u16::try_from(label.chars().count()).unwrap_or(u16::MAX);
+            let start = if index == last {
+                column.saturating_sub(width.saturating_sub(1))
+            } else {
+                column.saturating_sub(width / 2)
+            }
+            .max(plot_area.x);
+            let end = start.saturating_add(width).min(plot_area.right());
+            (start..end, label.as_str())
+        })
+        .collect();
+    // The ends say what the axis covers, so they go first and the ticks
+    // between them give way.
+    let mut taken: Vec<Range<u16>> = Vec::new();
+    let ends_first = [0, last].into_iter().chain(1..last);
+    for (columns, label) in ends_first.filter_map(|index| placed.get(index)) {
+        let clear = taken
+            .iter()
+            .all(|held| columns.end < held.start || held.end < columns.start);
+        if columns.is_empty() || !clear {
             continue;
         }
-
         render_text(
             buf,
             Rect {
-                x: start,
+                x: columns.start,
                 y: axis_area.y,
-                width: end - start,
+                width: columns.end - columns.start,
                 height: 1,
             },
             label,
             axis_style,
         );
-        occupied_until = end.saturating_add(1);
+        taken.push(columns.clone());
     }
 }
 
@@ -366,5 +381,54 @@ fn format_relative_offset(seconds: f64) -> String {
         format!("-{:.0}m", seconds / 60.0)
     } else {
         format!("-{:.0}h", seconds / 3_600.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two weeks, long enough for the axis to name dates.
+    const TWO_WEEKS: PlotBounds = PlotBounds {
+        x_min: 1_764_590_400.0,
+        x_max: 1_765_800_000.0,
+        y_min: 0.0,
+        y_max: 1.0,
+    };
+
+    fn axis_text(width: u16) -> String {
+        let plot = Rect::new(0, 0, width, 4);
+        let axis = Rect::new(0, 4, width, 1);
+        let mut buf = Buffer::empty(Rect::new(0, 0, width, 5));
+        render_x_axis(XAxis::Epoch, axis, plot, TWO_WEEKS, &mut buf);
+        let text: String = (0..width).map(|x| buf[(x, 4)].symbol()).collect();
+        text.trim().to_owned()
+    }
+
+    #[test]
+    fn a_narrow_axis_drops_middle_dates_whole_and_keeps_both_ends() {
+        let labels: Vec<String> = x_labels(XAxis::Epoch, TWO_WEEKS)
+            .into_iter()
+            .map(|(_, label)| label)
+            .collect();
+        for width in 14..80 {
+            let axis = axis_text(width);
+            assert!(axis.starts_with(&labels[0]), "{width}: {axis:?}");
+            assert!(axis.ends_with(&labels[3]), "{width}: {axis:?}");
+            let mut rest = axis.as_str();
+            for label in &labels {
+                if let Some(after) = rest.strip_prefix(label.as_str()) {
+                    assert!(
+                        after.is_empty() || after.starts_with(' '),
+                        "{width}: {axis:?}"
+                    );
+                    rest = after.trim_start();
+                }
+            }
+            assert_eq!(rest, "", "{width}: {axis:?}");
+        }
+        for label in &labels {
+            assert!(axis_text(80).contains(label.as_str()), "{label}");
+        }
     }
 }
