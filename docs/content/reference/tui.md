@@ -22,7 +22,7 @@ Navigate with number keys `1`-`9`, `Tab`/`Shift+Tab`, a click or tap on the tab 
 
 | Key | Screen         | When to Use                                                                |
 | --- | -------------- | -------------------------------------------------------------------------- |
-| `1` | **Dashboard**  | At-a-glance health check and alarm count. Start here.                      |
+| `1` | **Dashboard**  | What needs attention, and the state of the whole site. Start here.         |
 | `2` | **Devices**    | Inspecting, restarting, upgrading, or adopting a device; switch port work  |
 | `3` | **Clients**    | Finding a client, blocking or kicking it, fixed IPs, guest access          |
 | `4` | **Networks**   | Reviewing VLANs, creating, editing, and deleting networks                  |
@@ -114,20 +114,20 @@ The first row inside a list screen is its toolbar. Sub-tabs and filters sit on t
 
 Tabs, list rows, key hints, dialogs, and dashboard panels take a click, so the TUI runs on a touchscreen kiosk without a keyboard. On a touchscreen, taps work wherever the terminal reports them as mouse clicks.
 
-| Target               | Click or tap                                                                                                                                                                                                                                                                             |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Tabs**             | Switches to the tab: the screen tabs along the bottom, the Devices and Clients filters, the Devices detail tabs, the Firewall and WiFi sub-tabs, the Stats periods, and the Events categories                                                                                            |
-| **Table rows**       | The first tap selects a row, and a second tap does what `Enter` does there: opens a device, client, or event, or toggles a network, firewall, or WiFi detail                                                                                                                             |
-| **Open details**     | A tap on another row moves an open device or client detail to it. The device detail keeps its tab, so stepping from switch to switch stays on their ports. A tap on a port or client row moves its cursor                                                                                |
-| **Key hints**        | Every hint with a key is a button that presses it: `R restart`, `Esc close`, and the status bar's `/ search`, `^r retry`, and `? help`. Toolbar chips that show a key are buttons too: `s sort`, `Space ● live`, `v alarms`. A form hint such as `←/→ pick` is plain text                |
-| **Dialogs**          | A confirmation takes `y` and `n` taps, and a tap outside it answers no. A prompt cancels on a tap outside it. Help, About, and the notification history close on a tap outside them                                                                                                      |
-| **Notifications**    | A tap dismisses the toast                                                                                                                                                                                                                                                                |
-| **Dashboard panels** | A tap focuses the panel and opens its screen: WAN Traffic opens Stats, Gateway opens the gateway, Connectivity and Capacity open Devices, and Networks, WiFi, Top Clients, and Recent Events open their screens. A tapped access point or client row opens that device or client instead |
-| **Topology**         | A tap selects the device under it, and a second tap opens it on the Devices screen                                                                                                                                                                                                       |
-| **Form fields**      | In the Networks form a tap focuses a field and flips an on/off field. Settings and Setup fields take taps too                                                                                                                                                                            |
-| **WiFi AP focus**    | The `focus ap-atrium ✕` chip on the toolbar clears the focus                                                                                                                                                                                                                             |
+| Target               | Click or tap                                                                                                                                                                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Tabs**             | Switches to the tab: the screen tabs along the bottom, the Devices and Clients filters, the Devices detail tabs, the Firewall and WiFi sub-tabs, the Stats periods, and the Events categories                                                                             |
+| **Table rows**       | The first tap selects a row, and a second tap does what `Enter` does there: opens a device, client, or event, or toggles a network, firewall, or WiFi detail                                                                                                              |
+| **Open details**     | A tap on another row moves an open device or client detail to it. The device detail keeps its tab, so stepping from switch to switch stays on their ports. A tap on a port or client row moves its cursor                                                                 |
+| **Key hints**        | Every hint with a key is a button that presses it: `R restart`, `Esc close`, and the status bar's `/ search`, `^r retry`, and `? help`. Toolbar chips that show a key are buttons too: `s sort`, `Space ● live`, `v alarms`. A form hint such as `←/→ pick` is plain text |
+| **Dialogs**          | A confirmation takes `y` and `n` taps, and a tap outside it answers no. A prompt cancels on a tap outside it. Help, About, and the notification history close on a tap outside them                                                                                       |
+| **Notifications**    | A tap dismisses the toast                                                                                                                                                                                                                                                 |
+| **Dashboard panels** | A tap focuses the panel and opens its screen: WAN Traffic opens Stats, Gateway opens the gateway, Health opens Devices, and Networks, WiFi, Top Clients, and Recent Events open their screens. A tapped problem, access point, or client row opens what it names instead  |
+| **Topology**         | A tap selects the device under it, and a second tap opens it on the Devices screen                                                                                                                                                                                        |
+| **Form fields**      | In the Networks form a tap focuses a field and flips an on/off field. Settings and Setup fields take taps too                                                                                                                                                             |
+| **WiFi AP focus**    | The `focus ap-atrium ✕` chip on the toolbar clears the focus                                                                                                                                                                                                              |
 
-The wheel moves the selection in lists, and an open device or client detail follows it; over a device's Ports or Clients tab it moves that list instead. On Events it moves through the feed, pausing a live feed first when you scroll back. On Topology the wheel scrolls the map, `Ctrl` with the wheel zooms at the pointer, and a drag pans. In the Networks form it steps through the fields. In Settings it scrolls the form, and walks the theme picker when that is open, previewing each theme; a tap outside the picker cancels it.
+The wheel moves the selection in lists, and an open device or client detail follows it; over a device's Ports or Clients tab it moves that list instead. On the Dashboard it steps through the problems while the pointer is on them. On Events it moves through the feed, pausing a live feed first when you scroll back. On Topology the wheel scrolls the map, `Ctrl` with the wheel zooms at the pointer, and a drag pans. In the Networks form it steps through the fields. In Settings it scrolls the form, and walks the theme picker when that is open, previewing each theme; a tap outside the picker cancels it.
 
 The TUI captures the mouse, so hold `Shift` while dragging to select text with the terminal.
 
@@ -137,7 +137,7 @@ Typing still needs a keyboard: search, prompts, the Networks form, the Settings 
 
 Everything the TUI does on the controller reports back the same way:
 
-- **Toasts** stack in the top-right corner under the toolbar row, up to four at a time, and wrap long text instead of cutting it. One never replaces another, so an error is not wiped by the success that lands after it. The newest toast is always drawn: when the stack is taller than the screen the older ones give way, and when a fifth arrives the oldest one that is not a warning or an error goes first, never the one that just arrived. Notes and successes clear after 3 seconds, warnings after 8, errors after 10. `Esc` dismisses warnings and errors, and a tap dismisses any toast.
+- **Toasts** stack in the bottom-right corner above the tab bar, up to four at a time, clear of the selected row, and wrap long text instead of cutting it. One never replaces another, so an error is not wiped by the success that lands after it. The newest toast is always drawn: when the stack is taller than the screen the older ones give way, and when a fifth arrives the oldest one that is not a warning or an error goes first, never the one that just arrived. Notes and successes clear after 3 seconds, warnings after 8, errors after 10. `Esc` dismisses warnings and errors, and a tap dismisses any toast.
 - **Confirmations** come before anything disruptive (a restart, a block, a delete, turning a rule on or off). The dialog names the target and says what yes costs. `y` confirms; `n` or `Esc` cancels. A question that arrives late, from a check that ran in the background, never replaces a dialog you are reading and never opens over a prompt or the search bar. It is dropped with a notice to press the key again.
 - **Prompts** ask for a single value, such as a fixed IP, a port name, or a passphrase. `Enter` saves and `Esc` cancels. The field takes the line-editing keys and a paste. A passphrase is masked, and `Ctrl+t` shows or hides it. A value that cannot be used reopens the prompt on what you typed, saying what is wrong with it.
 - **Progress**: a command shows a progress toast the moment it starts, and its result takes that toast over. When the command lands, the TUI fetches the controller's data again, so the screens show the change without waiting for the next poll.
@@ -150,27 +150,38 @@ A key that cannot do anything for the selected row says why in a toast (an offli
 
 ### Dashboard
 
-Eight live panels:
+The dashboard answers one question first: does anything need you? **Needs attention** has the focus when it opens, so `Enter` goes straight to the worst problem.
 
-| Panel             | What It Shows                                                                                     |
-| ----------------- | ------------------------------------------------------------------------------------------------- |
-| **WAN Traffic**   | Mirrored chart (download up, upload down, each on its own scale), live TX/RX rates, peak tracking |
-| **Gateway**       | Model, firmware, WAN IP, IPv6, DNS, ISP name, latency, uptime, last speed test                    |
-| **Connectivity**  | Subsystem status dots (WAN/WWW/WLAN/LAN/VPN), aggregate traffic bars                              |
-| **Capacity**      | Color-coded CPU/MEM gauges, load averages, device/client fleet count                              |
-| **Networks**      | One line per network by VLAN ID under a header: Name, VLAN, Subnet, Clients, and v6               |
-| **WiFi / APs**    | Client count and WiFi experience percentage per access point                                      |
-| **Top Clients**   | Proportional traffic bars with fractional block characters                                        |
-| **Recent Events** | Compact event display, color-coded by severity                                                    |
+| Panel               | What It Shows                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| **Needs attention** | Everything wrong on the site, worst first, one row per problem                                                     |
+| **WAN Traffic**     | Mirrored chart (download up, upload down, each on its own scale), live rates, the peak, and how old the data is    |
+| **Gateway**         | Model, firmware, uptime, WAN IP, ISP, CPU and memory, last speed test, DNS, and IPv6                               |
+| **Health**          | Internet, WiFi, LAN, and VPN, each with its state and load, then device, client, alarm, and firmware totals        |
+| **WiFi / APs**      | State, client count, experience, channels, and airtime per access point                                            |
+| **Networks**        | VLAN, subnet, and client count per network, with a bar for its share of the site's clients                         |
+| **Top Clients**     | The heaviest clients by traffic                                                                                    |
+| **Recent Events**   | The latest events, with only warnings and errors in color. Below 26 rows it becomes one line with the latest event |
 
-The title counts the controller's active alarms. A panel with nothing to show says whether it is still connecting or which access it lacks. A WAN rate that has stopped arriving is not drawn as a flat line: the panel says how old the last one is (`no rate for 47s`), or `not connected`. The Gateway panel's DNS line lists the servers that fit whole, then `+N` for the rest. The status bar says where `Enter` goes from the focused panel (`Enter open Events`).
+**Needs attention** lists:
 
-| Key                      | Action                                                                         |
-| ------------------------ | ------------------------------------------------------------------------------ |
-| `h` `j` `k` `l` / arrows | Move the focus between panels                                                  |
-| `g` / `G`                | First / last panel                                                             |
-| `Enter`                  | Open the focused panel's screen (the Gateway panel opens the gateway's detail) |
-| `S`                      | Run a WAN speed test (asks first)                                              |
+- a failing connection to the controller, and any part of the network the controller reports as failing, with its reason
+- devices that are offline, updating, or waiting for adoption
+- active alarms
+- access points whose clients have poor WiFi (at least three clients averaging under 80%), and devices at 90% CPU or memory
+- restarts in the last 10 minutes, and firmware updates that are waiting
+
+One problem gets one row. Devices that are down only because their uplink is down fold into the uplink's row, and an alarm about a device that is already listed is not repeated. `All clear` means that devices, alarms, and health were all read. When something could not be read, the panel says what.
+
+A panel with nothing to show says whether it is still connecting or which access it lacks. A WAN rate that has stopped arriving is not drawn as a flat line: the panel says how old the last one is (`no rate for 47s`), or `not connected`. A list that is cut says how much it leaves out (`+7 more, 2 not online`). The status bar says where `Enter` goes from the focused panel.
+
+| Key                      | Action                                                                                           |
+| ------------------------ | ------------------------------------------------------------------------------------------------ |
+| `h` `j` `k` `l` / arrows | Move the focus between panels                                                                    |
+| `j` / `k`                | In Needs attention, step through the problems first                                              |
+| `g` / `G`                | First / last panel                                                                               |
+| `Enter`                  | Open the selected problem's device, alarm, or screen; on another panel, the screen it summarizes |
+| `S`                      | Run a WAN speed test (asks first)                                                                |
 
 The speed test needs a gateway on the site and a direct controller session. Its result shows on the Gateway panel's `Speed` line about a minute later, as download, upload, and how long ago it ran (`↓2.4G ↑1.9G just now`).
 
@@ -361,17 +372,18 @@ An open event names its device and client. When a message gives only addresses (
 | Alarms                | `r`         | Read the alarms again                           |
 | Alarms                | `v` / `Esc` | Back to the event feed                          |
 
+- **Marks**: a yellow `▲` is a warning and a red `■` is an error. Everything else stays plain, so trouble stands out. Lines such as `Today` and `Yesterday` split a feed that goes back past midnight.
 - **Detail**: the whole message, type, severity, and dated time. Opening it pauses a live feed so the event stays put, and a paused feed counts what arrived below it.
 - **Categories**: All, Device, Client, Network, System, Admin, Firewall, VPN, and Other.
 - **Older history**: each press of `o` loads the events before the oldest one in the feed, a page at a time. A full page says `o for more`. A window with nothing in it widens by itself, from 24 hours to 3 days, 7 days, and 30 days, and the top border says so when nothing older is left (`no older events in 30d`). The feed keeps the newest 10,000 events and says when that limit is reached. `f` does nothing while a load runs.
-- **Heatmap**: the legend is a `less ░▒▓█ more` scale at the right of the hour axis. `p` on a terminal too small to draw it says so.
-- **Alarms**: the controller's unarchived alarms, newest first and counted in the title, read again every minute while the Dashboard or Events is in front, and after every archive. Archiving one alarm also archives the alerts the controller groups with it, and the confirmation says so. An archive the controller accepted while still listing the alarm as active is a warning, not a success. An empty view offers only `v` and `r`.
+- **Heatmap**: one color, brighter for busier hours, with a `less` to `more` legend at the right of the hour axis. `p` on a terminal too small to draw it says so.
+- **Alarms**: the controller's unarchived alarms, newest first, with their age and category where there is room, and counted in the title, read again every minute while the Dashboard or Events is in front, and after every archive. Archiving one alarm also archives the alerts the controller groups with it, and the confirmation says so. An archive the controller accepted while still listing the alarm as active is a warning, not a success. An empty view offers only `v` and `r`.
 
 Events, older history, firewall blocks, and alarms all need a direct controller session.
 
 ### Stats
 
-WAN bandwidth, client counts, and DPI application and category breakdowns for one of four periods: 1h, 24h, 7d, and 30d. The periods sit on the toolbar, and a reload under way or one that failed shows at its right.
+WAN bandwidth, client counts, and DPI breakdowns by category and by application (up to 30) for one of four periods: 1h, 24h, 7d, and 30d. The periods sit on the toolbar, and a reload under way or one that failed shows at its right.
 
 | Key       | Action                            |
 | --------- | --------------------------------- |
@@ -418,7 +430,7 @@ Five sub-tabs: Overview, Clients, SSIDs, Neighbors, and Roaming. Each keeps its 
 - **SSID writes**: `H` reads the SSID from the controller first, then asks `Hide X?` or `Announce X again?` by what it found. `E` asks before enabling as well as before disabling, since either one reprovisions the access points. A second write to an SSID while one is still being applied is refused with a toast. Each write is checked against the record read back, and one the controller accepted but did not apply is reported as a failure.
 - **Rename**: a name holds up to 32 bytes (32 plain characters, fewer with accents or emoji), and a name another SSID already has is refused. In a `--demo` session the prompt opens empty, so a stand-in name is never written back.
 - **Passphrase**: 8 to 63 ASCII characters, asked for twice because it is typed hidden (`Ctrl+t` shows it). The current passphrase is never shown: the detail's Passphrase row reads `not shown (P to set)`, a count such as `3 per-network keys`, `RADIUS sign-in`, or `none`. `P` is refused on open and enterprise SSIDs, which have no passphrase, and on an SSID that gives each network its own key, which has no single passphrase to change.
-- **Roaming** shows the history of the client selected on the Clients sub-tab, in local time, and stays up when that client leaves the list. The toolbar names the client at its right. When a refresh fails, the history already on screen stays and the toolbar adds `refresh failed`.
+- **Roaming** shows the history of the client selected on the Clients sub-tab, in local time, with connects in green and disconnects in red, and stays up when that client leaves the list. The toolbar names the client at its right. When a refresh fails, the history already on screen stays and the toolbar adds `refresh failed`.
 
 The access point list comes with the devices. SSIDs come from the Integration API. Wireless client data, WiFi experience, the channel map, neighbor scans, and roam history need a direct controller session, and each panel says so when the profile has none.
 
@@ -436,6 +448,8 @@ Columns size themselves to their content. Numbers line up on the right, and a wi
 | ---------------------- | -------------------------------------------------- | --------------------------------------------------------- |
 | **Devices**            | Name, Model, IP, CPU, Mem, TX and RX rates, Uptime | Clients, Uplink, MAC, Ports up; Firmware from 120 columns |
 | **Clients**            | Type, Name, IP, Link, TX and RX totals, Duration   | Network and Uplink, MAC, TX and RX rates, SSID, Radio     |
+| **WiFi** Overview      | AP, Clients, Health, channel per band              | Busy per band, Signal, Model, Uptime                      |
+| **WiFi** SSIDs         | SSID, State, Clients, Security, Bands              | Network, Hidden, Health, TX and RX rates                  |
 | **Firewall** policies  | Name, Action, Protocol, Source, Destination        | Log, States, IP version                                   |
 | **Firewall** ACL rules | Name, Type, Action, Source, Destination            | Scope                                                     |
 | **Firewall** NAT rules | Name, Type, Protocol, Destination, Translation     | Source                                                    |
