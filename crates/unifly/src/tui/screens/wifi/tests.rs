@@ -14,7 +14,7 @@ use super::fetch::{CLIENT_DETAIL_REFRESH_INTERVAL, CURSOR_SETTLE, RETRY_INTERVAL
 use super::{OverviewPanel, WifiScreen};
 use crate::tui::action::{Access, Action, WifiBand, WifiSortField, WifiSubTab};
 use crate::tui::component::{Component, LIST_HELP};
-use crate::tui::table::render_lines;
+use crate::tui::table::{press_at_every_size, render_lines};
 use crate::tui::theme;
 use crate::tui::widgets::click::hint_text;
 
@@ -1968,14 +1968,143 @@ fn the_status_bar_offers_nothing_without_a_row_to_act_on() {
     }
 }
 
-#[test]
-fn nothing_panics_at_any_size_in_any_mode() {
-    for (_, build) in modes() {
-        let screen = build();
-        for (width, height) in [(0, 0), (1, 1), (10, 3), (20, 6), (40, 10), (80, 24)] {
-            rendered_at(&screen, width, height);
-        }
+/// A site whose APs, clients, SSIDs, and neighbors go by `names`, with
+/// everything a panel can show already there.
+fn named_site(names: &[&str]) -> WifiScreen {
+    let name = |at: usize| Some(names[at % names.len()].to_owned());
+    let radios: Vec<unifly_api::model::Radio> = serde_json::from_value(json!([
+        { "frequency_ghz": 2.4, "channel": 6, "channel_width_mhz": 20,
+          "wlan_standard": "802.11ax", "tx_retries_pct": 12.4,
+          "channel_utilization_pct": 71.0 },
+        { "frequency_ghz": 5.0, "channel": 36, "channel_width_mhz": 80,
+          "wlan_standard": "802.11be", "tx_retries_pct": 1.6,
+          "channel_utilization_pct": 9.0 }
+    ]))
+    .expect("radio fixture should deserialize");
+    let aps = (1..=9).map(|at| {
+        with(&access_point(&format!("{at:02}"), "ap"), |ap| {
+            ap.name = name(at);
+            ap.radios.clone_from(&radios);
+        })
+    });
+    let clients = (1..=40).map(|at: u8| {
+        let ap = if at.is_multiple_of(3) { AP_B } else { AP_A };
+        with(&wireless_client(at.into(), ap, 2 * at), |client| {
+            client.name = name(at.into());
+            if let Some(wireless) = &mut client.wireless {
+                wireless.ssid = name(0);
+            }
+        })
+    });
+    let neighbors = (0..40).map(|at: u8| {
+        let bssid = format!("11:11:11:11:11:{at:02x}");
+        neighbor(
+            &bssid,
+            name(at.into()).as_deref(),
+            "01",
+            -40 - i32::from(at),
+        )
+    });
+    let Action::WifiBroadcastsUpdated(ssids) = ssid_fixture() else {
+        unreachable!("the fixture is an SSID list")
+    };
+    let ssids = ssids
+        .iter()
+        .map(|ssid| with(ssid, |ssid| ssid.name = name(0).unwrap_or_default()));
+
+    let mut screen = WifiScreen::new();
+    screen.focused = true;
+    for action in [
+        full_access(),
+        Action::DevicesUpdated(Arc::new(aps.collect())),
+        Action::ClientsUpdated(Arc::new(clients.collect())),
+        Action::WifiBroadcastsUpdated(Arc::new(ssids.collect())),
+        Action::WifiNeighborsUpdated(Arc::new(neighbors.collect())),
+        Action::WifiBandSelect(WifiBand::FiveGhz),
+    ] {
+        screen.apply_action(&action);
     }
+    screen
+}
+
+/// Answer the request `asked`, if it is one, with data full of `name`.
+fn answer(screen: &mut WifiScreen, asked: Option<&Action>, name: &str) {
+    let roam = |at: i64| {
+        json!({
+            "timestamp": 1_760_000_000_000_i64 + at, "key": "CLIENT_ROAMED",
+            "parameters": {
+                "DEVICE_FROM": { "name": name }, "DEVICE_TO": { "name": name },
+                "WLAN": { "name": name }, "RADIO_BAND": { "name": "na" },
+                "SIGNAL_STRENGTH": { "name": "-61" }
+            }
+        })
+    };
+    let answer = match asked {
+        Some(Action::RequestWifiRoamHistory { mac, .. }) => Action::WifiRoamHistoryLoaded {
+            mac: mac.clone(),
+            events: Arc::new((0..12).map(roam).collect()),
+        },
+        Some(Action::RequestWifiClientDetail(id)) => Action::WifiClientDetailLoaded {
+            id: id.clone(),
+            data: Arc::new(json!({
+                "signal": -47, "wlan_band": "5g", "radio_protocol": "be",
+                "uplink_devices": [{ "display_name": name, "experience": 97 }],
+                "nearest_neighbors": [{ "display_name": name, "channel": 36,
+                    "signal": [{ "signal": -67, "signal_type": "AP_AP" }] }]
+            })),
+        },
+        _ => return,
+    };
+    screen.apply_action(&answer);
+}
+
+/// Walk every sub-tab of a site that goes by `names` through every size,
+/// with whatever its panels asked for already answered.
+fn sweep(build: impl Fn() -> WifiScreen, name: &str) {
+    let press = |screen: &mut WifiScreen, code| {
+        let asked = screen.handle_key_input(key(code));
+        answer(screen, asked.as_ref(), name);
+    };
+    // Each third ends on something to draw: a panel over a row in the
+    // middle, the last row, and the first with the panel closed.
+    let keys = [
+        [KeyCode::Char('j'), KeyCode::Char('j'), KeyCode::Enter],
+        [KeyCode::Char('G'), KeyCode::Char('j'), KeyCode::Char('k')],
+        [KeyCode::Char('g'), KeyCode::Char('k'), KeyCode::Esc],
+    ];
+    for tab in WifiSubTab::ALL {
+        let mut screen = build();
+        screen.apply_action(&Action::WifiSubTab(tab));
+        let asked = screen.apply_action(&Action::Tick);
+        answer(&mut screen, asked.as_ref(), name);
+        for code in keys.concat() {
+            press(&mut screen, code);
+        }
+        press_at_every_size(&mut screen, &keys.concat());
+    }
+    let mut screen = build();
+    press_at_every_size(&mut screen, &[KeyCode::Char('c'), KeyCode::Char(' ')]);
+}
+
+#[test]
+fn nothing_panics_at_any_size_without_data() {
+    sweep(WifiScreen::new, "");
+}
+
+#[test]
+fn nothing_panics_at_any_size() {
+    let names = ["studio", "ap-hall", "laptop"];
+    sweep(|| named_site(&names), names[0]);
+}
+
+#[test]
+fn nothing_panics_at_any_size_with_wide_and_combining_names() {
+    let names = [
+        "\u{4F1A}\u{8B70}\u{5BA4}\u{306E}\u{7121}\u{7DDA}\u{5C40}\u{4E8C}\u{53F7}\u{6A5F}",
+        "cafe\u{301} \u{5D0}\u{5B8}\u{5D1}\u{5BC}\u{5D0} terrasse au fond du jardin",
+        "\u{1F469}\u{200D}\u{1F4BB} desk",
+    ];
+    sweep(|| named_site(&names), names[0]);
 }
 
 #[test]

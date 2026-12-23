@@ -115,6 +115,39 @@ pub(crate) fn render_lines(
         .collect()
 }
 
+/// Press `keys` at every height a terminal has and a few widths, drawing
+/// as it goes. A release build aborts on a panic, so no size may cause one.
+/// What a key asks for goes back to the screen, as the App would send it.
+#[cfg(test)]
+pub(crate) fn press_at_every_size(
+    screen: &mut impl crate::tui::component::Component,
+    keys: &[crossterm::event::KeyCode],
+) {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    for width in [1, 2, 20, 80, 185] {
+        for height in 0..=60 {
+            let backend = TestBackend::new(width, height);
+            let mut terminal = Terminal::new(backend).expect("test terminal");
+            for run in keys.chunks(keys.len().div_ceil(3)) {
+                for key in run {
+                    let action = screen.handle_key_event((*key).into());
+                    if let Some(action) = action.expect("key") {
+                        screen.update(&action).expect("update");
+                    }
+                    let _ = (screen.hints(), screen.copyable());
+                }
+                // Nothing reads the frame, so it is not flushed: comparing it
+                // with the last would take most of the time.
+                let mut frame = terminal.get_frame();
+                let area = frame.area();
+                screen.render(&mut frame, area);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use ratatui::layout::Constraint;

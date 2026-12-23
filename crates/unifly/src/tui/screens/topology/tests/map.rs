@@ -387,11 +387,40 @@ fn an_empty_map_says_why_it_is_empty() {
 }
 
 #[test]
-fn the_smallest_areas_draw_without_a_panic() {
-    let screen = at(Level::CloseUp, "ap-yard", screen_with(harbor()));
-    for width in 1..40 {
-        for height in 1..16 {
-            draw(&screen, width, height);
-        }
+fn nothing_panics_at_any_size() {
+    // Wide characters, combining marks, and joined emoji.
+    let names = [
+        "\u{4F1A}\u{8B70}\u{5BA4}\u{306E}\u{7121}\u{7DDA}\u{5C40}\u{4E8C}\u{53F7}\u{6A5F}\u{5317}",
+        "cafe\u{301} \u{5D0}\u{5B8}\u{5D1}\u{5BC}\u{5D0} terrasse au fond du jardin",
+        "\u{1F469}\u{200D}\u{1F4BB} desk",
+    ];
+    let odd: Vec<_> = harbor()
+        .into_iter()
+        .zip(names.iter().cycle())
+        .map(|(device, name)| {
+            let mut device = Arc::unwrap_or_clone(device);
+            device.name = Some((*name).to_owned());
+            Arc::new(device)
+        })
+        .collect();
+    let clients = |names: &[&str]| -> Vec<_> {
+        let pairs = names.iter().cycle().zip(1..=40);
+        pairs
+            .map(|(name, at)| wired(at, name, 1 + at % 4))
+            .collect()
+    };
+    let keys = "jlhk]G[g!HJKL+++c-c---f";
+    let keys: Vec<KeyCode> = [KeyCode::Enter, KeyCode::PageDown, KeyCode::Right]
+        .into_iter()
+        .chain(keys.chars().map(KeyCode::Char))
+        .collect();
+    let mut searched = with_clients(screen_with(harbor()), clients(&["nas", "printer"]));
+    searched.apply_action(&Action::SearchInput("e".into()));
+    for mut screen in [
+        TopologyScreen::new(),
+        searched,
+        with_clients(screen_with(odd), clients(&names)),
+    ] {
+        press_at_every_size(&mut screen, &keys);
     }
 }
