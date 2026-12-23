@@ -4,6 +4,7 @@ use tracing::debug;
 use crate::error::Error;
 use crate::model::IpsecSa;
 use crate::session::client::SessionClient;
+use crate::session::expect_list;
 
 impl SessionClient {
     /// The active IPsec security associations, none where the controller
@@ -41,13 +42,11 @@ impl SessionClient {
     pub async fn list_vpn_client_connections(&self) -> Result<Vec<Value>, Error> {
         let url = self.site_url_v2("vpn/connections");
         debug!("listing VPN client connections (v2)");
-        let value = self.get_raw(url).await?;
-        Ok(value
-            .get("connections")
-            .and_then(Value::as_array)
-            .cloned()
-            .or_else(|| value.as_array().cloned())
-            .unwrap_or_default())
+        let mut value: Value = self.get_raw(url).await?;
+        if let Some(connections) = value.get_mut("connections") {
+            value = connections.take();
+        }
+        expect_list(value, "VPN client connections")
     }
 
     /// Restart a VPN client connection via the v2 API.
@@ -65,8 +64,7 @@ impl SessionClient {
     pub async fn list_magic_site_to_site_vpn_configs(&self) -> Result<Vec<Value>, Error> {
         let url = self.site_url_v2("magicsitetositevpn/configs");
         debug!("listing magic site-to-site VPN configs (v2)");
-        let value = self.get_raw(url).await?;
-        Ok(value.as_array().cloned().unwrap_or_default())
+        expect_list(self.get_raw(url).await?, "Site Magic configs")
     }
 
     /// Download an OpenVPN client configuration via the v2 API.

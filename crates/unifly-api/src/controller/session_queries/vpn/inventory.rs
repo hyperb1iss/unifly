@@ -59,13 +59,21 @@ pub(crate) fn inventory_from_raw(
         servers: parsed(configured, remote_access_vpn_server_from_raw),
         site_to_site: parsed(configured, site_to_site_vpn_from_raw),
         clients: parsed(configured, vpn_client_profile_from_raw),
-        peers: peers.map(|raw| parsed(raw, |peer| wireguard_peer_from_raw(peer, None))),
-        connections: connections.map(|raw| parsed(raw, vpn_client_connection_from_raw)),
+        peers: peers.and_then(|raw| readable(raw, |peer| wireguard_peer_from_raw(peer, None))),
+        connections: connections.and_then(|raw| readable(raw, vpn_client_connection_from_raw)),
         ipsec_sas,
-        magic_site_to_site: magic.map(|raw| parsed(raw, magic_site_to_site_vpn_config_from_raw)),
+        magic_site_to_site: magic
+            .and_then(|raw| readable(raw, magic_site_to_site_vpn_config_from_raw)),
     }
 }
 
 fn parsed<T>(raw: &[Value], parse: impl Fn(&Value) -> Option<T>) -> Vec<T> {
     raw.iter().filter_map(parse).collect()
+}
+
+/// The same for a live read, where rows that all fail to parse mean the
+/// controller uses a shape this client does not know.
+fn readable<T>(raw: &[Value], parse: impl Fn(&Value) -> Option<T>) -> Option<Vec<T>> {
+    let rows = parsed(raw, parse);
+    (raw.is_empty() || !rows.is_empty()).then_some(rows)
 }

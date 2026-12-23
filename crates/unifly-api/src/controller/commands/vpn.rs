@@ -6,7 +6,7 @@ use crate::core_error::CoreError;
 use crate::model::EntityId;
 use crate::session::SessionClient;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{CommandContext, require_session};
 
@@ -19,7 +19,7 @@ fn require_legacy_id(id: &EntityId) -> Result<&str, CoreError> {
     }
 }
 
-fn serialize_body<T: Serialize>(value: T, label: &str) -> Result<serde_json::Value, CoreError> {
+fn serialize_body<T: Serialize>(value: T, label: &str) -> Result<Value, CoreError> {
     let body = serde_json::to_value(value).map_err(|error| CoreError::ValidationFailed {
         message: format!("invalid {label} payload: {error}"),
     })?;
@@ -27,33 +27,60 @@ fn serialize_body<T: Serialize>(value: T, label: &str) -> Result<serde_json::Val
     Ok(body)
 }
 
+/// The body of a new VPN, which is on unless the request says otherwise.
+fn new_vpn_body<T: Serialize>(request: T, label: &str) -> Result<Value, CoreError> {
+    let mut body = serialize_body(request, label)?;
+    if body.get("enabled").is_none() {
+        body["enabled"] = json!(true);
+    }
+    Ok(body)
+}
+
 /// Wrap the first created session record (secrets redacted) as a result.
-fn created_record_result(records: &[serde_json::Value]) -> CommandResult {
+fn created_record_result(records: &[Value]) -> CommandResult {
     records.first().map_or(CommandResult::Ok, |record| {
         CommandResult::Json(redact_sensitive_value(record))
     })
 }
 
-/// Complete an update with the secrets it leaves out. A read shows no
-/// secret to send back, and an update must not lose one for that.
-fn keep_omitted_secrets(
+/// Complete an update with what it leaves out and must not change: whether
+/// the VPN is on, and its secrets, which no read shows.
+fn keep_omitted(
     entity: &str,
     id: &str,
-    records: &[serde_json::Value],
-    update: &mut serde_json::Value,
+    records: &[Value],
+    update: &mut Value,
 ) -> Result<(), CoreError> {
     let live = records
         .iter()
-        .find(|record| record.get("_id").and_then(serde_json::Value::as_str) == Some(id))
-        .and_then(serde_json::Value::as_object)
+        .find(|record| record.get("_id").and_then(Value::as_str) == Some(id))
+        .and_then(Value::as_object)
         .ok_or_else(|| CoreError::NotFound {
             entity_type: entity.into(),
             identifier: id.into(),
         })?;
+    let changes = |key: &str| {
+        let (held, sent) = (live.get(key), update.get(key));
+        held.is_some() && sent.is_some() && held != sent
+    };
+    if changes("purpose") {
+        return Err(CoreError::ValidationFailed {
+            message: format!("{id} is another kind of VPN, not a {entity}"),
+        });
+    }
+    // A key belongs to its VPN type, and a private key to its public key.
+    let (retyped, rekeyed) = (changes("vpn_type"), changes("public_key"));
     for (key, held) in live {
-        if should_redact_field(key) && update.get(key).is_none() {
-            update[key.as_str()] = held.clone();
+        let keep = key == "enabled"
+            || (should_redact_field(key) && !retyped && !(rekeyed && key == "private_key"));
+        if !keep || update.get(key).is_some() {
+            continue;
         }
+        let kept = json!({ key.as_str(): held });
+        ensure_unredacted(&kept).map_err(|_| CoreError::ValidationFailed {
+            message: format!("the controller hides {key}; put its value in the update to keep it"),
+        })?;
+        update[key.as_str()] = held.clone();
     }
     Ok(())
 }
@@ -66,7 +93,7 @@ async fn update_peer(
 ) -> Result<CommandResult, CoreError> {
     let mut body = serialize_body(update, "WireGuard peer")?;
     let peers = session.list_wireguard_peers(server_id).await?;
-    keep_omitted_secrets("WireGuard peer", peer_id, &peers, &mut body)?;
+    keep_omitted("WireGuard peer", peer_id, &peers, &mut body)?;
     body["_id"] = json!(peer_id);
     session
         .update_wireguard_peers(server_id, &json!([body]))
@@ -83,7 +110,7 @@ async fn update_vpn_record(
     let id = require_legacy_id(id)?;
     let mut body = serialize_body(update, label)?;
     let records = session.list_network_conf().await?;
-    keep_omitted_secrets(label, id, &records, &mut body)?;
+    keep_omitted(label, id, &records, &mut body)?;
     session.update_network_conf(id, &body).await?;
     Ok(CommandResult::Ok)
 }
@@ -94,7 +121,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
     match cmd {
         Command::CreateSiteToSiteVpn(req) => {
             let session = require_session(session)?;
-            let body = serialize_body(req, "site-to-site VPN")?;
+            let body = new_vpn_body(req, "site-to-site VPN")?;
             let created = session.create_network_conf(&body).await?;
             Ok(created_record_result(&created))
         }
@@ -103,7 +130,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         }
         Command::CreateRemoteAccessVpnServer(req) => {
             let session = require_session(session)?;
-            let body = serialize_body(req, "remote-access VPN server")?;
+            let body = new_vpn_body(req, "remote-access VPN server")?;
             let created = session.create_network_conf(&body).await?;
             Ok(created_record_result(&created))
         }
@@ -118,7 +145,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
         }
         Command::CreateVpnClientProfile(req) => {
             let session = require_session(session)?;
-            let body = serialize_body(req, "VPN client profile")?;
+            let body = new_vpn_body(req, "VPN client profile")?;
             let created = session.create_network_conf(&body).await?;
             Ok(created_record_result(&created))
         }
@@ -134,7 +161,7 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             // The batch endpoint answers with an array of created peers;
             // unwrap it so the caller gets the peer record, not the envelope.
             Ok(match created {
-                serde_json::Value::Array(items) => created_record_result(&items),
+                Value::Array(items) => created_record_result(&items),
                 other => created_record_result(&[other]),
             })
         }
