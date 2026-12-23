@@ -41,6 +41,7 @@ use crate::tui::action::{Access, Action, StatsPeriod};
 use crate::tui::component::Component;
 use crate::tui::effects::EffectStack;
 use crate::tui::event::{Event, EventReader};
+use crate::tui::render_scheduler::FrameClock;
 use crate::tui::screen::ScreenId;
 use crate::tui::screens::create_screens;
 use crate::tui::terminal::Tui;
@@ -152,7 +153,7 @@ pub struct App {
     effects: EffectStack,
     /// Whether effects are enabled this session (flag + env + config).
     effects_enabled: bool,
-    /// Timestamp of the previous rendered frame — used to compute per-frame
+    /// Timestamp of the previous rendered frame, used to compute per-frame
     /// delta time for the effect stack.
     last_frame: Instant,
     /// Whether the next render tick should draw a frame.
@@ -311,49 +312,45 @@ impl App {
             self.spawn_data_bridge(controller);
         }
 
-        // Reset the frame clock so the first draw gets a sane delta, then
-        // queue the launch intro effect if effects are enabled this session.
-        self.last_frame = Instant::now();
         if self.effects_enabled {
+            self.last_frame = Instant::now();
             self.effects.start_intro();
         }
 
-        let mut events = EventReader::new(Duration::from_millis(250), Duration::from_millis(33));
+        let mut events = EventReader::new(Duration::from_millis(250));
+        let mut clock = FrameClock::new(Instant::now());
 
         info!("TUI event loop started");
 
         let mut acknowledgement = None;
         while self.running {
-            let Some(event) = events.next().await else {
-                break;
+            // Input goes first, so a frame shows all of what is waiting.
+            let event = if clock.overdue(Instant::now()) {
+                None
+            } else {
+                tokio::select! {
+                    biased;
+                    event = events.next() => match event {
+                        Some(event) => Some(event),
+                        None => break,
+                    },
+                    () = tokio::time::sleep_until(clock.due().into()) => None,
+                }
             };
 
+            if event.as_ref().is_some_and(Event::is_input) {
+                clock.hurry(Instant::now());
+            }
             let action = match event {
-                Event::Key(key, at) => self.key_received(key, at)?,
-                Event::Mouse(mouse, at) => self.mouse_received(mouse, at)?,
-                Event::Paste(text, at) => self.paste_received(&text, at),
-                Event::Quit => Some(Action::Quit),
-                Event::Resize(w, h) => Some(Action::Resize(w, h)),
-                Event::Tick => Some(Action::Tick),
-                Event::Render => {
-                    #[cfg(feature = "tui-graphics")]
-                    if crate::tui::graphics::poll_ready_charts() {
-                        self.needs_redraw = true;
-                    }
-                    self.take_arrivals()?;
-                    if let Some(notice) = self.take_update_notice() {
-                        self.notices.pending_release = Some(notice.message());
-                        acknowledgement = Some(notice);
-                        self.needs_redraw = true;
-                    }
-                    if self.should_draw() {
-                        self.draw(&mut tui)?;
-                        if self.notices.pending_release.is_none()
-                            && let Some(pending) = acknowledgement.take()
-                        {
-                            pending.shown();
-                        }
-                    }
+                Some(Event::Key(key, at)) => self.key_received(key, at)?,
+                Some(Event::Mouse(mouse, at)) => self.mouse_received(mouse, at)?,
+                Some(Event::Paste(text, at)) => self.paste_received(&text, at),
+                Some(Event::Quit) => Some(Action::Quit),
+                Some(Event::Resize(w, h)) => Some(Action::Resize(w, h)),
+                Some(Event::Tick) => Some(Action::Tick),
+                None => {
+                    self.next_frame(&mut tui, &mut acknowledgement)?;
+                    clock.advance(Instant::now(), self.animating());
                     None
                 }
             };
@@ -378,6 +375,35 @@ impl App {
         Ok(())
     }
 
+    /// Take in what arrived since the last frame, and draw one if anything
+    /// on it changed.
+    fn next_frame(
+        &mut self,
+        tui: &mut Tui,
+        acknowledgement: &mut Option<crate::cli::updates::Notice>,
+    ) -> Result<()> {
+        #[cfg(feature = "tui-graphics")]
+        if crate::tui::graphics::poll_ready_charts() {
+            self.needs_redraw = true;
+        }
+        self.take_arrivals()?;
+        if let Some(notice) = self.take_update_notice() {
+            self.notices.pending_release = Some(notice.message());
+            *acknowledgement = Some(notice);
+            self.needs_redraw = true;
+        }
+        if !self.should_draw() {
+            return Ok(());
+        }
+        self.draw(tui)?;
+        if self.notices.pending_release.is_none()
+            && let Some(pending) = acknowledgement.take()
+        {
+            pending.shown();
+        }
+        Ok(())
+    }
+
     fn draw(&mut self, tui: &mut Tui) -> Result<()> {
         if std::mem::take(&mut self.repaint) {
             tui.terminal.clear()?;
@@ -398,10 +424,11 @@ impl App {
     }
 
     pub(super) fn should_draw(&self) -> bool {
-        crate::tui::render_scheduler::should_draw(
-            self.needs_redraw,
-            self.effects_enabled && self.effects.is_active(),
-        )
+        crate::tui::render_scheduler::should_draw(self.needs_redraw, self.animating())
+    }
+
+    fn animating(&self) -> bool {
+        self.effects_enabled && self.effects.is_active()
     }
 }
 

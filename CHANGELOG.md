@@ -72,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   list on wide terminals and under it on narrow ones. Numbers line up.
 - Long TUI lists draw only the rows on screen, so they stay quick with
   thousands of clients or events.
+- A key press shows on the next frame instead of up to 33 ms later.
 - The agent guide answers most questions from one page. `unifly skill` maps
   questions to commands and lists JSON field names and exit codes.
 - `--help` describes every argument and groups the global options.

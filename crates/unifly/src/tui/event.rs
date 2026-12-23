@@ -1,7 +1,7 @@
 //! Event system — crossterm event reader running in a background tokio task.
 //!
-//! Produces terminal events (key, mouse, resize) plus tick/render events
-//! at configurable intervals via `tokio::sync::mpsc`.
+//! Produces terminal events (key, mouse, resize) and a periodic tick via
+//! `tokio::sync::mpsc`. The event loop times its own frames.
 
 use std::time::{Duration, Instant};
 
@@ -25,13 +25,19 @@ pub enum Event {
     Quit,
     /// Terminal was resized to (cols, rows).
     Resize(u16, u16),
-    /// Periodic tick for data refresh / animation (4 Hz).
+    /// Periodic tick for data refresh (4 Hz).
     Tick,
-    /// Render tick (~30 FPS).
-    Render,
 }
 
 impl Event {
+    /// Whether the user did this, and is waiting to see what it did.
+    pub fn is_input(&self) -> bool {
+        matches!(
+            self,
+            Self::Key(..) | Self::Mouse(..) | Self::Paste(..) | Self::Resize(..)
+        )
+    }
+
     /// What `event` means to the app, received at `at`.
     fn received(event: CrosstermEvent, at: Instant) -> Option<Self> {
         match event {
@@ -55,11 +61,9 @@ pub struct EventReader {
 }
 
 impl EventReader {
-    /// Spawn the background event reader.
-    ///
-    /// - `tick_rate`: interval for `Event::Tick` (e.g., 250ms = 4 Hz)
-    /// - `render_rate`: interval for `Event::Render` (e.g., 33ms ≈ 30 FPS)
-    pub fn new(tick_rate: Duration, render_rate: Duration) -> Self {
+    /// Spawn the background event reader, with an [`Event::Tick`] every
+    /// `tick_rate`.
+    pub fn new(tick_rate: Duration) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
         let cancel = CancellationToken::new();
 
@@ -67,11 +71,9 @@ impl EventReader {
         tokio::spawn(async move {
             let mut event_stream = EventStream::new();
             let mut tick_interval = tokio::time::interval(tick_rate);
-            let mut render_interval = tokio::time::interval(render_rate);
 
             // Don't burst ticks if we fall behind
             tick_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            render_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
             let mut stop = stop_signal();
 
@@ -82,8 +84,6 @@ impl EventReader {
                     () = &mut stop => Event::Quit,
 
                     _ = tick_interval.tick() => Event::Tick,
-
-                    _ = render_interval.tick() => Event::Render,
 
                     next = event_stream.next() => {
                         // The input stream ends when the terminal is gone.
