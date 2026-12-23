@@ -9,6 +9,7 @@ pub(crate) mod devices;
 pub(crate) mod history;
 mod policy;
 pub(crate) mod services;
+pub(crate) mod vpn;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -64,6 +65,7 @@ pub(crate) struct Fleet {
     pub nat: Vec<NatPolicy>,
     /// Local DNS records, in the shape the Integration API lists them.
     pub dns: Vec<DnsPolicyResponse>,
+    pub vpn: vpn::DemoVpn,
     pub devices: Vec<Device>,
     pub clients: Vec<DemoClient>,
     /// Mobile clients that are out of range right now and may come back.
@@ -102,6 +104,7 @@ impl Fleet {
             acls: Vec::new(),
             nat: Vec::new(),
             dns: Vec::new(),
+            vpn: vpn::DemoVpn::default(),
             devices: Vec::new(),
             clients: Vec::new(),
             away: Vec::new(),
@@ -115,6 +118,7 @@ impl Fleet {
         devices::finish(&mut fleet);
         history::build(&mut fleet, &mut rng.fork(6));
         services::build(&mut fleet, &mut rng.fork(7));
+        vpn::build(&mut fleet, &mut rng.fork(8));
 
         let device_count = u32::try_from(fleet.devices.len()).ok();
         let client_count = u32::try_from(fleet.clients.len()).ok();

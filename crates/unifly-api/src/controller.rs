@@ -39,6 +39,8 @@ pub use event_history::EventHistoryQuery;
 #[cfg(feature = "demo")]
 pub(crate) use payloads::dns as dns_fields;
 pub use ports::{ApplyPortsSummary, PortChange, PortProfileUpdate};
+#[cfg(feature = "demo")]
+pub(crate) use session_queries::vpn_inventory_from_raw;
 
 use self::support::{
     client_mac, device_mac, integration_client_context, integration_site_context,

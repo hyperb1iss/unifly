@@ -74,6 +74,9 @@ impl Simulation {
                         .push(self.event(now, INFO_DEVICE, "EVT_AP_Adopted", message));
                 }
                 Pending::CameraRevive => self.revive_camera(now, delta),
+                Pending::VpnConnected { connection } => {
+                    self.vpn_connected(connection, now, delta);
+                }
             }
         }
     }

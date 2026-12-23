@@ -114,5 +114,5 @@ pub use model::{
     MagicSiteToSiteVpnConfig, NatPolicy, NatType, Network, PoeMode, PortMode, PortProfile,
     PortSpeedSetting, PortState, RadiusProfile, RemoteAccessVpnServer, Site, SiteToSiteVpn,
     StpState, SysInfo, SystemInfo, TrafficMatchingList, UplinkMedium, VpnClientConnection,
-    VpnClientProfile, VpnServer, VpnSetting, VpnTunnel, WanInterface, WireGuardPeer,
+    VpnClientProfile, VpnInventory, VpnServer, VpnSetting, VpnTunnel, WanInterface, WireGuardPeer,
 };

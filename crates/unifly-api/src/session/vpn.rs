@@ -6,12 +6,21 @@ use crate::model::IpsecSa;
 use crate::session::client::SessionClient;
 
 impl SessionClient {
+    /// The active IPsec security associations, none where the controller
+    /// does not list them.
     pub async fn list_ipsec_sa(&self) -> Result<Vec<IpsecSa>, Error> {
+        Ok(self.ipsec_sa_if_listed().await?.unwrap_or_default())
+    }
+
+    /// The active IPsec security associations, or `None` where the
+    /// controller does not list them. A tunnel missing from a list is
+    /// down; a missing list says nothing about it.
+    pub async fn ipsec_sa_if_listed(&self) -> Result<Option<Vec<IpsecSa>>, Error> {
         let url = self.site_url("stat/ipsec-sa");
         debug!("listing ipsec security associations");
         match self.get(url).await {
-            Ok(sas) => Ok(sas),
-            Err(error) if error.is_not_found() => Ok(Vec::new()),
+            Ok(sas) => Ok(Some(sas)),
+            Err(error) if error.is_not_found() => Ok(None),
             Err(error) => Err(error),
         }
     }

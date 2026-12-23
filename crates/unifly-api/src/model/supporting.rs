@@ -151,6 +151,23 @@ pub struct MagicSiteToSiteVpnConfig {
     pub fields: serde_json::Map<String, Value>,
 }
 
+/// What a site has configured for VPN, and what its controller says of how
+/// each part is doing. A `None` list is one the controller did not answer
+/// for, which is not the same as an empty one.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VpnInventory {
+    pub servers: Vec<RemoteAccessVpnServer>,
+    pub site_to_site: Vec<SiteToSiteVpn>,
+    pub clients: Vec<VpnClientProfile>,
+    /// The remote users of the site's WireGuard servers.
+    pub peers: Option<Vec<WireGuardPeer>>,
+    /// The state of the connections in `clients`, under the same IDs.
+    pub connections: Option<Vec<VpnClientConnection>>,
+    /// The active IPsec security associations behind `site_to_site`.
+    pub ipsec_sas: Option<Vec<IpsecSa>>,
+    pub magic_site_to_site: Option<Vec<MagicSiteToSiteVpnConfig>>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WanInterface {
     pub id: EntityId,

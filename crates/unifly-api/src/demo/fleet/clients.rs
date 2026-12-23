@@ -268,6 +268,17 @@ fn base_client(
 ) -> Client {
     let id = EntityId::Uuid(uuid_from(rng));
     let mac = alloc.mac(rng);
+    client_on(network, id, mac, anchor, hostname)
+}
+
+/// A wired client on `network` with nothing else known about it.
+pub(super) fn client_on(
+    network: &Network,
+    id: EntityId,
+    mac: MacAddress,
+    anchor: Timestamp,
+    hostname: &str,
+) -> Client {
     let ipv6_addresses = match network.vlan_id {
         Some(vlan) if network.ipv6_enabled => lan_ipv6(vlan, &mac),
         _ => Vec::new(),
@@ -306,7 +317,7 @@ fn base_client(
 
 /// Seed session byte counters and a current rate from a client's typical
 /// throughput and how long it has been connected.
-fn with_traffic(
+pub(super) fn with_traffic(
     rng: &mut DemoRng,
     mut client: Client,
     rate: f64,

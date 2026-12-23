@@ -2792,5 +2792,7 @@ mod round_trip;
 mod network_writes;
 #[path = "controller_runtime/vouchers.rs"]
 mod vouchers;
+#[path = "controller_runtime/vpn.rs"]
+mod vpn;
 #[path = "controller_runtime/wifi.rs"]
 mod wifi_broadcasts;

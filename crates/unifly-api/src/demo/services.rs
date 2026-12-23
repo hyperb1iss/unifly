@@ -42,6 +42,7 @@ impl Simulation {
                 self.update_dns_record(&id, &update, now, delta)?;
             }
             Command::DeleteDnsPolicy { id } => self.delete_dns_record(&id, now, delta)?,
+            Command::RestartVpnClientConnection { id } => self.restart_vpn_connection(&id)?,
             other => return Err(unavailable(&command_name(&other))),
         }
         Ok(CommandResult::Ok)

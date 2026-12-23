@@ -1,3 +1,8 @@
+mod inventory;
+
+#[cfg(feature = "demo")]
+pub(crate) use inventory::inventory_from_raw;
+
 use crate::controller::Controller;
 use crate::controller::support::require_session;
 use crate::core_error::CoreError;
@@ -340,10 +345,7 @@ fn remote_access_vpn_server_from_raw(raw: &serde_json::Value) -> Option<RemoteAc
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(true),
         vpn_type,
-        local_port: fields
-            .get("local_port")
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|value| u16::try_from(value).ok()),
+        local_port: first_port(fields, &["local_port"]),
         local_wan_ip: first_non_empty_string(
             fields,
             &[
@@ -492,16 +494,21 @@ fn vpn_client_profile_from_raw(raw: &serde_json::Value) -> Option<VpnClientProfi
                 "server",
                 "host",
                 "peer_ip",
+                "wireguard_client_peer_ip",
+                "openvpn_remote_host",
+                "pptpc_server_ip",
             ],
         ),
-        server_port: ["remote_port", "server_port", "port"]
-            .iter()
-            .find_map(|key| {
-                fields
-                    .get(*key)
-                    .and_then(serde_json::Value::as_u64)
-                    .and_then(|value| u16::try_from(value).ok())
-            }),
+        server_port: first_port(
+            fields,
+            &[
+                "remote_port",
+                "server_port",
+                "port",
+                "wireguard_client_peer_port",
+                "openvpn_remote_port",
+            ],
+        ),
         local_address: first_non_empty_string(
             fields,
             &[
@@ -511,9 +518,13 @@ fn vpn_client_profile_from_raw(raw: &serde_json::Value) -> Option<VpnClientProfi
                 "vpn_ip",
                 "openvpn_local_address",
                 "wireguard_local_address",
+                "ip_subnet",
             ],
         ),
-        username: first_non_empty_string(fields, &["username", "user"]),
+        username: first_non_empty_string(
+            fields,
+            &["username", "user", "openvpn_username", "pptpc_username"],
+        ),
         interface: first_non_empty_string(
             fields,
             &[
@@ -572,6 +583,15 @@ fn first_non_empty_string(
             .and_then(serde_json::Value::as_str)
             .filter(|value| !value.is_empty())
             .map(str::to_owned)
+    })
+}
+
+/// The first of `keys` that holds a port, which older controllers write as
+/// a string.
+fn first_port(fields: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Option<u16> {
+    keys.iter().find_map(|key| match fields.get(*key)? {
+        serde_json::Value::String(port) => port.parse().ok(),
+        port => port.as_u64().and_then(|port| u16::try_from(port).ok()),
     })
 }
 

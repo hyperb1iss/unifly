@@ -49,6 +49,8 @@ pub(crate) enum Pending {
     Adopt { device: usize },
     /// The dark camera port comes back after a PoE power cycle.
     CameraRevive,
+    /// A restarted VPN client connection comes up.
+    VpnConnected { connection: usize },
 }
 
 /// A temporary WAN surge.

@@ -3,7 +3,8 @@
 // Device, port, and client actions succeed against the simulation and
 // emit the event a real controller would, and so do the network and
 // firewall edits in `config.rs`, the DNS records in `services.rs`, edits
-// to an SSID's name, enabled state, and visibility, and deleting an SSID.
+// to an SSID's name, enabled state, and visibility, deleting an SSID, and
+// restarting a VPN client connection.
 // An access point can be removed from the site and adopted again. Anything
 // else that would need a real controller to mean something (removing a
 // gateway or switch, other WiFi and VPN CRUD, site admin) is refused with
