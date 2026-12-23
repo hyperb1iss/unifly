@@ -197,8 +197,8 @@ impl Controller {
 
     /// One-shot: connect, run closure, disconnect.
     ///
-    /// Optimized for CLI: disables WebSocket and periodic refresh since
-    /// we only need a single request-response cycle.
+    /// Optimized for CLI: nothing runs in the background, since we only
+    /// need a single request-response cycle.
     pub async fn oneshot<F, Fut, T>(config: ControllerConfig, f: F) -> Result<T, CoreError>
     where
         F: FnOnce(Controller) -> Fut,
@@ -207,6 +207,7 @@ impl Controller {
         let mut cfg = config;
         cfg.websocket_enabled = false;
         cfg.refresh_interval_secs = 0;
+        cfg.polling_interval_secs = 0;
 
         let controller = Controller::new(cfg);
         controller.connect().await?;

@@ -526,3 +526,29 @@ async fn pending_devices_join_the_snapshot_and_adopt_sends_the_spec_body() {
 
     controller.disconnect().await;
 }
+
+/// The controller documents no locate action on the Integration API.
+#[tokio::test]
+async fn an_api_key_profile_locates_a_device_over_session_http() {
+    let server = MockServer::start().await;
+    mock_api_key_with_legacy(&server).await;
+    mount_write(&server, "POST", "/proxy/network/api/s/default/cmd/devmgr").await;
+    let controller = api_key_controller(&server).await;
+    for enable in [true, false] {
+        controller
+            .execute(Command::LocateDevice {
+                mac: unifly_api::MacAddress::new(CLIENT_MAC),
+                enable,
+            })
+            .await
+            .expect("located");
+    }
+    assert_eq!(
+        bodies(&server, "POST", "/cmd/devmgr").await,
+        [
+            json!({"cmd": "set-locate", "mac": CLIENT_MAC}),
+            json!({"cmd": "unset-locate", "mac": CLIENT_MAC}),
+        ]
+    );
+    controller.disconnect().await;
+}

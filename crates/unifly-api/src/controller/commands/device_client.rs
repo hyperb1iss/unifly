@@ -65,7 +65,12 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
             Ok(CommandResult::Ok)
         }
         Command::LocateDevice { mac, enable } => {
-            if let (Some(ic), Some(sid)) = (integration, site_id) {
+            // Network 11 documents RESTART as the only Integration device
+            // action, so that path is for profiles with no other.
+            if let Some(session) = session {
+                session.locate_device(mac.as_str(), enable).await?;
+            } else {
+                let (ic, sid) = require_integration(integration, site_id, "LocateDevice")?;
                 let device =
                     store
                         .device_by_mac(&mac)
@@ -75,9 +80,6 @@ pub(super) async fn route(ctx: &CommandContext, cmd: Command) -> Result<CommandR
                 let device_uuid = require_uuid(&device.id)?;
                 let action = if enable { "LOCATE_ON" } else { "LOCATE_OFF" };
                 ic.device_action(&sid, &device_uuid, action).await?;
-            } else {
-                let session = require_session(session)?;
-                session.locate_device(mac.as_str(), enable).await?;
             }
             Ok(CommandResult::Ok)
         }
