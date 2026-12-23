@@ -63,7 +63,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with an optional `preshared_key`. `enabled` is optional in the VPN requests:
   left out, a create turns the VPN on and an update leaves it as it is. Both
   firewall policy requests have a new `protocol` field. The `body` of
-  `Error::Deserialization` is a `SecretString`.
+  `Error::Deserialization` is a `SecretString`. `Alarm`, `DeviceStats`,
+  `DnsPolicy` and `SessionClientEntry` have new fields. The
+  [library guide](https://hyperb1iss.github.io/unifly/reference/library/#to-0-18)
+  lists them.
 - `nat policies create` takes either `--name` or `--description`. They set the
   same label, and the second used to be dropped.
 - In Topology the arrow keys move between devices, the wheel scrolls and

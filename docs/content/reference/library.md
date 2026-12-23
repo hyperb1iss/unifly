@@ -238,6 +238,15 @@ end
 
 Each section covers the breaking changes of one release. Work through every one between your version and the one you are moving to.
 
+### To 0.18
+
+- `enabled` is an `Option<bool>` in `CreateSiteToSiteVpnRequest`, `CreateRemoteAccessVpnServerRequest`, and `CreateVpnClientProfileRequest`, and in the updates that share those types. `None` turns a new VPN on and leaves an existing one as it is.
+- `UpdateWireGuardPeerRequest` is a type of its own instead of an alias. Its `preshared_key` is optional: `None` keeps the stored one, and an empty string removes it.
+- `CreateFirewallPolicyRequest` and `UpdateFirewallPolicyRequest` gain `protocol`. `None` means any protocol for a new policy and no change for an existing one.
+- The `body` of `Error::Deserialization` is a `SecretString`, since an answer can hold a VPN key. Call `expose_secret()` to read it.
+- Struct literals need the new fields of `Alarm` (`client_mac`, `ssid`), `DeviceStats` (`uplink_measured_at`), `DnsPolicy` (`enabled`, `priority`, `server_domain`, `service`, `protocol`, `port`, `weight`), and `SessionClientEntry` (the wired counters and the live rates).
+- `CreateNetworkRequest` and the create and update requests for WiFi, DNS, NAT, traffic lists, zones, and groups refuse unknown keys when you deserialize them.
+
 ### To 0.17
 
 ACL requests, firewall filter edits, and timestamps changed. The [crate README](https://github.com/hyperb1iss/unifly/blob/main/crates/unifly-api/README.md#migrating-from-016) has the full guide.
