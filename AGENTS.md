@@ -345,6 +345,8 @@ crates/unifly/src/tui/
   data_bridge.rs             # Controller streams -> Actions
   app.rs / app/              # top-level App state + run loop
     navigation.rs            #  key, paste, and mouse routing
+    focus.rs                 #  what is open over the screen, and whether
+                             #  the frame shows it yet
     render.rs                #  chrome: tab bar and status bar
     overlays.rs              #  help, notifications, dialogs, GLOBAL_KEYS /
                              #  FORM_KEYS
@@ -379,16 +381,22 @@ Controller's DataStore and sends each update as an `Action`. Screens keep
 what they need in `update()` and draw from it. No direct Controller access
 from screens.
 
-**Key routing** lives in `app/navigation.rs::handle_key_event`, in this order:
+**Key routing** lives in `app/navigation.rs::route_key`, in this order:
 `Ctrl+c` (quit) and `Ctrl+l` (repaint) from every state; the client diagnosis
-panel, which takes every key while open; `F1` help (not over a confirm or a
-prompt); an open confirm dialog; an open prompt; the help and notification
-overlays; the theme picker and the palette; Setup and Settings, which take
-every remaining key; the search bar;
-the About overlay; `Ctrl+r` (not while the screen captures input, since a
-refresh could swap the record a form is editing); the active screen; and last
-the global keys (`handle_global_key_event`). A screen sees a key before the
-globals do, so a key it returns `None` for falls through to them.
+panel, which takes every key while nothing is open over it; `F1` help (not
+over a confirm, a prompt, the palette, or the theme picker); the open overlay;
+Setup and Settings, which take every remaining key; the search bar; `Ctrl+r`
+and `Ctrl+k` (not while the screen captures input, since a refresh could swap
+the record a form is editing); the active screen; and last the global keys
+(`handle_global_key_event`). A screen sees a key before the globals do, so a
+key it returns `None` for falls through to them.
+
+**One overlay at a time.** `App.overlay` in `app/focus.rs` holds the one thing
+open over the screen. Background work can open a question between two frames,
+so `frame_is_current()` says whether the last frame was drawn for what has the
+input now: check it before a key or a tap acts on something that may just have
+opened. A confirm takes `y` only once every row of it has been on screen, and
+never from a key held down since before.
 
 Each screen implements `Component` (`component.rs`):
 
@@ -451,13 +459,12 @@ an action and the App runs it:
 
 - `Action::Run { command, notice }` runs a `Command` through
   `run_command`: a progress toast shows at once, a success calls
-  `full_refresh()` so the store has the change before the toast turns
-  into `notice.done`, and a failure becomes an error toast.
+  `full_refresh()` so the store has the change before `notice.done`
+  replaces it as the newest toast, and a failure becomes an error toast.
 - `Action::ShowConfirm(ConfirmRequest)` asks first. The request carries
   the prompt, a `detail` line saying what yes costs, and the action to
-  dispatch on yes. `open_confirm` never replaces a pending confirm and
-  never opens over a prompt, the search bar, or the diagnosis view: a
-  confirm that arrives late, from background work, is dropped with a
+  dispatch on yes. A question opens only while nothing else has the
+  keyboard: one that arrives late, from background work, is dropped with a
   toast to press the key again.
 - `Action::OpenPrompt(PromptRequest)` asks for one value. The answer
   comes back to the asking screen as `Action::PromptSubmitted`; the
@@ -1023,21 +1030,23 @@ Check them by hand only when bumping the version outside `release.yml`.
 - **Do not close a form before its save lands.** The Networks save is
   App-side: the form locks, closes once the refreshed data has arrived,
   and stays open with the draft and the reason on a failure.
-- **Never write a prefilled value back unchanged.** Under redaction a
-  prompt's starting value is a stand-in, so an answer equal to it is a
-  no-op (the port rename does this).
+- **Never write a stand-in back.** Under redaction a prompt or a form opens
+  on stand-in values. An answer equal to one is a no-op (the port rename), and
+  an address goes through `Sanitizer::real_ip` before it is sent (network
+  saves and fixed IPs).
 - **Firewall reordering is a draft.** `K`/`J` move the policy on screen
   only; `Enter` sends one `Action::MovePolicy` with the net steps and
   `Esc` drops the draft. Nothing is written per keypress.
 - **Background fetch failures belong in their panel**, not in a toast on
   a timer. Stats, WiFi, and Alarms carry the error in the screen state.
 - **A late answer must not land on the wrong controller or the wrong
-  moment.** History, alarm, and stats results travel in
-  `Action::MonitorFetched { generation, .. }` and WiFi answers carry
-  the WiFi generation; a result from before a controller switch is
-  dropped where it is handled. A background check that ends in a
-  question (`Action::NetworkDeleteChecked`, the SSID visibility read)
-  asks only if the user is still on that row with nothing open.
+  moment.** Work that reads or drives a controller reports back through
+  `App::deliveries()` (`Deliveries` in `data_bridge.rs`), never through the
+  plain action channel. It tags each answer with the controller generation as
+  `Action::FromController`, and `process_action` drops the ones from before a
+  switch. A background check that ends in a question
+  (`Action::NetworkDeleteChecked`, the SSID visibility read) asks only if the
+  user is still on that row with nothing open.
 - **Refuse locally, with the reason.** A key the row or the profile's
   access cannot serve returns an info toast from the screen (`refusal`,
   `not_ours`, `NEEDS_SESSION`, `NEEDS_INTEGRATION`) and is left out of
