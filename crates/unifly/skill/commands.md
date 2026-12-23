@@ -247,7 +247,8 @@ Output redacts keys to `***REDACTED***` and nests controller fields under
 `fields`. A write that still holds the placeholder is refused and names the field.
 Leave a secret out of an update and unifly sends the live one back, so it stays;
 an empty string removes it. `enabled` stays as it is when left out too. A new
-`vpn_type` or a peer's new `public_key` drops the old key, so include the new one
+`vpn_type` drops the old secrets, and a peer's new `public_key` drops its old
+`private_key` but keeps the `preshared_key`, so include what the new one needs
 if the controller needs it. Peer `get` and writes need the server ID; `peers list`
 can omit it. `remote-access download-config` writes credentials to disk.
 

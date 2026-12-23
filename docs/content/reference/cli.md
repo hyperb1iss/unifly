@@ -591,7 +591,7 @@ unifly vpn settings set teleport --enabled true # Toggle a VPN setting
 unifly vpn settings patch peer-to-peer -F peer.json   # Apply a JSON payload
 ```
 
-Gotchas: `servers` and `tunnels` are read-only Integration API inventory; everything else is Session-backed and works with an API key on UniFi OS. Create and update for `site-to-site`, `remote-access`, `clients`, and `peers` are payload-driven: build the JSON with `--from-file` (see the [examples/](https://github.com/hyperb1iss/unifly/tree/main/crates/unifly/skill/examples) templates). Sensitive material such as WireGuard private keys and IPsec pre-shared keys is **redacted** in both `get` and `create` output. An update that leaves a secret or `enabled` out keeps the current value. VPN deletes and `connections restart` ask for confirmation. The full walkthrough lives on the [VPN page](@/guide/vpn.md).
+Gotchas: `servers` and `tunnels` are read-only Integration API inventory; everything else is Session-backed and works with an API key on UniFi OS. Create and update for `site-to-site`, `remote-access`, `clients`, and `peers` are payload-driven: build the JSON with `--from-file` (see the [examples/](https://github.com/hyperb1iss/unifly/tree/main/crates/unifly/skill/examples) templates). Sensitive material such as WireGuard private keys and IPsec pre-shared keys is **redacted** in both `get` and `create` output. An update that leaves a secret or `enabled` out keeps the current value, except that a new `vpn_type` drops the old secrets and a peer's new `public_key` drops its old private key. An ID that belongs to a LAN or to another kind of VPN is refused by `update` and `delete`. VPN deletes and `connections restart` ask for confirmation. The full walkthrough lives on the [VPN page](@/guide/vpn.md).
 
 ## Settings
 
@@ -827,17 +827,17 @@ unifly clients list -o plain | xargs -n1 unifly clients get
 
 ## Exit Codes
 
-| Code | Meaning                                                                                                                                                           |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | Success. `doctor` also exits 0 with a `partial` status.                                                                                                           |
-| 1    | Everything else, such as a request the controller refused (HTTP 403 included), a file that cannot be read, output that cannot be written, or an undefined profile |
-| 2    | Usage: a bad flag or value, an ambiguous name, a config file that does not parse, or a confirmation with no terminal to ask                                       |
-| 3    | Authentication: credentials are missing or were rejected                                                                                                          |
-| 4    | Not found: no such record or site                                                                                                                                 |
-| 5    | Unsupported: the profile's auth mode cannot run this command, or demo mode refuses it                                                                             |
-| 6    | Conflict: `skill --install` will not replace a file it does not recognize                                                                                         |
-| 7    | Connection failed, TLS certificate errors included                                                                                                                |
-| 8    | Timeout                                                                                                                                                           |
+| Code | Meaning                                                                                                                                                                                                                                                                             |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | Success. `doctor` also exits 0 with a `partial` status.                                                                                                                                                                                                                             |
+| 1    | Everything else, such as a request the controller refused (HTTP 403 included), a file that cannot be read, or an undefined profile. A read whose output cannot be written also exits 1. After a create or another write that went through, that is a warning and the exit code is 0 |
+| 2    | Usage: a bad flag or value, an ambiguous name, a config file that does not parse, or a confirmation with no terminal to ask                                                                                                                                                         |
+| 3    | Authentication: credentials are missing or were rejected                                                                                                                                                                                                                            |
+| 4    | Not found: no such record or site                                                                                                                                                                                                                                                   |
+| 5    | Unsupported: the profile's auth mode cannot run this command, or demo mode refuses it                                                                                                                                                                                               |
+| 6    | Conflict: `skill --install` will not replace a file it does not recognize                                                                                                                                                                                                           |
+| 7    | Connection failed, TLS certificate errors included                                                                                                                                                                                                                                  |
+| 8    | Timeout                                                                                                                                                                                                                                                                             |
 
 Errors go to stderr, so check the exit code before you trust an empty stdout. `doctor` still prints its report on stdout when it fails.
 

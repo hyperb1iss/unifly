@@ -51,8 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and `stats gateway` no longer accept `--macs`, which had no effect.
 - **Breaking for scripts.** More failures exit 1 instead of 0:
   `firewall policies create --after-system` when the new policy could not be
-  moved, and any command whose output cannot be written. A create that
-  succeeded still exits 0 and warns.
+  moved, `acl reorder` when the controller kept another order, and reads whose
+  output cannot be written. A write that went through still exits 0 and warns.
 - **Breaking for request files and Rust callers.** Create and update requests
   for networks, WiFi, DNS, NAT, traffic lists, zones and groups refuse unknown
   keys. A misspelled key used to be dropped.
@@ -91,14 +91,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   nothing.
 - Piping `topology`, `devices ports-export` or `completions` into `head` no
   longer panics.
-- Updating a VPN from a file without `enabled` no longer turns it on, and an
-  update meant for another kind of VPN is refused.
-- `firewall policies reorder` and `create --after-system` fail when the
-  controller answers with an order other than the one asked for.
+- Updating a VPN from a file without `enabled` no longer turns it on.
+- `vpn site-to-site`, `remote-access` and `clients` refuse to update or delete
+  a record of another kind. They used to send the write for any network's ID, a
+  LAN's included.
+- `vpn connections`, `peers` and `magic-site-to-site` fail when the controller
+  lists rows unifly cannot read, instead of showing none.
+- `firewall policies reorder`, `create --after-system` and `acl reorder` fail
+  when the controller answers with an order other than the one asked for.
+- `dns update` refuses a field the record's type does not have, such as a TTL
+  on an MX record. It used to report the update as made.
 - `dns list` and `dns get` show whether a record is enabled, and write an SRV
   service as `_ldap._tcp`. The dot was missing.
-- `unifly api` writes exit 0 when the change was made but the answer could not
-  be printed.
+- `unifly api` writes and `hotspot guests end` exit 0 when the change was made
+  but the answer could not be printed.
+- A record unifly cannot decode is reported with the field that is wrong.
 - `dpi status` honors `-o`, and port writes accept `passive24v`, the name port
   reads use.
 - Errors for MFA logins, refused connections and missing files say what to do
