@@ -24,7 +24,7 @@ pub(super) fn private_error(err: Error) -> CoreError {
 pub(super) fn unverified_write(inspect: &str) -> CoreError {
     CoreError::OperationFailed {
         message: format!(
-            "controller accepted the write but readback failed. Run `unifly {inspect}` before retrying."
+            "controller accepted the write but readback failed. Run `unifly {inspect}` with the same profile, controller and site before retrying."
         ),
     }
 }

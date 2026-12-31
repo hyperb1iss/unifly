@@ -458,7 +458,7 @@ async fn verify(
             code: "unverified".into(),
             message: format!(
                 "Controller accepted the '{key}' write but unifly couldn't check the result. \
-             Run `unifly settings get {}` before retrying.",
+             Run `unifly settings get {}` with the same profile, controller and site before retrying.",
                 crate::cli::error::shell_quote(key)
             ),
             request_id: None,

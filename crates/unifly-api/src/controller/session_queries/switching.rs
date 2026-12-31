@@ -146,7 +146,7 @@ impl Controller {
     ) -> Result<Arc<SwitchPortProfile>, CoreError> {
         let profile = self.list_port_profiles().await.map_err(|_| unverified_write(INSPECT))?.into_iter().find(|p| p.id == id)
             .ok_or_else(|| CoreError::OperationFailed {
-                message: "controller accepted the port profile but did not return it. Check devices port-profiles list before retrying".into(),
+                message: "controller accepted the port profile but did not return it. Check devices port-profiles list with the same profile, controller and site before retrying.".into(),
             })?;
         for (key, wanted) in fields {
             let saved = profile.fields.get(key);
@@ -162,7 +162,7 @@ impl Controller {
             if !matches {
                 return Err(CoreError::OperationFailed {
                     message: format!(
-                        "controller accepted the port profile but did not confirm {key}. Check devices port-profiles list before retrying"
+                        "controller accepted the port profile but did not confirm {key}. Check devices port-profiles list with the same profile, controller and site before retrying."
                     ),
                 });
             }

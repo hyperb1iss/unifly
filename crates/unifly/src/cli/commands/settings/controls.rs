@@ -106,7 +106,7 @@ async fn save_mdns(
         return Err(CliError::ApiError {
             code: "partial_mdns_update".into(),
             message: format!(
-                "mDNS services were saved, but the scope change failed. Check `unifly settings mdns get` before retrying. {error}"
+                "mDNS services were saved, but the scope change failed. Check `unifly settings mdns get` with the same profile, controller and site before retrying. {error}"
             ),
             request_id: None,
         });

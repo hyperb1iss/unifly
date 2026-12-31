@@ -475,6 +475,10 @@ async fn profile_create_with_unavailable_readback_warns_before_retrying() {
         diagnostic.contains("unifly devices port-profiles list"),
         "{diagnostic}"
     );
+    assert!(
+        diagnostic.contains("same profile, controller and site"),
+        "{diagnostic}"
+    );
     assert!(diagnostic.contains("before retrying"), "{diagnostic}");
     assert!(!diagnostic.contains("private-readback"));
     let requests = server.received_requests().await.unwrap();

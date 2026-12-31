@@ -100,7 +100,7 @@ impl Controller {
             }
         }
         Err(CoreError::OperationFailed {
-            message: "controller accepted the AP group but did not confirm its name and membership. Check wifi ap-groups list before retrying".into(),
+            message: "controller accepted the AP group but did not confirm its name and membership. Check wifi ap-groups list with the same profile, controller and site before retrying.".into(),
         })
     }
 
