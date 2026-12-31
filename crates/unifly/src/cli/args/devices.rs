@@ -2,6 +2,10 @@ use clap::{Args, Subcommand};
 
 use super::ListArgs;
 
+#[path = "devices/controls.rs"]
+mod controls;
+pub use controls::*;
+
 #[path = "devices/switching.rs"]
 mod switching;
 pub use switching::SwitchingCommand;
@@ -14,6 +18,18 @@ pub struct DevicesArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum DevicesCommand {
+    /// Inspect or tune access point radios by band
+    Radio {
+        #[command(subcommand)]
+        command: RadioCommand,
+    },
+
+    /// Manage reusable switch port profiles
+    PortProfiles {
+        #[command(subcommand)]
+        command: PortProfileCommand,
+    },
+
     /// Inspect link aggregation groups
     Lags {
         #[command(subcommand)]

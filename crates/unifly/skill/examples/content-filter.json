@@ -1,0 +1,7 @@
+{
+  "name": "Lab ad blocking",
+  "enabled": false,
+  "client_macs": ["02:00:00:00:00:21"],
+  "categories": ["ADVERTISEMENT"],
+  "schedule": { "mode": "ALWAYS" }
+}

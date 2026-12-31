@@ -23,6 +23,12 @@ pub(super) async fn handle(
     let painter = output::Painter::new(global);
 
     match args.command {
+        DevicesCommand::Radio { command } => {
+            super::radio::handle(controller, command, global).await
+        }
+        DevicesCommand::PortProfiles { command } => {
+            super::profiles::handle(controller, command, global).await
+        }
         DevicesCommand::Lags { command } => {
             super::switching::lags(controller, command, global).await
         }
@@ -75,22 +81,7 @@ pub(super) async fn handle(
 
         DevicesCommand::Remove { device } => remove_device(controller, &device, global).await,
 
-        DevicesCommand::Restart { device } => {
-            let id = util::resolve_device_id(controller, &device)?;
-            if !util::confirm(
-                &format!("Restart {device}? Its clients lose their connection while it boots."),
-                global.yes,
-            )? {
-                return Ok(());
-            }
-            controller
-                .execute(CoreCommand::RestartDevice { id })
-                .await?;
-            if !global.quiet {
-                eprintln!("Device restart initiated");
-            }
-            Ok(())
-        }
+        DevicesCommand::Restart { device } => restart_device(controller, &device, global).await,
 
         DevicesCommand::Locate { device, on } => {
             locate_device(controller, &device, on, global).await
@@ -350,7 +341,7 @@ async fn dispatch_port_set(
     Ok(())
 }
 
-fn port_token(value: impl clap::ValueEnum + Copy) -> String {
+pub(super) fn port_token(value: impl clap::ValueEnum + Copy) -> String {
     value
         .to_possible_value()
         .expect("port options have CLI names")
@@ -432,6 +423,26 @@ async fn render_ports_export(
     let devices = controller.devices_snapshot();
     let markers = build_last_seen_markers(&clients, &devices, mac, &timestamp);
     Ok(inject_last_seen_markers(&json, &markers))
+}
+
+async fn restart_device(
+    controller: &Controller,
+    device: &str,
+    global: &GlobalOpts,
+) -> Result<(), CliError> {
+    let id = util::resolve_device_id(controller, device)?;
+    if util::confirm(
+        &format!("Restart {device}? Its clients lose their connection while it boots."),
+        global.yes,
+    )? {
+        controller
+            .execute(CoreCommand::RestartDevice { id })
+            .await?;
+        if !global.quiet {
+            eprintln!("Device restart initiated");
+        }
+    }
+    Ok(())
 }
 
 async fn remove_device(

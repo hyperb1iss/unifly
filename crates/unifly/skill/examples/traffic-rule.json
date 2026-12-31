@@ -1,0 +1,9 @@
+{
+  "description": "Lab app block",
+  "action": "BLOCK",
+  "enabled": false,
+  "matching_target": "APP",
+  "app_ids": [3],
+  "target_devices": [{ "type": "CLIENT", "client_mac": "02:00:00:00:00:21" }],
+  "schedule": { "mode": "ALWAYS" }
+}

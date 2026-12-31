@@ -8,6 +8,9 @@ mod support;
 #[path = "e2e/port_forwards.rs"]
 mod port_forwards;
 
+#[path = "e2e/policies.rs"]
+mod policies;
+
 use support::{E2E_API_KEY_ENV, E2eContext};
 
 fn assert_modern_stats(rows: &[serde_json::Value], per_device: bool) {

@@ -114,6 +114,7 @@ json_comments = "0.2.2"
 rustix             = { workspace = true }
 
 [build-dependencies]
+serde              = { workspace = true }
 clap               = { workspace = true }
 uuid               = { workspace = true }
 clap_complete      = { workspace = true }

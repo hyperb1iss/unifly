@@ -26,7 +26,7 @@ pub enum WifiCommand {
         id: String,
     },
 
-    /// Inspect which access points belong to each broadcast group
+    /// Manage access point groups and their membership
     ApGroups(WifiApGroupsArgs),
 
     /// List neighboring / rogue APs detected by your access points

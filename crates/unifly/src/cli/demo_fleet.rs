@@ -27,6 +27,7 @@ pub const SUPPORTED: &[&str] = &[
     "system info",
     "alarms list",
     "wans list",
+    "wans get",
     "devices list",
     "devices get",
     "devices stats",

@@ -53,6 +53,8 @@ mod stats;
 mod system;
 #[path = "args/traffic_lists.rs"]
 mod traffic_lists;
+#[path = "args/traffic_rules.rs"]
+mod traffic_rules;
 #[path = "args/vpn.rs"]
 mod vpn;
 #[path = "args/wans.rs"]
@@ -84,6 +86,7 @@ pub use skill::*;
 pub use stats::*;
 pub use system::*;
 pub use traffic_lists::*;
+pub use traffic_rules::*;
 pub use vpn::*;
 pub use wans::*;
 pub use wifi::*;
@@ -202,10 +205,13 @@ pub enum Command {
     /// Manage traffic matching lists
     TrafficLists(TrafficListsArgs),
 
+    /// Manage classic traffic rules, network objects and member groups
+    TrafficRules(TrafficRulesArgs),
+
     /// Manage VPN servers, tunnels, peers, clients, and settings
     Vpn(VpnArgs),
 
-    /// View WAN interfaces
+    /// Manage WAN interfaces, static routes and dynamic DNS
     Wans(WansArgs),
 
     /// Manage WiFi broadcasts (SSIDs)

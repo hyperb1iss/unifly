@@ -25,6 +25,7 @@ pub mod stats;
 pub mod system;
 pub mod topology;
 pub mod traffic_lists;
+pub mod traffic_rules;
 pub mod util;
 pub mod vpn;
 pub mod wans;
@@ -77,6 +78,7 @@ fn route<'a>(cmd: Command, controller: &'a Controller, global: &'a GlobalOpts) -
         Command::System(args) => Box::pin(system::handle(controller, args, global)),
         Command::Topology => Box::pin(topology::handle(controller, global)),
         Command::TrafficLists(args) => Box::pin(traffic_lists::handle(controller, args, global)),
+        Command::TrafficRules(args) => Box::pin(traffic_rules::handle(controller, args, global)),
         Command::Vpn(args) => Box::pin(vpn::handle(controller, args, global)),
         Command::Wans(args) => Box::pin(wans::handle(controller, args, global)),
         Command::Wifi(args) => Box::pin(wifi::handle(controller, args, global)),
