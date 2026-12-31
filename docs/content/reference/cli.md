@@ -155,6 +155,10 @@ unifly networks get <ID|NAME>                   # Full network details
 unifly networks create --name "IoT" --management gateway --vlan 20 --ipv4-host "10.0.20.1/24"
 unifly networks create -F network.json          # Create from JSON file
 unifly networks update <ID|NAME> --enabled false
+unifly networks update Guest --dns 192.0.2.10 --dns 192.0.2.11 --dhcp-lease 7200
+unifly networks update Guest --clear-dns
+unifly networks update Guest --dhcp true --dhcp-start 10.0.20.100 --dhcp-stop 10.0.20.200
+unifly networks update Guest --isolated true --internet false --zone <UUID>
 unifly networks update <ID|NAME> --ipv6 true      # Prefix delegation from the WAN, by SLAAC
 unifly networks update <ID|NAME> --ipv6 true --ipv6-wan <UUID>
 unifly networks delete <ID|NAME>
@@ -175,7 +179,11 @@ even with DHCP disabled. Switch-managed creation also requires
 both `--dhcp-start` and `--dhcp-stop`; ranges must contain IPv4 addresses
 in ascending order. Unmanaged VLANs do not accept DHCP or IPv4 settings.
 
-Network updates can set DHCP ranges through a file. Omitted fields keep the
+Repeat `--dns` for up to four IPv4 addresses. The list replaces the previous servers.
+Use `--clear-dns` for automatic DNS. Set the lease in seconds with `--dhcp-lease`.
+Only gateway networks take a zone or internet access setting.
+
+You can also pass a file to `networks update`. Omitted fields keep the
 fresh controller value, including an omitted range bound:
 
 ```json
@@ -198,7 +206,12 @@ unifly wifi create --name "Guest" --network <ID> --security wpa2-personal --pass
 unifly wifi create -F wifi.json                 # Create from JSON file
 unifly wifi create --name "Sensors" --network <ID> --broadcast-type iot-optimized \
   --passphrase "..." --frequencies 2.4
+unifly wifi ap-groups list --all
+unifly wifi ap-groups get <ID|NAME>
 unifly wifi update <ID> --enabled false
+unifly wifi update <ID> --network <UUID> --frequencies 2.4,5
+unifly wifi update <ID> --broadcast-type standard --network native
+unifly wifi update <ID> --security wpa3-personal --passphrase "..."
 unifly wifi update <ID> --name "Studio" --passphrase "..."
 unifly wifi update <ID> --channel-2g-locked-to-6 true --dtim-period-2g-locked-to-3 true
 unifly wifi delete <ID>                         # Asks first
@@ -207,7 +220,12 @@ unifly wifi neighbors                           # Scan nearby APs (RF environmen
 unifly wifi channels                            # Channels your country allows, by band
 ```
 
-Gotchas: a `--from-file` payload spells security modes in PascalCase (`"Wpa2Personal"`), while the `--security` flag takes kebab-case (`wpa2-personal`, the default). `neighbors` and `channels` read the Session API, so they need Session HTTP even though SSID management does not. `neighbors` shows 25 results unless you pass `--all` or `--limit`.
+Changing to a personal security mode needs a new passphrase. Use the console
+for RADIUS and per-network key changes. Moving to IoT-optimized WiFi drops
+standard-only options such as band selection and steering. `wifi ap-groups`
+reads group membership via Session HTTP.
+
+A `--from-file` payload spells security modes in PascalCase (`"Wpa2Personal"`), while the `--security` flag takes kebab-case (`wpa2-personal`, the default). `neighbors` and `channels` read the Session API, so they need Session HTTP even though SSID management does not. `neighbors` shows 25 results unless you pass `--all` or `--limit`.
 
 ## Firewall
 
@@ -231,6 +249,7 @@ unifly firewall policies create --name "Studio to NAS" --action allow \
   --source-zone Internal --dest-zone Servers \
   --protocol tcp --dst-port 22,445
 unifly firewall policies create -F policy.json --dry-run
+unifly firewall policies update <ID> --action block --name "Guest DNS" --description "Direct DNS" --dry-run
 unifly firewall policies update <ID> --report-flow true --dry-run -o json
 unifly firewall policies update <ID> -F policy.json
 unifly firewall policies patch <ID> --enabled false    # Turn a policy off
@@ -304,6 +323,38 @@ Gotchas: groups use the **Session API** (`rest/firewallgroup`), not Integration;
 
 ## NAT
 
+Check both lists when auditing inbound access. Classic port forwards and
+v2 NAT policies are separate collections. Both need Session HTTP.
+
+```bash
+unifly nat port-forwards list --all -o json
+unifly nat port-forwards get <ID|NAME>
+unifly nat port-forwards create -F forward.json
+unifly nat port-forwards update <ID> --disable
+unifly nat port-forwards update <ID> -F changes.json
+unifly nat port-forwards delete <ID>
+```
+
+This example creates a disabled IPv4 forward. Ports are strings. Use `tcp`,
+`udp` or `tcp_udp` and select `wan` or `wan2`. Omitting `src` allows any source.
+To enable the rule, use `update <ID> --enable`. A file update takes only
+the fields you want to change.
+
+```json
+{
+  "name": "Lab HTTPS",
+  "enabled": false,
+  "proto": "tcp",
+  "pfwd_interface": "wan",
+  "src": "198.51.100.0/24",
+  "dst_port": "8443",
+  "fwd": "192.0.2.22",
+  "fwd_port": "443"
+}
+```
+
+### NAT policies
+
 ```bash
 unifly nat policies list
 unifly nat policies get <ID|NAME>
@@ -328,7 +379,7 @@ raw records hold VPN keys:
 unifly api api/s/<SITE>/rest/networkconf | jq '.data[] | {_id, name, purpose}'
 ```
 
-NAT types: `masquerade` (outgoing interface address), `source` (explicit rewrite), `destination` (port forwarding/DNAT). NAT routes through the Session v2 API: an API key on UniFi OS is sufficient, and session-only profiles work too (`nat policies list` populates from the session refresh snapshot). Only pure-Integration setups without session HTTP access cannot manage NAT.
+NAT types: `masquerade` (outgoing interface address), `source` (explicit rewrite), `destination` (DNAT). NAT routes through the Session v2 API: an API key on UniFi OS is sufficient, and session-only profiles work too (`nat policies list` populates from the session refresh snapshot). Only pure-Integration setups without session HTTP access cannot manage NAT.
 
 ## ACL
 
@@ -388,6 +439,16 @@ IDs refer to different objects.
 
 ## DNS
 
+Use Session HTTP for content filtering. The controller supplies its own
+category names. These commands only read the configuration.
+
+```bash
+unifly dns content-filtering list --all -o json
+unifly dns content-filtering categories
+```
+
+### DNS records
+
 ```bash
 unifly dns list
 unifly dns get <ID|NAME>
@@ -424,6 +485,7 @@ other products or policy types.
 ## Events
 
 ```bash
+unifly events threats --within 24 --all         # Dedicated threat feed
 unifly events list                              # Recent events (last 24h)
 unifly events list --within 4                   # Events from last 4 hours
 unifly events list --within 168 --limit 500      # Up to 500 events from the last week
@@ -432,6 +494,9 @@ unifly events watch                             # Live event feed (WebSocket)
 unifly events watch --types Device              # Filter by category
 unifly events watch --types Device,Client       # Multiple categories
 ```
+
+`events threats` uses the same time and result filters as `events list`.
+If the controller lacks the threat feed, the command reports an error.
 
 Event history uses the system log on modern controllers and the legacy event
 endpoint on older controllers. Firewall-block events are hidden by default;
@@ -614,6 +679,10 @@ unifly settings export                          # JSON dump of every section, se
 unifly settings export --with-secrets           # Include x_ credential fields
 ```
 
+After a write, `settings set` reads back the requested fields. A mismatch or a
+failed read exits nonzero. Some changes may already have applied, so check
+`settings get` before retrying. Hidden credentials cannot be verified.
+
 Site-level settings live in Session API setting sections. `set` performs a read-modify-write of the whole section. `x_`-prefixed secret fields show as `***` in table mode and are left out of JSON/YAML output and `export` unless you pass `--with-secrets`. `set` never erases a credential the update left out. Session-gated: needs an API key on UniFi OS or session credentials. Details on the [Site Settings page](@/guide/settings.md).
 
 ## Cloud (Site Manager)
@@ -688,7 +757,7 @@ Valid `config set` keys: `controller`, `site`, `auth_mode`, `api_key`, `api_key_
 
 Most create/update commands accept `-F <file.json>` to read the request body from a JSON file. Use it for anything the flags cannot express. Put every field in the file: a request flag next to `-F` exits 2, and so does a key the command does not know. VPN files are the exception, and send extra keys on to the controller.
 
-Accepted by: `networks`, `wifi`, `firewall policies`, `firewall zones`, `firewall groups`, `nat policies`, `acl`, `dns`, `traffic-lists`, `vpn site-to-site`, `vpn remote-access`, `vpn clients`, `vpn peers`, `vpn settings patch`, and `devices port-set` (JSONC for switch port config-as-code).
+Accepted by: `networks`, `wifi`, `firewall policies`, `firewall zones`, `firewall groups`, `nat policies`, `nat port-forwards`, `acl`, `dns`, `traffic-lists`, `vpn site-to-site`, `vpn remote-access`, `vpn clients`, `vpn peers`, `vpn settings patch`, and `devices port-set` (JSONC for switch port config-as-code).
 
 JSONC is accepted everywhere: comments and trailing commas are stripped before parsing.
 

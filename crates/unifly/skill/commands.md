@@ -119,6 +119,9 @@ country allows, not what each AP uses; for that, read `radios` in
 - Isolation applies to gateway and switch networks. Internet access, mDNS
   forwarding, and IPv6 apply only to gateway networks. unifly refuses a setting
   the network's kind lacks before it sends anything.
+- On update, repeat `--dns IP` to replace all DHCP DNS servers or use
+  `--clear-dns` to restore Auto. `--dhcp-lease` takes seconds. Set `--zone` by
+  UUID on a gateway network. `--dhcp`, `--isolated` and `--internet` take true or false.
 - Turning DHCP off discards its range, so turning it back on needs
   `dhcp_enabled: true` and both bounds. `dhcp.dns_servers` takes one to four
   IPv4 addresses, and an empty list restores the gateway's own.
@@ -133,6 +136,10 @@ country allows, not what each AP uses; for that, read `radios` in
 such as `2.4,5,6`. Payloads have no field for a RADIUS profile or client
 isolation, so set those in the console. An SSID with per-network keys
 (`preshared_key_count` above 0) has no single passphrase to update.
+
+To change to a personal security mode, supply a new passphrase. Changing
+`--broadcast-type` to `iot-optimized` removes standard-only options, including
+band selection. `wifi ap-groups get NAME` shows member MACs via Session HTTP.
 
 `wifi list` is a summary. Read `wifi get NAME` for `hidden`,
 `client_isolation`, `band_steering`, `mlo_enabled`, and `fast_roaming`. A
@@ -161,6 +168,8 @@ policy, its default verdict is unknown: say so rather than assume one.
   `--allow-return-traffic true`.
 - Output describes a filter by `kind`; file payloads use `type`. The two shapes
   are not interchangeable.
+- `policies update` accepts `--name`, `--description` and `--action`. Preview
+  the replacement with `--dry-run` before changing what a rule permits.
 - On update, the address and port flags change only what you name. A full
   `source_filter` or `destination_filter` in a file replaces that side.
 - `policies patch` changes logging and flow reporting. `patch --enabled` rewrites
@@ -173,6 +182,12 @@ policy, its default verdict is unknown: say so rather than assume one.
 
 `firewall zones refs` and `traffic-lists refs` accept names and search firewall
 policies only, disabled ones included.
+
+Check both `nat port-forwards list --all` and `nat policies list --all`.
+Classic forwards have their own IDs. Start with `unifly skill examples classic-port-forward.json`. Create one with `-F` using string ports
+(`dst_port`, `fwd_port`), IPv4 `fwd`, `name`, `proto`, `pfwd_interface` and
+boolean `enabled`. Omitting `src` allows any source. Verify restrictions with
+`get ID -o json` before `update ID --enable`.
 
 NAT needs Session HTTP. `--name` and `--description` set the same label, so pass
 one. `--interface-id` ties a rule to a network: the WAN a forward comes in on, or
@@ -196,6 +211,9 @@ ACL files use the controller's names (`sourceFilter`, `networkIdFilter`,
 
 ## DNS and traffic lists
 
+`dns content-filtering list --all` reads rules. `dns content-filtering categories`
+reads the controller's category names. Both need Session HTTP.
+
 `dns update ID` takes `--enabled true|false`, `--value`, `--domain`, `--ttl`, and
 `--priority`, and leaves the rest of the record alone. A field the record's type
 does not have, such as a TTL on an MX record, is refused. `traffic-lists update`
@@ -217,6 +235,9 @@ filter language. Try the same filter on `hotspot guests list --filter` before an
 through `api` or put them in a report.
 
 ## Events, alarms, and stats
+
+`events threats` reads the dedicated threat log with the same bounds as
+`events list`. If the endpoint is missing, it fails.
 
 `events list` hides firewall blocks unless you pass `--include-firewall`.
 `--limit` counts visible events, newest first, so a long window with the default
@@ -265,6 +286,10 @@ if the controller needs it. Peer `get` and writes need the server ID; `peers lis
 can omit it. `remote-access download-config` writes credentials to disk.
 
 ## Site settings
+
+`settings set` checks the saved values, excluding hidden credentials. A failed
+read or a mismatch exits nonzero even if part of the edit succeeded. Inspect
+`settings get KEY` before retrying.
 
 `settings set KEY FIELD VALUE` merges one field and leaves the rest. `--data`
 takes a JSON object for several. Machine formats drop `x_` credential fields
