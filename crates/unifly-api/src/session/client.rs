@@ -884,7 +884,7 @@ impl SessionClient {
             } else {
                 match self.unauthorized_error() {
                     Error::SessionExpired => {
-                        debug!(%msg, "controller reports the session expired");
+                        debug!("controller reports the session expired");
                         Error::SessionExpired
                     }
                     Error::InvalidApiKey => Error::Authentication {

@@ -1,3 +1,6 @@
+mod groups;
+mod radio;
+
 use std::sync::Arc;
 
 use crate::controller::Controller;

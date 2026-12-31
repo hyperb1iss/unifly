@@ -3,7 +3,7 @@ use crate::controller::support::require_session;
 use crate::core_error::CoreError;
 use crate::model::VpnSetting;
 
-use super::common::redact_sensitive_value;
+use super::common::{private_error, redact_sensitive_value};
 use super::unredacted::ensure_unredacted;
 
 const VPN_SETTING_KEYS: &[&str] = &[
@@ -15,9 +15,7 @@ const VPN_SETTING_KEYS: &[&str] = &[
 
 impl Controller {
     pub async fn list_vpn_settings(&self) -> Result<Vec<VpnSetting>, CoreError> {
-        let session = self.inner.session_client.lock().await.clone();
-        let session = require_session(session.as_ref())?;
-        let raw = session.get_site_settings().await?;
+        let raw = self.get_all_site_settings().await?;
         let mut settings = raw
             .iter()
             .filter_map(vpn_setting_from_raw)
@@ -48,19 +46,14 @@ impl Controller {
                 identifier: key.into(),
             });
         }
-        ensure_unredacted(body)?;
-
-        let session = self.inner.session_client.lock().await.clone();
-        let session = require_session(session.as_ref())?;
-        session.set_site_setting(key, body).await?;
-
+        self.update_site_setting(key, body).await?;
         self.get_vpn_setting(key).await
     }
 
     pub async fn get_all_site_settings(&self) -> Result<Vec<serde_json::Value>, CoreError> {
         let session = self.inner.session_client.lock().await.clone();
         let session = require_session(session.as_ref())?;
-        Ok(session.get_site_settings().await?)
+        session.get_site_settings().await.map_err(private_error)
     }
 
     pub async fn get_site_setting(&self, key: &str) -> Result<serde_json::Value, CoreError> {
@@ -74,6 +67,38 @@ impl Controller {
             })
     }
 
+    /// Select the networks participating in mDNS reflection. Network 11
+    /// accepts scope fields in the service settings but ignores them there.
+    pub async fn update_mdns_scope(
+        &self,
+        enabled_for: &str,
+        network_ids: &[String],
+    ) -> Result<(), CoreError> {
+        if !matches!(enabled_for, "all" | "none" | "some")
+            || (enabled_for == "some") == network_ids.is_empty()
+            || network_ids.iter().any(|id| id.trim().is_empty())
+        {
+            return Err(CoreError::ValidationFailed {
+                message: "choose all or none without IDs, or some with network IDs".into(),
+            });
+        }
+        let session = self.inner.session_client.lock().await.clone();
+        let session = require_session(session.as_ref())?;
+        let path = format!("v2/api/site/{}/global/config/network", session.site());
+        let body = serde_json::json!({
+            "mdns_enabled_for": enabled_for,
+            "mdns_enabled_for_network_ids": network_ids,
+        });
+        let result = session.raw_put(&path, &body).await.map_err(private_error)?;
+        if result["mdns_enabled_for"] != enabled_for {
+            return Err(CoreError::OperationFailed {
+                message: "controller did not confirm mDNS scope. Check settings before retrying"
+                    .into(),
+            });
+        }
+        Ok(())
+    }
+
     pub async fn update_site_setting(
         &self,
         key: &str,
@@ -82,8 +107,10 @@ impl Controller {
         ensure_unredacted(body)?;
         let session = self.inner.session_client.lock().await.clone();
         let session = require_session(session.as_ref())?;
-        session.set_site_setting(key, body).await?;
-        Ok(())
+        session
+            .set_site_setting(key, body)
+            .await
+            .map_err(private_error)
     }
 }
 
