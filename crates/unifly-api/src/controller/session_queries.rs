@@ -1,6 +1,7 @@
 mod admin;
 mod backups;
 pub(crate) mod common;
+mod content_filtering;
 mod port_forwards;
 mod raw;
 mod settings;

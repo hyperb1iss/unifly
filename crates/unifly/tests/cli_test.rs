@@ -31,6 +31,12 @@ mod dns_nat_writes;
 #[path = "cli/refresh_warnings.rs"]
 mod refresh_warnings;
 
+#[path = "cli/settings.rs"]
+mod settings;
+
+#[path = "cli/content_filtering.rs"]
+mod content_filtering;
+
 #[path = "cli/site_creation.rs"]
 mod site_creation;
 
