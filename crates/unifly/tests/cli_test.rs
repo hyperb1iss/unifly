@@ -19,6 +19,9 @@ mod policy_refs;
 #[path = "cli/port_preview.rs"]
 mod port_preview;
 
+#[path = "cli/port_forwards.rs"]
+mod port_forwards;
+
 #[path = "cli/network_writes.rs"]
 mod network_writes;
 
