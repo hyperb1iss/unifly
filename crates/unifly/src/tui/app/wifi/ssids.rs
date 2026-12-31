@@ -348,10 +348,13 @@ async fn apply(
             None,
         ),
     };
-    if let Err(error) = controller.execute(command).await {
-        warn!(%error, "an SSID write failed");
-        return (Notification::failure(error), None);
-    }
+    let result = match controller.execute(command).await {
+        Ok(result) => result,
+        Err(error) => {
+            warn!(%error, "an SSID write failed");
+            return (Notification::failure(error), None);
+        }
+    };
     let refreshed = controller.full_refresh().await;
     if let Err(error) = &refreshed {
         warn!(%error, "refresh after an SSID write failed");
@@ -374,7 +377,11 @@ async fn apply(
         };
         return (notification, None);
     };
-    match controller.get_wifi_broadcast_detail(id).await {
+    let detail = match result {
+        unifly_api::CommandResult::WifiBroadcast(saved) => Ok(saved),
+        _ => controller.get_wifi_broadcast_detail(id).await,
+    };
+    match detail {
         Ok(detail) => {
             let notification = if let Some(still) = unapplied(&update, &detail) {
                 Notification::error(format!(

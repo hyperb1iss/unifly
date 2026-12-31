@@ -27,21 +27,25 @@ async fn mount_write(
     response: Value,
 ) {
     let route = format!("/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/{resource}");
-    if verb != "POST" {
-        Mock::given(method("GET"))
-            .and(path(&route))
-            .respond_with(ResponseTemplate::new(200).set_body_json(response.clone()))
-            .with_priority(1)
-            .mount(server)
-            .await;
-    }
-    Mock::given(method(verb))
-        .and(path(route))
-        .and(body_partial_json(expected))
-        .respond_with(ResponseTemplate::new(200).set_body_json(response))
-        .expect(1)
-        .mount(server)
-        .await;
+    let write = Mock::given(method(verb))
+        .and(path(&route))
+        .and(body_partial_json(expected));
+    let mock = if verb == "PUT" && resource.starts_with("wifi/") {
+        let put = network_writes::editable_detail(server, &route, response).await;
+        write.respond_with(put)
+    } else {
+        let template = ResponseTemplate::new(200).set_body_json(response);
+        if verb != "POST" {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(template.clone())
+                .with_priority(1)
+                .mount(server)
+                .await;
+        }
+        write.respond_with(template)
+    };
+    mock.expect(1).mount(server).await;
 }
 
 #[tokio::test]

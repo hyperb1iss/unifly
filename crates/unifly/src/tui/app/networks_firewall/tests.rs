@@ -603,13 +603,20 @@ async fn a_save_and_a_move_are_still_sent_while_a_refresh_is_failing() {
         "/proxy/network/integration/v1/sites/{}/networks/{id}",
         fw::SITE
     );
-    let stored = json!({
+    let mut stored = json!({
         "id": id, "name": "Lab", "enabled": true, "management": "UNMANAGED",
         "vlanId": 30, "metadata": {"origin": "USER_DEFINED"},
     });
     Mock::given(method("GET"))
         .and(path(route.clone()))
-        .respond_with(ResponseTemplate::new(200).set_body_json(stored.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&stored))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    stored["name"] = json!("Workshop");
+    Mock::given(method("GET"))
+        .and(path(route.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&stored))
         .mount(&server)
         .await;
     Mock::given(method("PUT"))

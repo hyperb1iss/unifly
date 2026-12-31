@@ -90,6 +90,10 @@ pub enum NetworksCommand {
         /// Network ID (UUID) or name
         id: String,
 
+        /// Show the proposed changes without writing to the controller
+        #[arg(long)]
+        dry_run: bool,
+
         /// Read the changes from a JSON or JSONC file
         #[arg(long, short = 'F', conflicts_with_all = ["name", "enabled", "vlan", "dhcp", "dhcp_start", "dhcp_stop", "dhcp_lease", "dns_servers", "clear_dns", "zone", "isolated", "internet", "ipv6", "ipv6_wan"])]
         from_file: Option<PathBuf>,

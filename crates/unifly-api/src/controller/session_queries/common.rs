@@ -62,8 +62,10 @@ pub(crate) fn should_redact_field(key: &str) -> bool {
     if key.starts_with("x_") {
         return true;
     }
-    let key = key.replace('_', "");
+    let key = key.replace(['_', '-'], "");
     [
+        "apikey",
+        "credential",
         "private",
         "password",
         "passphrase",

@@ -25,7 +25,7 @@ pub use requests::{
     UpdateWifiBroadcastRequest, UpdateWireGuardPeerRequest,
 };
 
-/// Writable policy fields before a change and the exact proposed request body.
+/// Writable fields before a change and the proposed request body, with secrets hidden.
 /// A create has no prior state. Preparing this preview performs no writes.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ChangePreview {

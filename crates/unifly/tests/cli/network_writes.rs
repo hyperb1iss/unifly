@@ -1,8 +1,38 @@
+use std::sync::{Arc, Mutex};
+
 use predicates::str::contains;
+use serde_json::Value;
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, ResponseTemplate};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use super::{MOCK_SITE_ID, MOCK_WIFI_ID, mock_api_key_controller, mock_cmd, unifly_cmd};
+
+/// Mount the detail GET and return a PUT responder that replaces its record.
+pub(super) async fn editable_detail(
+    server: &MockServer,
+    route: &str,
+    initial: Value,
+) -> impl Respond + use<> {
+    let record = Arc::new(Mutex::new(initial));
+    let reader = Arc::clone(&record);
+    Mock::given(method("GET"))
+        .and(path(route))
+        .respond_with(move |_: &Request| {
+            ResponseTemplate::new(200).set_body_json(&*reader.lock().expect("detail"))
+        })
+        .with_priority(1)
+        .mount(server)
+        .await;
+
+    move |request: &Request| {
+        let mut next: Value = request.body_json().expect("PUT body");
+        let mut current = record.lock().expect("detail");
+        next["id"] = current["id"].take();
+        next["metadata"] = current["metadata"].take();
+        *current = next;
+        ResponseTemplate::new(200).set_body_json(&*current)
+    }
+}
 
 #[tokio::test]
 async fn wifi_delete_forwards_force_only_when_requested() {

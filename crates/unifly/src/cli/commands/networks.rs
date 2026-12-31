@@ -233,6 +233,7 @@ pub async fn handle(
 
         NetworksCommand::Update {
             id,
+            dry_run,
             from_file,
             name,
             enabled,
@@ -309,6 +310,11 @@ pub async fn handle(
 
             let snap = controller.networks_snapshot();
             let eid = util::lookup::resolve(&snap, &id)?.id.clone();
+            if dry_run {
+                let preview = controller.preview_network_update(&eid, update).await?;
+                output::print_output(&util::render_change_preview(&preview, global), global.quiet)?;
+                return Ok(());
+            }
             controller
                 .execute(CoreCommand::UpdateNetwork { id: eid, update })
                 .await?;

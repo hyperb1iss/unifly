@@ -28,6 +28,10 @@ fn the_keys_and_configurations_of_a_vpn_record_are_masked() {
         "wireguard_client_configuration_file",
         "wireguard_client_preshared_key",
         "presharedKey",
+        "apiKey",
+        "api_key",
+        "api-key",
+        "radiusCredentials",
     ];
     let kept = [
         "openvpn_configuration_filename",

@@ -330,6 +330,7 @@ pub async fn handle(
         }
 
         WifiCommand::Update {
+            dry_run,
             network,
             security,
             frequencies,
@@ -362,20 +363,7 @@ pub async fn handle(
                 }
             };
 
-            if update == UpdateWifiBroadcastRequest::default() {
-                return Err(CliError::Validation {
-                    field: "update".into(),
-                    reason: "provide at least one change through flags or --from-file".into(),
-                });
-            }
-            let eid = EntityId::from(id);
-            controller
-                .execute(CoreCommand::UpdateWifiBroadcast { id: eid, update })
-                .await?;
-            if !global.quiet {
-                eprintln!("WiFi broadcast updated");
-            }
-            Ok(())
+            save_or_preview(controller, global, id, update, dry_run).await
         }
 
         WifiCommand::Delete { id, force } => {
@@ -394,6 +382,36 @@ pub async fn handle(
             Ok(())
         }
     }
+}
+
+async fn save_or_preview(
+    controller: &Controller,
+    global: &GlobalOpts,
+    id: String,
+    update: UpdateWifiBroadcastRequest,
+    dry_run: bool,
+) -> Result<(), CliError> {
+    if update == UpdateWifiBroadcastRequest::default() {
+        return Err(CliError::Validation {
+            field: "update".into(),
+            reason: "provide at least one change through flags or --from-file".into(),
+        });
+    }
+    let eid = EntityId::from(id);
+    if dry_run {
+        let preview = controller
+            .preview_wifi_broadcast_update(&eid, update)
+            .await?;
+        output::print_output(&util::render_change_preview(&preview, global), global.quiet)?;
+        return Ok(());
+    }
+    controller
+        .execute(CoreCommand::UpdateWifiBroadcast { id: eid, update })
+        .await?;
+    if !global.quiet {
+        eprintln!("WiFi broadcast updated");
+    }
+    Ok(())
 }
 
 async fn handle_get(

@@ -74,14 +74,10 @@ async fn run_on_network(network: serde_json::Value, command: unifly_api::Command
     let server = MockServer::start().await;
     mock_api_key_with_legacy(&server).await;
     let route = integration_route(&format!("networks/{NETWORK}"));
-    Mock::given(method("GET"))
-        .and(path(route.clone()))
-        .respond_with(ResponseTemplate::new(200).set_body_json(network.clone()))
-        .mount(&server)
-        .await;
+    let stored = StoredDetail::mount(&server, &route, network).await;
     Mock::given(method("PUT"))
         .and(path(route.clone()))
-        .respond_with(ResponseTemplate::new(200).set_body_json(network.clone()))
+        .respond_with(stored)
         .mount(&server)
         .await;
     Mock::given(method("DELETE"))
