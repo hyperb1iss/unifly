@@ -3,9 +3,8 @@ use std::path::PathBuf;
 
 use clap::CommandFactory;
 
-// Pull in args.rs directly -- it only depends on clap + clap_complete (both
-// listed as build-dependencies), so this compiles cleanly without dragging
-// in the rest of the crate.
+// Reuse the CLI definitions so man pages follow the same commands and flags.
+// Keep argument types available to the build script without the runtime.
 #[path = "src/cli/args.rs"]
 mod args;
 

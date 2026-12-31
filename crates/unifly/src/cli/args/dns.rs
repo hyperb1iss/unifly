@@ -12,7 +12,7 @@ pub struct DnsArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum DnsCommand {
-    /// Inspect content filters and available categories on a local console
+    /// Manage content filters and inspect available categories on a local console
     #[command(subcommand)]
     ContentFiltering(ContentFilteringCommand),
 
@@ -93,9 +93,8 @@ pub enum DnsCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum ContentFilteringCommand {
-    /// List the site's content filters
-    #[command(alias = "ls")]
-    List(ListArgs),
+    #[command(flatten)]
+    Rules(super::PolicyCommand<ContentFields>),
 
     /// Show all category names supported by this controller
     Categories,
@@ -110,4 +109,24 @@ pub enum DnsRecordType {
     Txt,
     Srv,
     Forward,
+}
+
+#[derive(Debug, Args)]
+pub struct ContentFields {
+    #[arg(long)]
+    pub name: Option<String>,
+    #[arg(long, action=clap::ArgAction::Set)]
+    pub enabled: Option<bool>,
+    /// Replace network targets with these Session network IDs
+    #[arg(long, value_delimiter = ',')]
+    pub network: Vec<String>,
+    /// Replace client targets with these MAC addresses
+    #[arg(long, value_delimiter = ',')]
+    pub client: Vec<String>,
+    /// Replace categories with these identifiers, including ADVERTISEMENT for ad blocking
+    #[arg(long, value_delimiter = ',')]
+    pub category: Vec<String>,
+    /// Read content filter fields from JSON or JSONC
+    #[arg(short='F',long,conflicts_with_all=["name","enabled","network","client","category"])]
+    pub from_file: Option<PathBuf>,
 }

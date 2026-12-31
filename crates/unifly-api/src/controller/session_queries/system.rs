@@ -12,9 +12,7 @@ impl Controller {
     }
 
     pub async fn is_dpi_enabled(&self) -> Result<bool, CoreError> {
-        let session = self.inner.session_client.lock().await.clone();
-        let session = require_session(session.as_ref())?;
-        let settings = session.get_site_settings().await?;
+        let settings = self.get_all_site_settings().await?;
         let enabled = settings
             .iter()
             .find(|s| s.get("key").and_then(|v| v.as_str()) == Some("dpi"))

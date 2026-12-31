@@ -27,6 +27,8 @@ These prompt, and exit 2 without a terminal unless you pass `--yes`:
   `vpn connections restart`;
 - `devices port-set` when it applies a file, a reset, or a trunk that allows all
   VLANs;
+- `devices radio set`, `devices port-profiles update`, `wans update` and changes
+  to `wifi ap-groups` membership on update;
 - `system reboot` and `system poweroff`.
 
 Everything else runs at once, including `clients block` and `kick`,
@@ -39,11 +41,12 @@ servers get`, `vpn tunnels get`, `lags get`, `mc-lag-domains get`,
 `switch-stacks get`, and the VPN records that need Session.
 
 Creates print the new record, and `-o json | jq -r .id` captures its ID. The
-exceptions: VPN records call it `_id`, vouchers come as an array, and
+exceptions include Session records with `_id`, vouchers come as an array, and
 `sites create` and `system backup create` have no record to print. `-o plain`
 prints the bare ID of all that have one. When the controller answers with
 success and unifly cannot read the rest, a create warns on stderr, prints no
-record, and exits 0. Look for the record before you send it again.
+record, and exits 0. Commands that verify writes can instead exit nonzero
+when readback fails. Look for the record before you send it again.
 
 ## Devices and switch ports
 
@@ -110,6 +113,12 @@ country allows, not what each AP uses; for that, read `radios` in
 
 ## Networks
 
+Preview `networks update` and `wifi update` with `--dry-run`. Use `-o json`
+for masked before and after records or `-o plain` for changed fields.
+After a write, unifly checks requested fields except passphrases against a
+fresh read. A failure can mean some changes took effect. Inspect the saved
+record before you retry.
+
 - `networks delete` and `wifi delete` tell the controller to force only when you
   pass `--force`. `--yes` does not imply it. Run `networks refs NAME` first.
 - Creating a gateway or switch network needs an IPv4 host and prefix
@@ -139,7 +148,15 @@ isolation, so set those in the console. An SSID with per-network keys
 
 To change to a personal security mode, supply a new passphrase. Changing
 `--broadcast-type` to `iot-optimized` removes standard-only options, including
-band selection. `wifi ap-groups get NAME` shows member MACs via Session HTTP.
+band selection.
+
+Use Session HTTP for AP groups, radio settings and switch port profiles.
+`wifi ap-groups update NAME --device-macs MAC1,MAC2` replaces the whole group.
+An empty `device_macs` array in a file clears it. A rename keeps membership.
+Read `devices radio get AP --band 5 -o json` before tuning one band. Check
+`wifi channels` for allowed channels. A radio change can disconnect clients.
+`devices port-profiles update` affects every port using that profile. Access
+blocks tagged VLANs. Trunk allows them all unless you give a tagged list.
 
 `wifi list` is a summary. Read `wifi get NAME` for `hidden`,
 `client_isolation`, `band_steering`, `mlo_enabled`, and `fast_roaming`. A
@@ -210,10 +227,39 @@ numbers. MAC rules need `--network`; `--device` limits a rule to switches by UUI
 ACL files use the controller's names (`sourceFilter`, `networkIdFilter`,
 `protocolFilter`).
 
+## WAN, routes and dynamic DNS
+
+`wans get NAME -o json` shows WAN addresses and configuration. The `dns` field
+uses gateway telemetry, then Integration DNS, then manually configured
+resolvers. The last fallback cannot confirm which servers are active.
+Session HTTP supplies configuration. A cloud profile has Integration fields
+only. Supply both DNS addresses together or use `--auto-dns` to clear them.
+Routes default to enabled. Pick one next hop, interface or blackhole.
+Use environment variable names with `wans ddns`. Changing providers requires
+both credentials. A saved record confirms configuration only. Check the
+provider separately for publication.
+
+## Traffic rules
+
+Classic `traffic-rules` and `traffic-rules objects` are separate collections.
+Network 11.0.99 rejects classic creates with HTTP 501. Use objects there.
+Network 10.0.162 takes string targets in object files. Network 11 takes
+typed targets. Use `traffic-rules groups` to manage member groups. Supplying
+members replaces the full list. New rules and objects default to disabled.
+
+Use `dpi apps --all` for application IDs. A classic speed limit needs an
+allow action and both rates. For objects, `--block-app` replaces the selected
+apps. To change a block on all internet traffic to an app list, use a file
+with explicit `secure.internet.everything` set to false. See
+`skill examples traffic-rule.json` and `skill examples network-object.json`.
+
 ## DNS and traffic lists
 
 `dns content-filtering list --all` reads rules. `dns content-filtering categories`
-reads the controller's category names. Both need Session HTTP.
+reads the controller's category names. Use Session HTTP and a Session network
+ID with `dns content-filtering create --network ID --name Ads --category ADVERTISEMENT`.
+New filters default to disabled. Inspect the targets before enabling. Each
+list replaces the previous list in full. See `skill examples content-filter.json`.
 
 `dns update ID` takes `--enabled true|false`, `--value`, `--domain`, `--ttl`, and
 `--priority`, and leaves the rest of the record alone. A field the record's type
@@ -288,12 +334,19 @@ can omit it. `remote-access download-config` writes credentials to disk.
 
 ## Site settings
 
+Use `settings` with `dns-shield`, `ips`, `ips-suppression`, `geo`, `mdns`,
+`syslog` or `netflow` and then `get` or `set`. Each typed write takes flags
+or a JSONC patch via `-F`. Lists replace existing entries. Honeypots live
+under `ips`. For `dns-shield set`, clearing stored custom resolvers requires
+`--allow-secret-removal` with the file. For mDNS changes spanning services and scope,
+the controller saves services first. Check both after a failure.
+
 `settings set` checks the saved values, excluding hidden credentials. A failed
 read or a mismatch exits nonzero even if part of the edit succeeded. Inspect
 `settings get KEY` before retrying.
 
 `settings set KEY FIELD VALUE` merges one field and leaves the rest. `--data`
-takes a JSON object for several. Machine formats drop `x_` credential fields
+takes a JSON object for several. Machine formats drop `x_` fields, `utm_token` and `sdns_stamp`
 unless you pass `--with-secrets`, and an update restores the ones you left out.
 Arrays are the exception: replacing an array that holds credentials is refused
 unless you include them or pass `--allow-secret-removal`. The table view shows a

@@ -263,7 +263,7 @@ fn verify(
             _ => {
                 return Err(CoreError::OperationFailed {
                     message: format!(
-                        "Controller accepted the update but port {index} does not match on readback. Check devices ports before retrying."
+                        "Controller accepted the update but port {index} does not match on readback. Check devices ports with the same profile, controller and site before retrying."
                     ),
                 });
             }

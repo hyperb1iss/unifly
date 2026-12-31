@@ -10,7 +10,7 @@ fn network(id: &str) -> Value {
         "management": "UNMANAGED", "vlanId": 20, "metadata": {}})
 }
 
-async fn inventory(server: &MockServer, records: Vec<Value>) {
+async fn inventory(server: &MockServer, records: Vec<Value>) -> impl wiremock::Respond + use<> {
     let detail = records
         .first()
         .cloned()
@@ -26,14 +26,8 @@ async fn inventory(server: &MockServer, records: Vec<Value>) {
         .with_priority(1)
         .mount(server)
         .await;
-    Mock::given(method("GET"))
-        .and(path(format!(
-            "/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/networks/{NETWORK_ID}"
-        )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(detail))
-        .with_priority(1)
-        .mount(server)
-        .await;
+    let route = format!("/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/networks/{NETWORK_ID}");
+    network_writes::editable_detail(server, &route, detail).await
 }
 
 #[tokio::test]
@@ -41,32 +35,25 @@ async fn network_updates_deletes_and_references_resolve_names_and_ids() {
     for identifier in ["gUeSt", NETWORK_ID] {
         for operation in ["update", "delete", "refs"] {
             let server = mock_api_key_controller().await;
-            inventory(&server, vec![network(NETWORK_ID)]).await;
+            let put = inventory(&server, vec![network(NETWORK_ID)]).await;
             let route =
                 format!("/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/networks/{NETWORK_ID}");
-            let (verb, route, response) = match operation {
-                "update" => (
-                    "PUT",
-                    route,
-                    ResponseTemplate::new(200).set_body_json(network(NETWORK_ID)),
-                ),
-                "delete" => ("DELETE", route, ResponseTemplate::new(204)),
-                _ => (
-                    "GET",
-                    format!("{route}/references"),
-                    ResponseTemplate::new(200).set_body_json(json!({})),
-                ),
-            };
-            let mut expected = Mock::given(method(verb)).and(path(route));
-            if operation == "update" {
-                expected = expected.and(body_partial_json(json!({"name": "Visitors"})));
+            match operation {
+                "update" => Mock::given(method("PUT"))
+                    .and(path(route))
+                    .and(body_partial_json(json!({"name": "Visitors"})))
+                    .respond_with(put),
+                "delete" => Mock::given(method("DELETE"))
+                    .and(path(route))
+                    .respond_with(ResponseTemplate::new(204)),
+                _ => Mock::given(method("GET"))
+                    .and(path(format!("{route}/references")))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({}))),
             }
-            expected
-                .respond_with(response)
-                .expect(1)
-                .with_priority(1)
-                .mount(&server)
-                .await;
+            .expect(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
             let mut command = mock_cmd(&server);
             command.args(["--yes", "networks", operation, identifier]);
             if operation == "update" {
@@ -76,6 +63,30 @@ async fn network_updates_deletes_and_references_resolve_names_and_ids() {
             server.verify().await;
         }
     }
+}
+
+#[tokio::test]
+async fn network_update_fails_when_only_the_put_response_has_the_new_name() {
+    let server = mock_api_key_controller().await;
+    inventory(&server, vec![network(NETWORK_ID)]).await;
+    let mut accepted = network(NETWORK_ID);
+    accepted["name"] = json!("Visitors");
+    Mock::given(method("PUT"))
+        .and(path(format!(
+            "/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/networks/{NETWORK_ID}"
+        )))
+        .and(body_partial_json(json!({"name": "Visitors"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(accepted))
+        .expect(1)
+        .mount(&server)
+        .await;
+    mock_cmd(&server)
+        .env("NO_GRAPHICS", "1")
+        .args(["networks", "update", "Guest", "--name", "Visitors"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("did not confirm name"));
+    server.verify().await;
 }
 
 #[tokio::test]
@@ -258,12 +269,12 @@ async fn network_update_flags_edit_only_requested_server_and_policy_fields() {
             "dnsServerIpAddressesOverride": ["192.0.2.1"]
         }
     });
-    inventory(&server, vec![gateway.clone()]).await;
+    let put = inventory(&server, vec![gateway.clone()]).await;
     Mock::given(method("PUT"))
         .and(path(format!(
             "/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/networks/{NETWORK_ID}"
         )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(&gateway))
+        .respond_with(put)
         .expect(3)
         .mount(&server)
         .await;
@@ -322,6 +333,7 @@ async fn network_update_flags_edit_only_requested_server_and_policy_fields() {
         })
     );
     let mut auto = gateway["ipv4Configuration"].clone();
+    auto["dhcpConfiguration"] = edit["ipv4Configuration"]["dhcpConfiguration"].clone();
     auto["dhcpConfiguration"]
         .as_object_mut()
         .expect("server")
@@ -365,4 +377,73 @@ async fn network_update_rejects_conflicts_and_inapplicable_settings_without_writ
     }
     let requests = server.received_requests().await.expect("requests");
     assert!(requests.iter().all(|r| r.method == "GET"));
+}
+
+#[tokio::test]
+async fn network_update_preview_shows_omissions_and_matches_the_resolved_put() {
+    let server = mock_api_key_controller().await;
+    let mut gateway = network(NETWORK_ID);
+    gateway["management"] = json!("GATEWAY");
+    gateway["ipv4Configuration"] = json!({
+        "hostIpAddress": "10.0.50.1", "prefixLength": 24,
+        "dhcpConfiguration": {"mode":"SERVER","leaseTimeSeconds":3600,
+            "ipAddressRange":{"start":"10.0.50.10","stop":"10.0.50.90"},
+            "dnsServerIpAddressesOverride":["192.0.2.1"]}
+    });
+    gateway["ipv6Configuration"] = json!({"interfaceType":"STATIC"});
+    gateway["options"] = json!([{"api_key":"do-not-show"}]);
+    let put = inventory(&server, vec![gateway]).await;
+    let args = [
+        "networks",
+        "update",
+        "Guest",
+        "--clear-dns",
+        "--ipv6",
+        "false",
+        "--dhcp-lease",
+        "7200",
+    ];
+    let output = mock_cmd(&server)
+        .args(args)
+        .args(["--dry-run", "-o", "json"])
+        .assert()
+        .success();
+    let stdout = &output.get_output().stdout;
+    assert!(!String::from_utf8_lossy(stdout).contains("do-not-show"));
+    let preview: Value = serde_json::from_slice(stdout).expect("JSON preview");
+    let before = &preview["before"];
+    assert_eq!(before["ipv6Configuration"]["interfaceType"], "STATIC");
+    assert!(
+        before.get("id").is_none()
+            && before.get("metadata").is_none()
+            && before.get("default").is_none()
+    );
+    let mut expected = preview["after"].clone();
+    assert!(expected.get("ipv6Configuration").is_none());
+    let dhcp = &expected["ipv4Configuration"]["dhcpConfiguration"];
+    assert_eq!(dhcp["leaseTimeSeconds"], 7200);
+    assert!(dhcp.get("dnsServerIpAddressesOverride").is_none());
+    mock_cmd(&server).args(args).args(["--dry-run","-o","plain"]).assert().success()
+        .stdout("ipv4Configuration.dhcpConfiguration.dnsServerIpAddressesOverride\nipv4Configuration.dhcpConfiguration.leaseTimeSeconds\nipv6Configuration.interfaceType\n");
+    assert!(
+        server
+            .received_requests()
+            .await
+            .expect("requests")
+            .iter()
+            .all(|r| r.method == "GET")
+    );
+
+    expected["options"][0]["api_key"] = json!("do-not-show");
+    Mock::given(method("PUT"))
+        .and(path(format!(
+            "/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/networks/{NETWORK_ID}"
+        )))
+        .and(wiremock::matchers::body_json(expected))
+        .respond_with(put)
+        .expect(1)
+        .mount(&server)
+        .await;
+    mock_cmd(&server).args(args).assert().success();
+    server.verify().await;
 }

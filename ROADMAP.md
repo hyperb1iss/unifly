@@ -1,6 +1,6 @@
 # Roadmap
 
-What unifly cannot do yet, what comes next, and what is not planned. Current as of v0.18.0. The [changelog](CHANGELOG.md) lists what has shipped.
+What unifly cannot do yet, what comes next, and what is not planned. The [changelog](CHANGELOG.md) lists what has shipped.
 
 Want something here sooner, or something that is missing? [Open an issue](https://github.com/hyperb1iss/unifly/issues).
 
@@ -16,7 +16,7 @@ Want something here sooner, or something that is missing? [Open an issue](https:
 ### Features
 
 - **Backups cannot be restored.** `system backup` creates, lists, downloads, and deletes. Restoring a file still happens in the UniFi console.
-- **Previews cover some writes.** `--dry-run` works on `devices port-set` and on creating and updating ACL rules and firewall policies. Networks, WiFi, NAT, DNS, and VPN have no preview.
+- **Previews cover some writes.** `--dry-run` works on `devices port-set` and on updates to networks and WiFi. ACL rules and firewall policies support create and update previews. NAT, DNS and VPN have no preview.
 - **Dependency checks cover some records.** `refs` answers "what uses this?" for networks, firewall zones, and traffic lists. WiFi networks and firewall groups have no equivalent.
 - **VPN writes are lightly tested.** Creating and updating VPN servers, tunnels, clients, and peers has less automated coverage than the rest of the CLI. Check the result in the console.
 - **Some lists can be partial.** DNS, ACL, firewall, NAT, voucher, and traffic-list commands fail when the controller refuses or cuts short a read. Other commands use what they could load and print a warning on stderr, so scripts should not discard stderr.
@@ -35,12 +35,11 @@ Want something here sooner, or something that is missing? [Open an issue](https:
 
 In priority order.
 
-1. **Preview and verify network and WiFi changes.** Extend `--dry-run` to networks and WiFi, using the same resolved request that the write sends, then read the record back and report anything the controller did not apply. A wrong VLAN or SSID edit can cut off the person making it.
-2. **Open the worst site first.** A fleet view in the TUI that ranks Site Manager sites by packet loss, latency, and offline devices, and opens one without changing the saved default. The `unifly cloud` commands already read this data.
-3. **Finish dependency checks.** `refs` for WiFi networks and firewall groups, to run before a delete. An incomplete scan must say so and never read as safe.
-4. **Firmware inventory.** One command that shows the current version of every device and which have an update. The TUI already filters to devices with updates.
-5. **WiFi recommendations with evidence.** Turn the neighbor, channel, roam, and experience data into specific suggestions, each one showing the readings behind it.
-6. **Backup restore.** It ships once it has been tested end to end against a disposable console, recovery from a failed restore included.
+1. **Open the worst site first.** A fleet view in the TUI that ranks Site Manager sites by packet loss, latency, and offline devices, and opens one without changing the saved default. The `unifly cloud` commands already read this data.
+2. **Finish dependency checks.** `refs` for WiFi networks and firewall groups, to run before a delete. An incomplete scan must say so and never read as safe.
+3. **Firmware inventory.** One command that shows the current version of every device and which have an update. The TUI already filters to devices with updates.
+4. **WiFi recommendations with evidence.** Turn the neighbor, channel, roam, and experience data into specific suggestions, each one showing the readings behind it.
+5. **Backup restore.** It ships once it has been tested end to end against a disposable console, recovery from a failed restore included.
 
 ## Later
 
@@ -48,7 +47,7 @@ Ideas without a commitment.
 
 - **Staged firmware upgrades**: roll an update out in waves and stop on a failure
 - **Traffic flows**: per-connection history from the controller's flow log
-- **QoS and traffic routes**
+- **QoS and traffic routes** beyond the app blocks and speed limits in `traffic-rules`
 - **Batch operations**: one change across many devices or networks, such as restarting every access point of a model
 - **Topology export**: GraphML or DOT from `topology`
 - **Console diagnostics**: CPU, memory, disk, and service state
@@ -61,6 +60,12 @@ Ideas without a commitment.
 ## Controller Compatibility Notes
 
 What we know about undocumented routes, for anyone working on the items above. Measured on Network 10.6.109 in November 2026 unless marked as reported by a third party. [unpoller](https://github.com/unpoller/unifi) and [unifi-mcp](https://github.com/sirkirby/unifi-mcp) are the other useful references.
+
+### Site policy writes
+
+- Network 10.0.162 and 11.0.99 accepted `POST v2/api/site/{site}/content-filtering/create`. Use `ADVERTISEMENT` for ad blocking. The collection itself answers GET. On 10.6.109 a UX7 owner reported that legacy ad-blocking fields on `rest/setting/ips` returned success and disappeared on readback.
+- Network 11.0.99 listed classic traffic rules but rejected creates with HTTP 501. Network objects use a separate inventory. Network 10.0.162 accepted classic writes.
+- On 11.0.99 mDNS scope uses `global/config/network`. A settings write can save the service list while ignoring network scope.
 
 ### Classic routes
 

@@ -105,12 +105,17 @@ async fn a_list_without_hide_name_is_unknown_and_the_detail_decides_the_toggle()
         .with_priority(1)
         .mount(&server)
         .await;
-    mount_detail(&server, detail(true)).await;
+    let stored = StoredDetail::mount(
+        &server,
+        &integration_route(&format!("wifi/broadcasts/{SSID_ID}")),
+        detail(true),
+    )
+    .await;
     Mock::given(method("PUT"))
         .and(path(integration_route(&format!(
             "wifi/broadcasts/{SSID_ID}"
         ))))
-        .respond_with(ResponseTemplate::new(200).set_body_json(detail(false)))
+        .respond_with(stored)
         .expect(1)
         .mount(&server)
         .await;
@@ -203,12 +208,17 @@ async fn one_field_updates_send_the_whole_record_back_with_that_field_changed() 
     for (update, apply) in changes {
         let server = MockServer::start().await;
         mock_api_key_with_legacy(&server).await;
-        mount_detail(&server, detail(false)).await;
+        let stored = StoredDetail::mount(
+            &server,
+            &integration_route(&format!("wifi/broadcasts/{SSID_ID}")),
+            detail(false),
+        )
+        .await;
         Mock::given(method("PUT"))
             .and(path(integration_route(&format!(
                 "wifi/broadcasts/{SSID_ID}"
             ))))
-            .respond_with(ResponseTemplate::new(200).set_body_json(detail(false)))
+            .respond_with(stored)
             .expect(1)
             .mount(&server)
             .await;
@@ -244,12 +254,17 @@ async fn a_passphrase_is_refused_for_an_ssid_with_per_network_keys_and_nothing_i
              "passphrase": "second-network-key"}
         ]
     });
-    mount_detail(&server, keyed.clone()).await;
+    let stored = StoredDetail::mount(
+        &server,
+        &integration_route(&format!("wifi/broadcasts/{SSID_ID}")),
+        keyed.clone(),
+    )
+    .await;
     Mock::given(method("PUT"))
         .and(path(integration_route(&format!(
             "wifi/broadcasts/{SSID_ID}"
         ))))
-        .respond_with(ResponseTemplate::new(200).set_body_json(keyed.clone()))
+        .respond_with(stored)
         .expect(1)
         .mount(&server)
         .await;

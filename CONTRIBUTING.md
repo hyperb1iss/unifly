@@ -47,6 +47,7 @@ cargo test --workspace
 ### Run from Source
 
 ```bash
+just parse networks update "Guest LAN" --clear-dns  # parse only, no controller
 just tui --demo-fleet              # the dashboard, offline
 just cli --demo-fleet devices list # most read-only commands, offline
 just cli devices list              # against your configured controller

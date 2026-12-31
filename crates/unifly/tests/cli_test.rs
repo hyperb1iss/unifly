@@ -37,6 +37,9 @@ mod settings;
 #[path = "cli/content_filtering.rs"]
 mod content_filtering;
 
+#[path = "cli/policies.rs"]
+mod policies;
+
 #[path = "cli/site_creation.rs"]
 mod site_creation;
 
@@ -3070,3 +3073,12 @@ mod network11_fields;
 
 #[path = "cli/network_identifiers.rs"]
 mod network_identifiers;
+
+#[path = "cli/routing.rs"]
+mod routing;
+
+#[path = "cli/site_controls.rs"]
+mod site_controls;
+
+#[path = "cli/wireless_controls.rs"]
+mod wireless_controls;

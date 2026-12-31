@@ -1,3 +1,5 @@
+mod controls;
+
 use tabled::Tabled;
 use unifly_api::Controller;
 
@@ -75,10 +77,10 @@ fn build_notable_summary(obj: Option<&serde_json::Map<String, serde_json::Value>
 }
 
 /// Whether a settings field holds a credential or internal secret. The
-/// controller marks these with an `x_` prefix (`x_password`,
-/// `x_shared_secret`, ...).
+/// controller also returns an IPS token and custom DNS stamps without the
+/// usual `x_` prefix. Stamps can embed private resolver URLs.
 fn is_secret_field(key: &str) -> bool {
-    key.starts_with("x_")
+    key.starts_with("x_") || matches!(key, "utm_token" | "sdns_stamp")
 }
 
 /// Remove every secret field, at any depth, from a settings payload.
@@ -281,6 +283,7 @@ pub async fn handle(
     args: SettingsArgs,
     global: &GlobalOpts,
 ) -> Result<(), CliError> {
+    super::util::ensure_session_access(controller, "site settings").await?;
     let p = output::Painter::new(global);
 
     match args.command {
@@ -308,31 +311,23 @@ pub async fn handle(
             Ok(())
         }
 
-        SettingsCommand::Get { key, with_secrets } => {
-            let mut section = controller.get_site_setting(&key).await?;
-            let table = matches!(global.output, OutputFormat::Table);
-            // The table keeps secret rows visible as `***` so their presence
-            // shows; machine formats drop them (see `strip_secrets`).
-            if !with_secrets && !table {
-                strip_secrets(&mut section);
-            }
-            let mask = table && !with_secrets;
-            let out = output::render_single(
-                &global.output,
-                &section,
-                |s| section_detail(s, mask),
-                |s| {
-                    s.get("key")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("")
-                        .to_owned()
-                },
-            );
-            output::print_output(&out, global.quiet)?;
-            Ok(())
-        }
+        SettingsCommand::Get { key, with_secrets } => show_section(
+            controller.get_site_setting(&key).await?,
+            with_secrets,
+            global,
+        ),
 
         SettingsCommand::Set(set_args) => handle_set(controller, set_args, global).await,
+
+        SettingsCommand::DnsShield(action) => controls::handle(controller, action, global).await,
+        SettingsCommand::Ips(action) => controls::handle(controller, action, global).await,
+        SettingsCommand::IpsSuppression(action) => {
+            controls::handle(controller, action, global).await
+        }
+        SettingsCommand::Geo(action) => controls::handle(controller, action, global).await,
+        SettingsCommand::Mdns(action) => controls::handle(controller, action, global).await,
+        SettingsCommand::Syslog(action) => controls::handle(controller, action, global).await,
+        SettingsCommand::Netflow(action) => controls::handle(controller, action, global).await,
 
         SettingsCommand::Export { with_secrets } => {
             let mut sections = controller.get_all_site_settings().await?;
@@ -340,7 +335,7 @@ pub async fn handle(
                 let removed: usize = sections.iter_mut().map(strip_secrets).sum();
                 if removed > 0 && !global.quiet {
                     eprintln!(
-                        "Left out {removed} credential field(s) (x_*); pass --with-secrets to include them"
+                        "Left out {removed} credential field(s); pass --with-secrets to include them"
                     );
                 }
             }
@@ -351,19 +346,39 @@ pub async fn handle(
     }
 }
 
+fn show_section(
+    mut section: serde_json::Value,
+    with_secrets: bool,
+    global: &GlobalOpts,
+) -> Result<(), CliError> {
+    let table = matches!(global.output, OutputFormat::Table);
+    // The table keeps secret rows visible as `***` so their presence
+    // shows; machine formats drop them (see `strip_secrets`).
+    if !with_secrets && !table {
+        strip_secrets(&mut section);
+    }
+    let mask = table && !with_secrets;
+    let out = output::render_single(
+        &global.output,
+        &section,
+        |s| section_detail(s, mask),
+        |s| {
+            s.get("key")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        },
+    );
+    output::print_output(&out, global.quiet)?;
+    Ok(())
+}
+
 async fn handle_set(
     controller: &Controller,
     args: SettingsSetArgs,
     global: &GlobalOpts,
 ) -> Result<(), CliError> {
     let current = controller.get_site_setting(&args.key).await?;
-    let Some(mut obj) = current.as_object().cloned() else {
-        return Err(CliError::Validation {
-            field: "key".into(),
-            reason: format!("setting '{}' is not a JSON object", args.key),
-        });
-    };
-
     let patch = if let Some(data) = args.data {
         serde_json::from_str(&data)?
     } else if let (Some(field), Some(raw_value)) = (args.field, args.value) {
@@ -374,6 +389,32 @@ async fn handle_set(
             reason: "provide either <FIELD> <VALUE> or --data".into(),
         });
     };
+    save(
+        controller,
+        &args.key,
+        &current,
+        patch,
+        args.allow_secret_removal,
+        global.quiet,
+    )
+    .await
+}
+
+async fn save(
+    controller: &Controller,
+    key: &str,
+    current: &serde_json::Value,
+    patch: serde_json::Value,
+    allow_secret_removal: bool,
+    quiet: bool,
+) -> Result<(), CliError> {
+    let Some(mut obj) = current.as_object().cloned() else {
+        return Err(CliError::Validation {
+            field: "key".into(),
+            reason: format!("setting '{key}' is not a JSON object"),
+        });
+    };
+
     let serde_json::Value::Object(mut fields) = patch else {
         return Err(CliError::Validation {
             field: "data".into(),
@@ -394,23 +435,31 @@ async fn handle_set(
     obj.extend(fields.clone());
 
     let mut update = serde_json::Value::Object(obj);
-    if !args.allow_secret_removal {
-        guard_secrets(&current, &mut update)?;
+    if !allow_secret_removal {
+        guard_secrets(current, &mut update)?;
     }
 
-    controller.update_site_setting(&args.key, &update).await?;
+    controller.update_site_setting(key, &update).await?;
 
+    verify(controller, key, fields, quiet).await
+}
+
+async fn verify(
+    controller: &Controller,
+    key: &str,
+    mut fields: serde_json::Map<String, serde_json::Value>,
+    quiet: bool,
+) -> Result<(), CliError> {
     let hidden = strip_secret_fields(&mut fields);
     let saved = controller
-        .get_site_setting(&args.key)
+        .get_site_setting(key)
         .await
         .map_err(|_| CliError::ApiError {
             code: "unverified".into(),
             message: format!(
-                "Controller accepted the '{}' write but unifly couldn't check the result. \
-             Run `unifly settings get {}` before retrying.",
-                args.key,
-                crate::cli::error::shell_quote(&args.key)
+                "Controller accepted the '{key}' write but unifly couldn't check the result. \
+             Run `unifly settings get {}` with the same profile, controller and site before retrying.",
+                crate::cli::error::shell_quote(key)
             ),
             request_id: None,
         })?;
@@ -423,22 +472,20 @@ async fn handle_set(
         return Err(CliError::ApiError {
             code: "setting_mismatch".into(),
             message: format!(
-                "Controller accepted the '{}' write but the saved settings differ for {}. \
+                "Controller accepted the '{key}' write but the saved settings differ for {}. \
                  Other changes may have applied.",
-                args.key,
                 mismatches.join(", ")
             ),
             request_id: None,
         });
     }
-    if !global.quiet {
+    if !quiet {
         if hidden > 0 {
             eprintln!(
-                "Controller accepted the '{}' write. Hidden credential fields could not be verified.",
-                args.key
+                "Controller accepted the '{key}' write. Hidden credential fields could not be verified.",
             );
         } else {
-            eprintln!("Setting '{}' updated", args.key);
+            eprintln!("Setting '{key}' updated");
         }
     }
     Ok(())

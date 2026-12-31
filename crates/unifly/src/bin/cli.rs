@@ -6,7 +6,9 @@ use clap::parser::ValueSource;
 use clap::{CommandFactory, FromArgMatches, ValueEnum};
 use tracing_subscriber::EnvFilter;
 
-use unifly::cli::args::{Cli, Command, ConfigCommand, EventsCommand, GlobalOpts};
+use unifly::cli::args::{
+    Cli, Command, ConfigCommand, DevicesCommand, EventsCommand, GlobalOpts, WifiCommand,
+};
 use unifly::cli::demo_fleet::{self, DemoSwitch};
 use unifly::cli::error::{CliError, CredentialSource};
 use unifly::cli::{commands, updates};
@@ -339,7 +341,12 @@ fn command_needs_initial_refresh(command: &Command) -> bool {
         | Command::Hotspot(_)
         | Command::Acl(_)
         | Command::Nat(_)
-        | Command::TrafficLists(_) => false,
+        | Command::Wans(_)
+        | Command::Settings(_)
+        | Command::TrafficLists(_)
+        | Command::TrafficRules(_) => false,
+        Command::Devices(args) => !matches!(args.command, DevicesCommand::PortProfiles { .. }),
+        Command::Wifi(args) => !matches!(args.command, WifiCommand::ApGroups(_)),
         Command::Events(args) => matches!(args.command, EventsCommand::Watch { .. }),
         _ => true,
     }

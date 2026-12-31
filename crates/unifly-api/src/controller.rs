@@ -39,6 +39,9 @@ pub use event_history::EventHistoryQuery;
 #[cfg(feature = "demo")]
 pub(crate) use payloads::dns as dns_fields;
 pub use ports::{ApplyPortsSummary, PortChange, PortProfileUpdate};
+pub use session_queries::policies::{SitePolicy, policy_id};
+pub use session_queries::routing::{RoutingTable, WanIpv6, WanUpdate};
+pub use session_queries::switching::SwitchPortProfile;
 #[cfg(feature = "demo")]
 pub(crate) use session_queries::vpn_inventory_from_raw;
 

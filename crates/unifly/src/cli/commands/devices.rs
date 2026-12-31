@@ -2,6 +2,8 @@
 
 mod handler;
 mod preview;
+mod profiles;
+mod radio;
 mod render;
 mod switching;
 

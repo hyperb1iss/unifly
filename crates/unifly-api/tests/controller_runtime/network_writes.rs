@@ -74,14 +74,10 @@ async fn run_on_network(network: serde_json::Value, command: unifly_api::Command
     let server = MockServer::start().await;
     mock_api_key_with_legacy(&server).await;
     let route = integration_route(&format!("networks/{NETWORK}"));
-    Mock::given(method("GET"))
-        .and(path(route.clone()))
-        .respond_with(ResponseTemplate::new(200).set_body_json(network.clone()))
-        .mount(&server)
-        .await;
+    let stored = StoredDetail::mount(&server, &route, network).await;
     Mock::given(method("PUT"))
         .and(path(route.clone()))
-        .respond_with(ResponseTemplate::new(200).set_body_json(network.clone()))
+        .respond_with(stored)
         .mount(&server)
         .await;
     Mock::given(method("DELETE"))
@@ -402,4 +398,91 @@ async fn incomplete_network_details_cannot_choose_a_delegating_wan() {
             .iter()
             .all(|r| r.method.as_str() != "PUT")
     );
+}
+
+#[tokio::test]
+async fn ignored_network_fields_are_named_even_if_the_put_echoes_them() {
+    let mut initial = gateway_network();
+    initial.as_object_mut().unwrap().remove("ipv6Configuration");
+    let mut expected = initial.clone();
+    expected["enabled"] = json!(false);
+    expected["vlanId"] = json!(44);
+    expected["ipv6Configuration"] = json!({
+        "interfaceType": "PREFIX_DELEGATION",
+        "prefixDelegationWanInterfaceId": PRIMARY_WAN,
+        "clientAddressAssignment": {"slaacEnabled": true},
+        "routerAdvertisement": {"priority": "HIGH"}
+    });
+    for (field, wrong, label) in [
+        ("/enabled", json!(true), "enabled"),
+        ("/vlanId", json!(30), "vlanId"),
+        (
+            "/ipv6Configuration/interfaceType",
+            json!("STATIC"),
+            "interfaceType",
+        ),
+        (
+            "/ipv6Configuration/prefixDelegationWanInterfaceId",
+            json!(OTHER_WAN),
+            "prefixDelegationWanInterfaceId",
+        ),
+        (
+            "/ipv6Configuration/clientAddressAssignment/slaacEnabled",
+            json!(false),
+            "slaacEnabled",
+        ),
+        (
+            "/ipv6Configuration/routerAdvertisement/priority",
+            serde_json::Value::Null,
+            "priority",
+        ),
+    ] {
+        let mut saved = expected.clone();
+        *saved.pointer_mut(field).expect("field in expected record") = wrong;
+        let server = MockServer::start().await;
+        mock_api_key_with_legacy(&server).await;
+        let route = integration_route(&format!("networks/{NETWORK}"));
+        Mock::given(method("GET")).and(path(integration_route("wans")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "offset":0,"limit":25,"count":1,"totalCount":1,"data":[{"id":PRIMARY_WAN,"name":"WAN"}]
+            }))).mount(&server).await;
+        for detail in [&initial, &saved] {
+            Mock::given(method("GET"))
+                .and(path(&route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(detail))
+                .up_to_n_times(1)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("PUT"))
+            .and(path(&route))
+            .and(body_partial_json(json!({
+                "enabled":false,"vlanId":44,"ipv6Configuration":expected["ipv6Configuration"]
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&expected))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let controller = Controller::new(base_config(
+            Url::parse(&server.uri()).unwrap(),
+            AuthCredentials::ApiKey(secret("test")),
+            LEGACY_SITE_NAME,
+            false,
+        ));
+        controller.connect_lightweight().await.unwrap();
+        let error = controller
+            .execute(unifly_api::Command::UpdateNetwork {
+                id: unifly_api::EntityId::from(NETWORK),
+                update: serde_json::from_value(
+                    json!({"enabled":false,"vlan_id":44,"ipv6_enabled":true}),
+                )
+                .unwrap(),
+            })
+            .await
+            .expect_err("the saved network disagrees with PUT");
+        controller.disconnect().await;
+        assert!(error.to_string().contains(label), "{label}: {error}");
+        server.verify().await;
+    }
 }

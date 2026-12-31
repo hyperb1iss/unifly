@@ -1,0 +1,12 @@
+{
+  "name": "Lab download limit",
+  "enabled": false,
+  "target_type": "CLIENTS",
+  "targets": [{ "type": "MAC", "value": "02:00:00:00:00:21" }],
+  "qos": {
+    "enabled": true,
+    "all_traffic": true,
+    "mode": "LIMIT",
+    "download_limit": { "enabled": true, "limit": 10000, "burst": "DISABLED" }
+  }
+}

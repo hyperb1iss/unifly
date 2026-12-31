@@ -1,3 +1,42 @@
+use crate::{CoreError, Error};
+
+/// Controllers can echo private configuration in refusal messages and
+/// non-JSON bodies, including responses with a successful HTTP status.
+pub(super) fn private_error(err: Error) -> CoreError {
+    match err {
+        Error::SessionApi { .. } => CoreError::OperationFailed {
+            message: "controller rejected the request. Check permissions and supplied fields"
+                .into(),
+        },
+        Error::Deserialization { .. } => CoreError::OperationFailed {
+            message: "controller returned an unreadable response. Check settings before retrying"
+                .into(),
+        },
+        Error::Authentication { .. } => CoreError::AuthenticationFailed {
+            message: "controller rejected credentials".into(),
+        },
+        other => other.into(),
+    }
+}
+
+/// A failed verification request can include credentials in its response.
+/// Report the accepted write without quoting that response or inviting replay.
+pub(super) fn unverified_write(inspect: &str) -> CoreError {
+    CoreError::OperationFailed {
+        message: format!(
+            "controller accepted the write but readback failed. Run `unifly {inspect}` with the same profile, controller and site before retrying."
+        ),
+    }
+}
+
+/// A single nonempty resource ID safe to append as a URL path segment.
+pub(crate) fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 /// What a secret reads as once redacted.
 pub(super) const REDACTED: &str = "***REDACTED***";
 
@@ -33,13 +72,16 @@ pub(crate) fn should_redact_field(key: &str) -> bool {
     if key.starts_with("x_") {
         return true;
     }
-    let key = key.replace('_', "");
+    let key = key.replace(['_', '-'], "");
     [
+        "apikey",
+        "credential",
         "private",
         "password",
         "passphrase",
         "secret",
         "token",
+        "sdnsstamp",
         "psk",
         "sharedkey",
         "certificate",
@@ -53,55 +95,4 @@ pub(crate) fn should_redact_field(key: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::redact_sensitive_value;
-
-    #[test]
-    fn redact_sensitive_value_masks_nested_vpn_secrets() {
-        let redacted = redact_sensitive_value(&serde_json::json!({
-            "enabled": true,
-            "public_key": "keep-me",
-            "x_private_key": "secret",
-            "nested": {
-                "psk": "hide-me",
-                "certificatePem": "hide-me-too"
-            }
-        }));
-
-        assert_eq!(redacted["enabled"], true);
-        assert_eq!(redacted["public_key"], "keep-me");
-        assert_eq!(redacted["x_private_key"], "***REDACTED***");
-        assert_eq!(redacted["nested"]["psk"], "***REDACTED***");
-        assert_eq!(redacted["nested"]["certificatePem"], "***REDACTED***");
-    }
-
-    #[test]
-    fn the_keys_and_configurations_of_a_vpn_record_are_masked() {
-        let secrets = [
-            "x_ca_key",
-            "x_server_key",
-            "openvpn_configuration",
-            "wireguard_client_configuration_file",
-            "wireguard_client_preshared_key",
-            "presharedKey",
-        ];
-        let kept = [
-            "openvpn_configuration_filename",
-            "wireguard_client_configuration_filename",
-            "wireguard_client_peer_public_key",
-            "ipsec_key_exchange",
-        ];
-        let record: serde_json::Map<_, _> = secrets
-            .iter()
-            .chain(&kept)
-            .map(|key| ((*key).to_owned(), "value".into()))
-            .collect();
-        let redacted = redact_sensitive_value(&serde_json::Value::Object(record));
-        for key in secrets {
-            assert_eq!(redacted[key], "***REDACTED***", "{key}");
-        }
-        for key in kept {
-            assert_eq!(redacted[key], "value", "{key}");
-        }
-    }
-}
+mod tests;

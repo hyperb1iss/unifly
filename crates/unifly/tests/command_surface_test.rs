@@ -10,7 +10,7 @@ use unifly::cli::args::Cli;
 
 /// Flags that make sense beside `--from-file`: they say how to run the
 /// request, not what is in it.
-const BESIDE_A_FILE: &[&str] = &["dry_run", "after_system"];
+const BESIDE_A_FILE: &[&str] = &["dry_run", "after_system", "allow_secret_removal"];
 
 fn takes_a_file(command: &Command) -> Option<&Arg> {
     command

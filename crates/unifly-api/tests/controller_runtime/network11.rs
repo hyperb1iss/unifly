@@ -574,11 +574,7 @@ async fn switch_dhcp_update_preserves_owner_and_omits_gateway_only_fields() {
         "isolationEnabled": false, "cellularBackupEnabled": false,
         "ipv4Configuration": {"hostIpAddress": "10.0.30.1", "prefixLength": 24,
             "autoScaleEnabled": false, "dhcpConfiguration": null}});
-    Mock::given(method("GET"))
-        .and(path(&route))
-        .respond_with(ResponseTemplate::new(200).set_body_json(network.clone()))
-        .mount(&server)
-        .await;
+    let stored = StoredDetail::mount(&server, &route, network).await;
     Mock::given(method("PUT"))
         .and(path(&route))
         .and(move |request: &Request| {
@@ -591,7 +587,7 @@ async fn switch_dhcp_update_preserves_owner_and_omits_gateway_only_fields() {
                 && dhcp.get("pingConflictDetectionEnabled").is_none()
                 && dhcp["ipAddressRange"] == json!({"start": "10.0.30.100", "stop": "10.0.30.200"})
         })
-        .respond_with(ResponseTemplate::new(200).set_body_json(network))
+        .respond_with(stored)
         .expect(1)
         .mount(&server)
         .await;

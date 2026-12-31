@@ -2173,14 +2173,10 @@ async fn update_lan_network(
     detail["isolationEnabled"] = json!(false);
     detail["ipv4Configuration"] = ipv4_configuration;
     let route = integration_route(&format!("networks/{LAN_NETWORK_ID}"));
-    Mock::given(method("GET"))
-        .and(path(route.clone()))
-        .respond_with(ResponseTemplate::new(200).set_body_json(detail.clone()))
-        .mount(&server)
-        .await;
+    let stored = StoredDetail::mount(&server, &route, detail).await;
     Mock::given(method("PUT"))
         .and(path(route.clone()))
-        .respond_with(ResponseTemplate::new(200).set_body_json(detail))
+        .respond_with(stored)
         .mount(&server)
         .await;
 
@@ -2548,14 +2544,10 @@ async fn spec_shaped_network_preserves_server_settings_during_range_update() {
         },
     });
     let route = integration_route(&format!("networks/{LAN_NETWORK_ID}"));
-    Mock::given(method("GET"))
-        .and(path(route.clone()))
-        .respond_with(ResponseTemplate::new(200).set_body_json(detail.clone()))
-        .mount(&server)
-        .await;
+    let stored = StoredDetail::mount(&server, &route, detail).await;
     Mock::given(method("PUT"))
         .and(path(route.clone()))
-        .respond_with(ResponseTemplate::new(200).set_body_json(detail))
+        .respond_with(stored)
         .mount(&server)
         .await;
 
@@ -2639,18 +2631,33 @@ async fn connecting_again_retires_the_previous_connection() {
         .expect("disconnect must not wait on the first connection's tasks");
 }
 
-/// A network route that serves back whatever was last PUT to it, the way
-/// the controller stores an update.
-struct StoredNetwork(Arc<std::sync::Mutex<serde_json::Value>>);
+/// Return the last replacement plus controller-owned fields on the next GET.
+#[derive(Clone)]
+struct StoredDetail(Arc<std::sync::Mutex<serde_json::Value>>);
 
-impl Respond for StoredNetwork {
+impl StoredDetail {
+    async fn mount(server: &MockServer, route: &str, initial: serde_json::Value) -> Self {
+        let stored = Self(Arc::new(std::sync::Mutex::new(initial)));
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(stored.clone())
+            .mount(server)
+            .await;
+        stored
+    }
+}
+
+impl Respond for StoredDetail {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         let mut stored = self.0.lock().unwrap();
         if request.method == wiremock::http::Method::PUT {
-            let update: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
-            for (key, value) in update.as_object().unwrap() {
-                stored[key] = value.clone();
+            let mut update: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+            for key in ["id", "metadata", "default"] {
+                if let Some(value) = stored.get(key) {
+                    update[key] = value.clone();
+                }
             }
+            *stored = update;
         }
         ResponseTemplate::new(200).set_body_json(stored.clone())
     }
@@ -2670,7 +2677,7 @@ async fn dhcp_off_then_on_requires_a_new_server_configuration() {
     Mock::given(path(integration_route(&format!(
         "networks/{LAN_NETWORK_ID}"
     ))))
-    .respond_with(StoredNetwork(Arc::clone(&stored)))
+    .respond_with(StoredDetail(Arc::clone(&stored)))
     .mount(&server)
     .await;
 
