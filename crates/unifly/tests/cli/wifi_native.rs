@@ -204,37 +204,43 @@ async fn iot_conversion_cannot_strip_a_captive_portal_or_accept_wpa3() {
 }
 
 #[tokio::test]
-async fn leaving_wpa3_drops_even_a_false_mlo_setting() {
-    let server = mock_api_key_controller().await;
-    let mut row = broadcast();
-    row["securityConfiguration"]["type"] = json!("WPA3_PERSONAL");
-    row["mloEnabled"] = json!(false);
-    mock_wifi_detail(&server, ResponseTemplate::new(200).set_body_json(&row)).await;
-    Mock::given(method("PUT"))
-        .and(path(format!(
-            "/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/wifi/broadcasts/{MOCK_WIFI_ID}"
-        )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(&row))
-        .expect(1)
-        .mount(&server)
-        .await;
-    mock_cmd(&server)
-        .args([
-            "wifi",
-            "update",
-            MOCK_WIFI_ID,
-            "--security=wpa2-wpa3-personal",
-            "--passphrase=new test phrase",
-        ])
-        .assert()
-        .success();
-    let requests = server.received_requests().await.expect("requests");
-    let body = requests
-        .iter()
-        .find(|r| r.method == "PUT")
-        .expect("update")
-        .body_json::<serde_json::Value>()
-        .expect("body");
-    assert!(body.get("mloEnabled").is_none());
-    assert_eq!(body["securityConfiguration"]["pmfMode"], "OPTIONAL");
+async fn mixed_security_defaults_null_pmf_and_drops_incompatible_mlo() {
+    for previous in ["WPA2_PERSONAL", "WPA3_PERSONAL"] {
+        let server = mock_api_key_controller().await;
+        let mut row = broadcast();
+        row["securityConfiguration"]["type"] = json!(previous);
+        if previous == "WPA2_PERSONAL" {
+            row["securityConfiguration"]["pmfMode"] = serde_json::Value::Null;
+        } else {
+            row["mloEnabled"] = json!(false);
+        }
+        mock_wifi_detail(&server, ResponseTemplate::new(200).set_body_json(&row)).await;
+        Mock::given(method("PUT"))
+            .and(path(format!(
+                "/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/wifi/broadcasts/{MOCK_WIFI_ID}"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&row))
+            .expect(1)
+            .mount(&server)
+            .await;
+        mock_cmd(&server)
+            .args([
+                "wifi",
+                "update",
+                MOCK_WIFI_ID,
+                "--security=wpa2-wpa3-personal",
+                "--passphrase=new test phrase",
+            ])
+            .assert()
+            .success();
+        let requests = server.received_requests().await.expect("requests");
+        let body = requests
+            .iter()
+            .find(|r| r.method == "PUT")
+            .expect("update")
+            .body_json::<serde_json::Value>()
+            .expect("body");
+        assert!(body.get("mloEnabled").is_none());
+        assert_eq!(body["securityConfiguration"]["pmfMode"], "OPTIONAL");
+    }
 }

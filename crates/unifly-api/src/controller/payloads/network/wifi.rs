@@ -75,8 +75,9 @@ pub(super) fn update_security(
             }
             // Roaming and rekey settings apply across personal modes. Rebuild
             // credentials and mode-specific settings for the new security type.
-            security.retain(|key, _| {
-                mode != WifiSecurityMode::Open
+            security.retain(|key, value| {
+                !value.is_null()
+                    && mode != WifiSecurityMode::Open
                     && match key.as_str() {
                         "fastRoamingEnabled" | "groupRekeyIntervalSeconds" => true,
                         "pmfMode" => mode != WifiSecurityMode::Wpa3Personal,
