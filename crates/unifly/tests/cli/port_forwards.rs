@@ -149,6 +149,7 @@ async fn ambiguous_or_invalid_forward_changes_never_write() {
         json!({"_id":"other"}),
         json!({"dst_port":"65536"}),
         json!({"proto":"udp_tcp"}),
+        json!({"src":"198.51.100.1/33"}),
         json!({}),
     ] {
         std::fs::write(file.path(), patch.to_string()).expect("write request");
@@ -161,6 +162,70 @@ async fn ambiguous_or_invalid_forward_changes_never_write() {
     }
     assert!(
         server
+            .received_requests()
+            .await
+            .expect("requests")
+            .iter()
+            .all(|r| r.method == "GET")
+    );
+}
+
+#[tokio::test]
+async fn source_limits_require_confirmation_and_never_replace_a_group() {
+    let mut rule = forward();
+    rule["src_limiting_enabled"] = json!(false);
+    rule["src_limiting_type"] = json!("ip");
+    let server = serve(json!([rule])).await;
+    let file = tempfile::NamedTempFile::new().expect("file");
+    let mut body: Value = serde_json::from_str(include_str!(
+        "../../skill/examples/classic-port-forward.json"
+    ))
+    .expect("example");
+    for (method_name, route, args, diagnostic) in [
+        (
+            "POST",
+            ROUTE.to_owned(),
+            vec!["create", "-F"],
+            "source restriction",
+        ),
+        (
+            "PUT",
+            format!("{ROUTE}/abc123"),
+            vec!["update", "abc123", "-F"],
+            "src_limiting_enabled",
+        ),
+    ] {
+        Mock::given(method(method_name))
+            .and(path(route))
+            .and(wiremock::matchers::body_partial_json(json!({
+                "src": "198.51.100.0/24", "src_limiting_enabled":true,"src_limiting_type":"ip"
+            })))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"meta":{"rc":"ok"},"data":[rule]})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        std::fs::write(file.path(), body.to_string()).expect("write request");
+        mock_cmd(&server)
+            .args(["nat", "port-forwards"])
+            .args(args)
+            .arg(file.path())
+            .assert()
+            .failure()
+            .stderr(contains(diagnostic));
+        body = json!({"src":"198.51.100.0/24"});
+    }
+    rule["src_firewall_group_id"] = json!("group");
+    let grouped = serve(json!([rule])).await;
+    mock_cmd(&grouped)
+        .args(["nat", "port-forwards", "update", "abc123", "-F"])
+        .arg(file.path())
+        .assert()
+        .failure()
+        .stderr(contains("source groups"));
+    assert!(
+        grouped
             .received_requests()
             .await
             .expect("requests")

@@ -177,7 +177,7 @@ pub enum PortForwardCommand {
     ///
     /// Provide name, enabled, proto (tcp, udp, tcp_udp), pfwd_interface (wan or
     /// wan2), dst_port, fwd and fwd_port. Ports are strings. Optional fields are
-    /// src and log. Omitting src allows traffic from any source.
+    /// src (IPv4 address or CIDR) and log. Omitting src allows any source.
     Create {
         /// Read the rule from a JSON or JSONC file
         #[arg(long, short = 'F')]

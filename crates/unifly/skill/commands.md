@@ -186,7 +186,8 @@ policies only, disabled ones included.
 Check both `nat port-forwards list --all` and `nat policies list --all`.
 Classic forwards have their own IDs. Start with `unifly skill examples classic-port-forward.json`. Create one with `-F` using string ports
 (`dst_port`, `fwd_port`), IPv4 `fwd`, `name`, `proto`, `pfwd_interface` and
-boolean `enabled`. Omitting `src` allows any source. Verify restrictions with
+boolean `enabled`. Omitting `src` allows any source. Check the IPv4 address or
+CIDR in `src`, `src_limiting_enabled: true` and `src_limiting_type: "ip"` with
 `get ID -o json` before `update ID --enable`.
 
 NAT needs Session HTTP. `--name` and `--description` set the same label, so pass

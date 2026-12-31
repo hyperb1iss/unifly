@@ -31,7 +31,7 @@ fn invalid(message: &str) -> CoreError {
     }
 }
 
-fn validate(body: &Value, create: bool) -> Result<(), CoreError> {
+fn payload(body: &Value, create: bool) -> Result<Value, CoreError> {
     let fields = body
         .as_object()
         .filter(|m| !m.is_empty())
@@ -54,7 +54,11 @@ fn validate(body: &Value, create: bool) -> Result<(), CoreError> {
     for (key, value) in fields {
         let text = value.as_str().unwrap_or_default();
         let valid = match key.as_str() {
-            "name" | "src" => !text.trim().is_empty(),
+            "name" => !text.trim().is_empty(),
+            "src" => {
+                text.parse::<std::net::Ipv4Addr>().is_ok()
+                    || crate::controller::payloads::parse_ipv4_cidr(text).is_ok()
+            }
             "enabled" | "log" => value.is_boolean(),
             "proto" => matches!(text, "tcp" | "udp" | "tcp_udp"),
             "dst_port" | "fwd_port" => text.parse::<std::num::NonZeroU16>().is_ok(),
@@ -66,7 +70,21 @@ fn validate(body: &Value, create: bool) -> Result<(), CoreError> {
             return Err(invalid(&format!("check {key}")));
         }
     }
-    Ok(())
+    let mut body = body.clone();
+    if fields.contains_key("src") {
+        body["src_limiting_enabled"] = Value::Bool(true);
+        body["src_limiting_type"] = Value::from("ip");
+    }
+    Ok(body)
+}
+
+fn by_id<'a>(rows: &'a [Value], id: &str) -> Option<&'a Value> {
+    rows.iter().find(|row| {
+        row.get("_id")
+            .or_else(|| row.get("id"))
+            .and_then(Value::as_str)
+            == Some(id)
+    })
 }
 
 impl Controller {
@@ -85,28 +103,48 @@ impl Controller {
         &self,
         body: &Value,
     ) -> Result<Option<PortForward>, CoreError> {
-        validate(body, true)?;
+        let body = payload(body, true)?;
         let session = self.inner.session_client.lock().await.clone();
         let rows = require_session(session.as_ref())?
-            .create_port_forward(body)
+            .create_port_forward(&body)
             .await?;
+        if let Some(source) = body.get("src") {
+            let created = rows.first();
+            if created.and_then(|row| row.get("src")) != Some(source)
+                || !created.is_some_and(|row| {
+                    row["src_limiting_enabled"] == true && row["src_limiting_type"] == "ip"
+                })
+            {
+                return Err(CoreError::OperationFailed {
+                    message: "controller accepted the port forward but did not confirm the source restriction. Check the rule before retrying".into(),
+                });
+            }
+        }
         // A successful create with no usable record must not invite a retry.
         Ok(rows.first().and_then(|row| parse_rule(row).ok()))
     }
 
     pub async fn update_port_forward(&self, id: &str, patch: &Value) -> Result<(), CoreError> {
-        validate(patch, false)?;
+        let patch = payload(patch, false)?;
         let session = self.inner.session_client.lock().await.clone();
         let session = require_session(session.as_ref())?;
+        if patch.get("src").is_some() {
+            let rows = session.list_port_forwards().await?;
+            let current = by_id(&rows, id).ok_or_else(|| invalid("unknown rule ID"))?;
+            if current["src_firewall_group_id"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+                || current["src_limiting_type"]
+                    .as_str()
+                    .is_some_and(|kind| kind != "ip")
+            {
+                return Err(invalid("change source groups in the UniFi console"));
+            }
+        }
         // The classic PUT merges only supplied fields, preserving restrictions.
-        session.update_port_forward(id, patch).await?;
+        session.update_port_forward(id, &patch).await?;
         let rows = session.list_port_forwards().await?;
-        let saved = rows.iter().find(|row| {
-            row.get("_id")
-                .or_else(|| row.get("id"))
-                .and_then(Value::as_str)
-                == Some(id)
-        });
+        let saved = by_id(&rows, id);
         if let Some(fields) = patch.as_object() {
             for (key, value) in fields {
                 if saved.and_then(|row| row.get(key)) != Some(value) {
