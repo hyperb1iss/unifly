@@ -271,7 +271,7 @@ With `--after-system`, placement happens separately after creation. If it
 fails, the command exits 1 and names the policy: it exists, ahead of the
 system rules, so move it with `reorder` rather than create it again.
 
-Gotchas: `patch` changes `--enabled`, `--logging`, or `--report-flow`, and nothing else. `--enabled` reads the policy and writes it back whole, because the controller's own patch takes only logging and flow reporting. `update` flags cover traffic filters, connection states, IP version, and protocol; to rename a policy or change its action, use a file.
+`patch` changes only `--enabled`, `--logging` and `--report-flow`. The controller accepts patches for logging and flow reporting, so `--enabled` reads and rewrites the whole policy. Use `update` for `--name`, `--description`, `--action`, traffic filters, connection states, IP version and protocol.
 
 Order matters because the first match wins. `reorder --get` shows the current order for a zone pair. `--set` replaces the policies that run before the system-defined rules, or the ones after them with `--after-system`. `policies` commands and `firewall audit` take zones by name or ID. `firewall zones create` and `update` need network IDs.
 
@@ -337,7 +337,9 @@ unifly nat port-forwards delete <ID>
 
 This example creates a disabled IPv4 forward. Ports are strings. Use `tcp`,
 `udp` or `tcp_udp` and select `wan` or `wan2`. Omitting `src` allows any source.
-To enable the rule, use `update <ID> --enable`. A file update takes only
+Use an IPv4 address or CIDR for `src`. Check `get <ID> -o json` for the expected
+`src`, `src_limiting_enabled: true` and `src_limiting_type: "ip"` before enabling.
+Change source groups in the UniFi console. To enable the rule, use `update <ID> --enable`. A file update takes only
 the fields you want to change.
 
 ```json

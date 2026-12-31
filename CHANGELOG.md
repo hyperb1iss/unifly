@@ -20,8 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- **Breaking for scripts.** `settings set` exits nonzero when saved fields
-  differ or verification fails. Some changes may have applied.
+- **Breaking for scripts.** `settings set` exits nonzero if requested fields differ
+  or readback fails. Verification skips `x_` credentials. Some changes may
+  have applied.
 - **Breaking for Rust callers.** `UpdateNetworkRequest` and
   `UpdateWifiBroadcastRequest` have new optional fields. Use
   `..Default::default()` to leave unspecified fields alone.
