@@ -46,6 +46,9 @@ mod wifi_native;
 #[path = "cli/ap_groups.rs"]
 mod ap_groups;
 
+#[path = "cli/threats.rs"]
+mod threats;
+
 #[path = "cli/firewall_identifiers.rs"]
 mod firewall_identifiers;
 
