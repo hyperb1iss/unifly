@@ -113,6 +113,12 @@ country allows, not what each AP uses; for that, read `radios` in
 
 ## Networks
 
+Preview `networks update` and `wifi update` with `--dry-run`. Use `-o json`
+for masked before and after records or `-o plain` for changed fields.
+After a write, unifly checks requested fields except passphrases against a
+fresh read. A failure can mean some changes took effect. Inspect the saved
+record before you retry.
+
 - `networks delete` and `wifi delete` tell the controller to force only when you
   pass `--force`. `--yes` does not imply it. Run `networks refs NAME` first.
 - Creating a gateway or switch network needs an IPv4 host and prefix

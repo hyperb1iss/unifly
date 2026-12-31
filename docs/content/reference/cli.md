@@ -1,6 +1,6 @@
 +++
 title = "CLI Reference"
-description = "All 31 commands, flags, output formats, and gotchas"
+description = "CLI commands, flags, output formats, and gotchas"
 weight = 1
 +++
 
@@ -17,11 +17,12 @@ Every command supports `--help` for exhaustive flag listings. This page document
 | `networks`      | `net`, `n` | I     | Manage networks and VLANs                                                                                 |
 | `wifi`          | `w`        | Mixed | Manage WiFi broadcasts (SSIDs) and scan the radio environment                                             |
 | `firewall`      | `fw`       | Mixed | Manage firewall policies, zones, and groups                                                               |
-| `nat`           |            | L     | Manage NAT policies (masquerade, SNAT, DNAT)                                                              |
+| `nat`           |            | L     | Manage NAT policies and classic forwards                                                                  |
 | `acl`           |            | I     | Manage ACL rules                                                                                          |
 | `doctor`        |            | H     | Check the selected profile, site and API access                                                           |
-| `dns`           |            | I     | Manage DNS policies (local records)                                                                       |
+| `dns`           |            | Mixed | Manage DNS records and content filters                                                                    |
 | `traffic-lists` |            | I     | Manage traffic matching lists                                                                             |
+| `traffic-rules` |            | L     | Manage classic traffic rules, network objects and member groups                                           |
 | `hotspot`       |            | I     | Manage hotspot vouchers and active guest access                                                           |
 | `vpn`           |            | Mixed | Manage VPN servers, site-to-site tunnels, WireGuard peers, client profiles, connections, and VPN settings |
 | `events`        |            | L     | View and stream events                                                                                    |
@@ -34,7 +35,7 @@ Every command supports `--help` for exhaustive flag listings. This page document
 | `topology`      | `topo`     | H     | Show network topology tree                                                                                |
 | `dpi`           |            | Mixed | List DPI applications and categories, or turn DPI on and off                                              |
 | `radius`        |            | I     | View RADIUS profiles                                                                                      |
-| `wans`          |            | I     | View WAN interfaces                                                                                       |
+| `wans`          |            | Mixed | Inspect WANs and manage DNS, IPv6, routes and dynamic DNS                                                 |
 | `countries`     |            | I     | List available country codes                                                                              |
 | `cloud`         |            | Cloud | Query the Site Manager fleet (consoles, sites, devices, ISP, SD-WAN)                                      |
 | `check-update`  |            | -     | Check GitHub for a newer stable release of unifly                                                         |
@@ -118,6 +119,42 @@ unifly devices switch-stacks get <UUID>
 These commands require Integration access and accept the standard output
 formats. A controller without these endpoints returns its API error.
 
+### AP groups
+
+Run `unifly wifi ap-groups list --all` to find an AP group and `unifly wifi ap-groups get North -o json` to see its members. All three families below use Session HTTP. Names resolve case-insensitively, and an exact ID wins.
+
+```bash
+unifly wifi ap-groups create --name North --device-macs 02:00:00:00:00:01,02:00:00:00:00:02
+unifly wifi ap-groups update North --name Upstairs
+unifly wifi ap-groups update Upstairs --device-macs 02:00:00:00:00:01
+unifly wifi ap-groups delete Upstairs
+```
+
+Membership changes replace the entire list. They can interrupt clients on removed APs. A rename keeps existing members. Create or update with `-F group.jsonc` using `{"name":"North","device_macs":["02:00:00:00:00:01"]}`. An empty `device_macs` array clears the group. A group affects the SSIDs already associated with it.
+
+### AP radio settings
+
+```bash
+unifly devices radio get ap-lobby
+unifly devices radio get ap-lobby --band 5 -o json
+unifly devices radio set ap-lobby --band 5 --channel 36 --width 80 --power medium
+unifly devices radio set ap-lobby --band 5 --channel auto --power auto
+```
+
+Select a device by name, ID, IP, or MAC. The JSON array contains configured Session radio rows. `ng`, `na` and `6e` correspond to 2.4, 5 and 6 GHz. `ht` is the configured width in MHz. Automatic channels may differ from the active channel. Use `unifly wifi channels` to check allowed channels. Power accepts auto, low, medium, high or an integer in dBm within the radio's supported range. For `set -F radio.jsonc`, use `{"band":"5","channel":36,"width":80,"power":16}`. Omitted settings and other radios keep their values. Tuning may disconnect clients.
+
+### Switch port profiles
+
+```bash
+unifly devices port-profiles list --all
+unifly devices port-profiles create --name Desks --mode access --native-vlan Office --poe auto
+unifly devices port-profiles get Desks -o json
+unifly devices port-profiles update Desks --mode trunk --tagged-vlans Voice,Guest
+unifly devices port-profiles delete Desks
+```
+
+A profile update affects every port using the profile. Access blocks tagged VLANs. Trunk without a tagged list allows all VLANs. Supplying a list limits tagged traffic to the named networks. Network flags accept names or Session IDs. For `-F profile.jsonc`, use Session fields such as `{"name":"Desks","tagged_vlan_mgmt":"block_all","poe_mode":"auto"}`. Use `native_networkconf_id` for the native network, and pair `"tagged_vlan_mgmt":"custom"` with `tagged_networkconf_ids` containing Session IDs. Use `devices port-set` for individual port overrides.
+
 ## Clients
 
 ```bash
@@ -156,7 +193,7 @@ unifly networks create --name "IoT" --management gateway --vlan 20 --ipv4-host "
 unifly networks create -F network.json          # Create from JSON file
 unifly networks update <ID|NAME> --enabled false
 unifly networks update Guest --dns 192.0.2.10 --dns 192.0.2.11 --dhcp-lease 7200
-unifly networks update Guest --clear-dns
+unifly networks update Guest --clear-dns --dry-run
 unifly networks update Guest --dhcp true --dhcp-start 10.0.20.100 --dhcp-stop 10.0.20.200
 unifly networks update Guest --isolated true --internet false --zone <UUID>
 unifly networks update <ID|NAME> --ipv6 true      # Prefix delegation from the WAN, by SLAAC
@@ -166,6 +203,8 @@ unifly networks refs <ID|NAME>                   # What depends on this network?
 ```
 
 Run `networks refs` before you delete a network. It prints the controller's list of records that still use the network, as JSON.
+
+Add `--dry-run` to `networks update` or `wifi update` to see the resolved changes without saving. Use `-o json` for masked `before` and `after` records or `-o plain` for changed field names. After a write the CLI checks requested settings against a fresh read. If the check fails, inspect the record before retrying. A change may have applied. The check skips passphrases.
 
 For updates, use flags or `--from-file changes.json`. A file needs at least one change, for example `{"vlan_id": 20}`. Unknown fields and empty DHCP objects fail validation.
 
@@ -197,6 +236,40 @@ Turning DHCP off clears the server configuration. To turn it back on,
 provide both range bounds; the controller does not return the old range
 while DHCP is disabled. A range-only edit requires an active DHCP server.
 
+### WAN, static routes and dynamic DNS
+
+`wans list` and `wans get "Internet 1"` combine Integration identity
+with Session configuration and current gateway addresses. Cloud profiles
+return the Integration fields only. `id` is the Integration UUID when
+available. `session_id` is the WAN network record. A PPPoE link can have
+an active IP without a configured static address. Compare `dns` with
+`wan_dns_preference`, `wan_dns1` and `wan_dns2` to distinguish the active
+resolvers from the configured override. Secrets stay out of the output.
+
+WAN changes require confirmation. Changing DNS or IPv6 can interrupt
+connectivity. Replace a DNS pair together. One address clears the other slot.
+Use `--auto-dns` or `--auto-dns-v6` to return to automatic DNS.
+`--pd-size 0` requests automatic prefix delegation sizing.
+
+```sh
+unifly wans update "Internet 1" --dns 192.0.2.53,192.0.2.54
+unifly wans update "Internet 1" --ipv6 dhcpv6 --pd-size 56
+unifly wans update "Internet 1" --ipv6 static --ipv6-address 2001:db8::2 \
+  --ipv6-prefix 64 --ipv6-gateway 2001:db8::1
+unifly wans routes create --name branch --destination 192.0.2.0/24 \
+  --next-hop 198.51.100.1 --enabled false
+unifly wans ddns create --hostname edge.example.org --interface wan \
+  --service noip --login-env DDNS_LOGIN --password-env DDNS_PASSWORD
+```
+
+Static routes accept one of `--next-hop`, `--interface` (a Session network
+ID), or `--blackhole`. Routes default to enabled with distance 1.
+`wans routes get` also accepts a name and `wans ddns get` a hostname.
+Use the record ID for updates and deletes. For DDNS pass environment
+variable names only. Omit credential flags on update to keep the existing
+values. Changing provider requires both credentials. Readback verifies public fields. A saved DDNS record does not
+prove a provider accepted its credentials or published an address.
+
 ## WiFi
 
 ```bash
@@ -211,6 +284,7 @@ unifly wifi ap-groups get <ID|NAME>
 unifly wifi update <ID> --enabled false
 unifly wifi update <ID> --network <UUID> --frequencies 2.4,5
 unifly wifi update <ID> --broadcast-type standard --network native
+unifly wifi update <ID> --broadcast-type iot-optimized --dry-run
 unifly wifi update <ID> --security wpa3-personal --passphrase "..."
 unifly wifi update <ID> --name "Studio" --passphrase "..."
 unifly wifi update <ID> --channel-2g-locked-to-6 true --dtim-period-2g-locked-to-3 true
@@ -223,7 +297,7 @@ unifly wifi channels                            # Channels your country allows, 
 Changing to a personal security mode needs a new passphrase. Use the console
 for RADIUS and per-network key changes. Moving to IoT-optimized WiFi drops
 standard-only options such as band selection and steering. `wifi ap-groups`
-reads group membership via Session HTTP.
+manages group membership via Session HTTP.
 
 A `--from-file` payload spells security modes in PascalCase (`"Wpa2Personal"`), while the `--security` flag takes kebab-case (`wpa2-personal`, the default). `neighbors` and `channels` read the Session API, so they need Session HTTP even though SSID management does not. `neighbors` shows 25 results unless you pass `--all` or `--limit`.
 
@@ -441,13 +515,18 @@ IDs refer to different objects.
 
 ## DNS
 
-Use Session HTTP for content filtering. The controller supplies its own
-category names. These commands only read the configuration.
+Use Session HTTP for content filtering. The controller supplies its own category names. To block ads for a network, create a disabled rule with its Session network ID and the `ADVERTISEMENT` category. Inspect the targets before enabling it.
 
 ```bash
 unifly dns content-filtering list --all -o json
 unifly dns content-filtering categories
+unifly dns content-filtering create --name "Guest ads" --network <NETWORK_ID> --category ADVERTISEMENT
+unifly dns content-filtering get <ID> -o json
+unifly dns content-filtering update <ID> --enabled true
+unifly dns content-filtering delete <ID>
 ```
+
+For specific clients use `--client` with comma-separated MACs. Each supplied list replaces that whole list. To keep existing categories when adding ad blocking, include them alongside `ADVERTISEMENT`. Use `-F` for JSON or JSONC including `safe_search`, `allow_list`, `block_list` and `schedule`. Start with `unifly skill examples content-filter.json`. The CLI checks the saved fields after every write. A successful readback confirms the controller configuration. Test DNS resolution from a client on the selected network to check enforcement.
 
 ### DNS records
 
@@ -483,6 +562,28 @@ use `refs` to find source and destination IP or port filters in firewall
 policies. The scan includes negated matches and disabled policies. Check
 the exit status before reading an empty result. The scan does not cover
 other products or policy types.
+
+## Traffic rules and network objects
+
+Classic traffic rules and network objects are separate inventories. On Network 10.0.162, the classic API accepted app blocks and bandwidth limits. Network 11.0.99 still listed classic rules but returned HTTP 501 on creation. Use network objects on that version. The CLI never retries a write against a different collection.
+
+Use `dpi apps --all` to look up application IDs. These examples leave the new rules disabled.
+
+```bash
+unifly traffic-rules list --all
+unifly traffic-rules create --name "Lab block" --client 02:00:00:00:00:21 --action block --app 3
+unifly traffic-rules create --name "Lab limit" --client 02:00:00:00:00:21 --action allow --internet --download-kbps 10000 --upload-kbps 2000
+unifly traffic-rules groups create --name Tablets --client 02:00:00:00:00:21,02:00:00:00:00:22
+unifly traffic-rules groups list --all
+unifly traffic-rules objects create --name "Tablet policy" --group <GROUP_ID> --block-app 3 --download-kbps 10000
+unifly traffic-rules objects get <ID> -o json
+unifly traffic-rules objects update <ID> --enabled true
+unifly traffic-rules objects delete <ID>
+```
+
+All three groups support `list`, `get`, `create`, `update` and `delete`. Get, update and delete take the record ID. For network targets, supply Session IDs with `--network`. A group membership update replaces the entire list. Classic rules require both speed limits and an allow action. An object's `--block-app` selects the applications to block. On a new object the speed limit applies to all traffic for the selected clients or networks.
+
+Use `-F` instead of flags for a JSON or JSONC patch. Omit IDs and fields you want to keep. Nested settings merge, arrays replace the previous list. See `unifly skill examples traffic-rule.json` and `unifly skill examples network-object.json`. Network 10.0.162 uses a string array for object targets. For that controller use a file with `"target_type":"CLIENTS","targets":["02:00:00:00:00:21"]`. Network 11 accepts typed target objects as shown in the template.
 
 ## Events
 
@@ -678,14 +779,55 @@ unifly settings get dpi                         # One section
 unifly settings set dpi enabled true            # Patch one field
 unifly settings set usg --data '{"mss_clamp": "auto"}'  # Merge a JSON object
 unifly settings export                          # JSON dump of every section, secrets left out
-unifly settings export --with-secrets           # Include x_ credential fields
+unifly settings export --with-secrets           # Include credential fields
 ```
 
 After a write, `settings set` reads back the requested fields. A mismatch or a
 failed read exits nonzero. Some changes may already have applied, so check
 `settings get` before retrying. Hidden credentials cannot be verified.
 
-Site-level settings live in Session API setting sections. `set` performs a read-modify-write of the whole section. `x_`-prefixed secret fields show as `***` in table mode and are left out of JSON/YAML output and `export` unless you pass `--with-secrets`. `set` never erases a credential the update left out. Session-gated: needs an API key on UniFi OS or session credentials. Details on the [Site Settings page](@/guide/settings.md).
+Site-level settings live in Session API setting sections. `set` performs a read-modify-write of the whole section. Credential fields (`x_`, `utm_token` and `sdns_stamp`) show as `***` in table mode and are left out of JSON/YAML output and `export` unless you pass `--with-secrets`. `set` never erases a credential the update left out. Session-gated: needs an API key on UniFi OS or session credentials. Details on the [Site Settings page](@/guide/settings.md).
+
+### Security, mDNS and telemetry
+
+Each section below supports `get` and `set`. Read the current values with `-o json` before changing them. For a network ID, use the Session `_id` from `unifly api api/s/default/rest/networkconf` on the default site. Substitute your site's short name in the URL.
+
+```bash
+unifly settings dns-shield get -o json
+unifly settings dns-shield set --state manual --server cloudflare,google
+unifly settings ips set --mode ids --network "$LAN" --category emerging-dns,emerging-malware
+unifly settings ips set --honeypot "$LAN=192.168.1.3"
+unifly settings ips-suppression set --allow src:subnet:192.0.2.0/24
+unifly settings ips-suppression set -F suppressions.jsonc
+unifly settings geo set --enabled true --action block --direction ingress --countries AQ
+unifly settings mdns set --enabled-for some --network "$LAN,$IOT" --mode custom --service apple_airPlay
+unifly settings syslog set --enabled true --this-controller false --ip 192.0.2.5 --port 514
+unifly settings netflow set --enabled true --network "$LAN" --server 192.0.2.6 --port 2055 --flow-version 10
+```
+
+Each `set` accepts either flags or `-F` with a JSON or JSONC patch. Omitted fields keep their values. A supplied array **replaces the whole list**. To clear one, pass `[]` in a file. A readback mismatch exits 1, even when the controller saved other changes.
+
+- DNS Shield (`doh`) supports `off`, `auto`, `manual` and `custom`. Available resolvers and custom DNS support depend on the gateway. For custom mode, use a private file with `"state":"custom"`, `"server_names":[]` and a `custom_servers` array. Each entry needs `server_name`, an `sdns_stamp` starting with `sdns://`, and an `enabled` boolean. Default settings output hides DNS stamps and the IPS `utm_token` alongside `x_` credentials.
+- IPS `ids` detects threats and `ips` blocks them. Use `disabled` to stop inspection. Select networks and categories when first enabling inspection. A honeypot needs an unused address on its network outside the DHCP pool. Supplying honeypots enables them unless you add `--honeypot-enabled false`.
+- IPS exclusions take `src`, `dest` or `both`, then `ip`, `subnet` or `network`, then the address, CIDR or Session ID. Files use `whitelist` for exclusions and `alerts` for signature suppressions. This example suppresses one signature for one source only.
+
+```json
+{
+  "alerts": [
+    {
+      "id": 123,
+      "gid": 1,
+      "signature": "Example signature",
+      "type": "track",
+      "tracking": [{ "direction": "src", "mode": "ip", "value": "192.0.2.10" }]
+    }
+  ]
+}
+```
+
+- Country restrictions (`usg_geo`) use `ip_filtering` with `enabled`, `action`, `traffic_direction` and comma-separated `countries`. An allow list blocks traffic from unlisted countries in the selected direction.
+- mDNS uses `enabled_for`, `enabled_for_network_ids`, `mode` and `predefined_services` entries such as `{"code":"apple_airPlay"}`. Custom services take `name` and `address`. For a change to both services and network scope, unifly saves and checks services first. If the scope write fails, the saved services remain. Run `unifly settings mdns get` before retrying.
+- Syslog (`rsyslogd`) stores `port` as a string. NetFlow uses numeric `port` and `version`, a collector `server` and an array of `network_ids`. Version 10 selects IPFIX.
 
 ## Cloud (Site Manager)
 
@@ -759,7 +901,7 @@ Valid `config set` keys: `controller`, `site`, `auth_mode`, `api_key`, `api_key_
 
 Most create/update commands accept `-F <file.json>` to read the request body from a JSON file. Use it for anything the flags cannot express. Put every field in the file: a request flag next to `-F` exits 2, and so does a key the command does not know. VPN files are the exception, and send extra keys on to the controller.
 
-Accepted by: `networks`, `wifi`, `firewall policies`, `firewall zones`, `firewall groups`, `nat policies`, `nat port-forwards`, `acl`, `dns`, `traffic-lists`, `vpn site-to-site`, `vpn remote-access`, `vpn clients`, `vpn peers`, `vpn settings patch`, and `devices port-set` (JSONC for switch port config-as-code).
+Accepted by: `dns content-filtering`, `traffic-rules` and its groups and objects, typed `settings` commands, `devices radio set`, `devices port-profiles`, `wifi ap-groups`, `networks`, `wifi`, `firewall policies`, `firewall zones`, `firewall groups`, `nat policies`, `nat port-forwards`, `acl`, `dns`, `traffic-lists`, `vpn site-to-site`, `vpn remote-access`, `vpn clients`, `vpn peers`, `vpn settings patch`, and `devices port-set` (JSONC for switch port config-as-code).
 
 JSONC is accepted everywhere: comments and trailing commas are stripped before parsing.
 
@@ -929,6 +1071,7 @@ These ask first. In a script or a pipe there is no terminal to ask, so they exit
 - every `delete`, plus `devices remove`, `clients forget`, `admin revoke`, `hotspot purge`, `alarms archive-all`, and the `hotspot guests` writes
 - `devices restart`, `upgrade`, `provision`, and `port-cycle`, and `vpn connections restart`
 - `devices port-set` when it applies a file, resets a port, or makes a trunk that allows every VLAN
+- `wans update`, `devices radio set`, `devices port-profiles update`, and replacing `wifi ap-groups` membership
 - `system reboot` and `system poweroff`
 
 Everything else acts at once, even where it cuts a device or a client off: a plain `devices port-set` that changes a VLAN or turns PoE off, `clients block`, `kick`, and `remove-ip`, `networks update`, `wifi update`, `settings set`, every `reorder`, and any `api` request, `DELETE` included. Use `--dry-run` where the command has it.

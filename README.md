@@ -88,7 +88,7 @@ UniFi controllers expose multiple APIs with different capabilities. unifly unifi
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 🔮 **Triple-Path API Engine** | Integration API + Session API via a single API key on UniFi OS, plus Site Manager cloud fleet and connector support. Hybrid mode adds WebSocket for live event streaming                                            |
 | ⚡ **Real-Time TUI**          | 11-screen dashboard and network client: live traffic charts in real pixels (Kitty/Sixel/iTerm2), zoomable topology, 39 themes, plus device, client, network, firewall, and SSID management                          |
-| 🦋 **31 Top-Level Commands**  | Devices and switch port config-as-code, clients, networks, WiFi, firewall policies/zones/groups, ACLs, NAT, DNS, full VPN surface, DPI, RADIUS, site settings, topology, cloud fleet, raw API passthrough, `tui`... |
+| 🦋 **CLI Commands**           | Devices and switch port config-as-code, clients, networks, WiFi, firewall policies/zones/groups, ACLs, NAT, DNS, full VPN surface, DPI, RADIUS, site settings, topology, cloud fleet, raw API passthrough, `tui`... |
 | 📡 **Wi-Fi Observability**    | Neighboring APs, regulatory channels, per-client Wi-Fi experience scores, roam timelines                                                                                                                            |
 | 💎 **Flexible Output**        | Table, JSON, compact JSON, YAML, and plain text. Pipe-friendly for scripting                                                                                                                                        |
 | 🔒 **Secure Credentials**     | OS keyring storage for API keys and passwords by default. Explicit `api_key` / `password` in TOML config wins when set, useful for headless or shared machines.                                                     |
@@ -203,9 +203,12 @@ unifly firewall zones refs Hotspot
 unifly traffic-lists refs "Admin ports"
 unifly firewall policies update "$POLICY_ID" --report-flow true --dry-run
 unifly acl update "$RULE_ID" --destination-port 443 --dry-run -o json
+unifly networks update Guest --clear-dns --dry-run
+unifly wifi update "$SSID_ID" --broadcast-type iot-optimized --dry-run
 ```
 
 Review the changes before running the same command without `--dry-run`.
+Network and WiFi updates check the saved fields after writing. Passphrases stay hidden.
 A reference scan covers firewall policies only. Other features may still
 depend on the zone or list.
 
@@ -222,9 +225,9 @@ depend on the zone or list.
 | `completions`   |            | Generate shell completions                                                                                                                                                   |
 | `config`        |            | Manage CLI configuration                                                                                                                                                     |
 | `countries`     |            | List available country codes                                                                                                                                                 |
-| `devices`       | `dev`, `d` | Manage adopted and pending devices, plus switch ports, LAGs, MC-LAG domains, and switch stacks                                                                               |
+| `devices`       | `dev`, `d` | Manage adopted and pending devices, plus radios, port profiles, switch ports, LAGs, MC-LAG domains, and switch stacks                                                        |
 | `doctor`        |            | Check the active profile, site and available APIs                                                                                                                            |
-| `dns`           |            | Manage DNS policies (local records)                                                                                                                                          |
+| `dns`           |            | Manage DNS records and content filtering                                                                                                                                     |
 | `dpi`           |            | DPI reference data and control                                                                                                                                               |
 | `events`        |            | View and stream events                                                                                                                                                       |
 | `firewall`      | `fw`       | Manage firewall policies, zones, and groups (port / address / ipv6-address)                                                                                                  |
@@ -239,9 +242,10 @@ depend on the zone or list.
 | `system`        | `sys`      | System operations and info                                                                                                                                                   |
 | `topology`      | `topo`     | Show network topology tree                                                                                                                                                   |
 | `traffic-lists` |            | Manage traffic matching lists                                                                                                                                                |
+| `traffic-rules` |            | Manage app blocks, bandwidth limits, member groups and network objects                                                                                                       |
 | `vpn`           |            | View VPN inventory, session site-to-site, remote-access, and client records, OpenVPN helpers, VPN connections, WireGuard peers, magic site-to-site configs, and VPN settings |
-| `wans`          |            | View WAN interfaces                                                                                                                                                          |
-| `wifi`          | `w`        | Manage WiFi broadcasts (SSIDs)                                                                                                                                               |
+| `wans`          |            | Inspect WANs, update DNS and IPv6, and manage static routes and dynamic DNS                                                                                                  |
+| `wifi`          | `w`        | Manage WiFi broadcasts (SSIDs) and AP groups                                                                                                                                 |
 | `api`           |            | Raw API passthrough (GET/POST/PUT/PATCH/DELETE to any endpoint)                                                                                                              |
 | `tui`           |            | Launch the real-time terminal dashboard                                                                                                                                      |
 

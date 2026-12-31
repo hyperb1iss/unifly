@@ -7,25 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-31
+
 ### Added
 
+- Preview network and WiFi updates with `--dry-run`, including options that a change removes.
+- Manage content filters and ad blocking, classic traffic rules, network objects and member groups.
+- Inspect WAN runtime addresses and change DNS or IPv6 settings. Manage static routes and dynamic DNS under `wans`.
+- Configure DNS Shield, IPS, suppressions, honeypots, country restrictions, mDNS, Syslog and NetFlow with typed settings commands.
+- Edit AP group membership, tune individual radios and manage switch port profiles.
 - `nat port-forwards` lists and manages classic forwarding rules separately
   from v2 NAT policies.
 - `networks update` can change DHCP ranges, lease time, DNS servers, isolation,
   internet access and the firewall zone. `--clear-dns` restores automatic DNS.
 - `firewall policies update` accepts an action, name and description, including
   in previews. `wifi update` accepts a network, security mode, bands and broadcast type.
-- Read AP membership with `wifi ap-groups`, content filters and categories with
-  `dns content-filtering`, and threat alerts with `events threats`.
+- Read dedicated threat alerts with `events threats`.
 
 ### Changed
 
-- **Breaking for scripts.** `settings set` exits nonzero if requested fields differ
-  or readback fails. Verification skips `x_` credentials. Some changes may
+- Settings output also protects IPS tokens and DNS stamps by default.
+- **Breaking for scripts.** `settings set`, `networks update` and `wifi update` exit nonzero if requested fields differ
+  or readback fails. Verification skips credentials. Some changes may
   have applied.
 - **Breaking for Rust callers.** `UpdateNetworkRequest` and
   `UpdateWifiBroadcastRequest` have new optional fields. Use
   `..Default::default()` to leave unspecified fields alone.
+  A verified Integration WiFi update returns `CommandResult::WifiBroadcast` with the saved detail.
 
 ## [0.18.0] - 2026-12-23
 
@@ -1768,7 +1776,8 @@ same running notes. Each of those releases has its own notes on the
 - Config file permissions restricted to owner (0600) on Unix
 - Credential storage via OS keyring with plaintext fallback only when keyring is unavailable
 
-[Unreleased]: https://github.com/hyperb1iss/unifly/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/hyperb1iss/unifly/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/hyperb1iss/unifly/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/hyperb1iss/unifly/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/hyperb1iss/unifly/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/hyperb1iss/unifly/compare/v0.15.0...v0.16.0

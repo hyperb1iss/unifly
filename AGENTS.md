@@ -15,8 +15,7 @@ For end-user documentation see `README.md`. For contributor workflow see
 unifly is a Rust CLI and TUI for managing Ubiquiti UniFi network
 infrastructure. A single `unifly` binary ships three user-facing surfaces:
 
-- **CLI commands** (`unifly devices list`, etc.): 31 top-level commands
-  (30 without the `tui` feature). `unifly skill commands` prints the full
+- **CLI commands** (`unifly devices list`, etc.). `unifly skill commands` prints the full
   inventory, generated from Clap.
 - **TUI dashboard** (`unifly tui`): an 11-screen Ratatui interface for
   real-time monitoring and interactive management. Nine screens have a tab;
@@ -276,19 +275,18 @@ in `commands/mod.rs::route()` via an exhaustive match on `Command`.
 that needs one API calls its gate before doing anything, which gives a clean
 error when the auth mode is insufficient.
 
-- **Integration**: `acl`, `dns`, `hotspot`, `networks`, `traffic-lists`,
+- **Integration**: `acl`, `dns` (records), `hotspot`, `networks`, `traffic-lists`,
   `wifi` (SSID commands), `vpn servers / tunnels`, `firewall policies /
 zones / audit`, and the `devices` LAG, MC-LAG, and stack reads.
 - **Session**: `events list`, `nat`, `firewall groups`, group references
-  inside `firewall policies`, `devices ports / ports-export / port-set`, and
-  every other `vpn` subcommand.
+  inside `firewall policies`, `devices ports / ports-export / port-set`,
+  `traffic-rules`, `dns content-filtering`, `wifi ap-groups`, radio and profile
+  commands, WAN writes, routes, DDNS, `settings` and every other `vpn` subcommand.
 - **Live events**: `events watch` has its own check, because an API key
   gives Session HTTP but not the WebSocket.
 
 `firewall`, `vpn`, `devices`, `wifi`, and `events` gate per subcommand, not
-at the top level. The top-level `settings` command has no gate call, so
-insufficient auth surfaces as a raw session-client error. New commands
-should add the appropriate gate.
+at the top level. Add the appropriate gate for new commands.
 
 ### Output Formats
 
@@ -987,7 +985,7 @@ Check them by hand only when bumping the version outside `release.yml`.
   with connected clients (and `// last-seen <ts>: <mac>` markers in
   the export, for git-diff drift detection).
 - **`settings`** (top-level) reads and writes site-level Session API
-  settings. Subcommands: `list`, `get <KEY>`, `set <KEY>`, `export`.
+  settings. Typed controls share the same credential checks and readback as generic writes.
   It needs Session HTTP: `hybrid`, `session`, or an API key on UniFi OS.
 - **`vpn` spans both APIs.** `vpn servers / tunnels` are read-only views on
   the modern Integration API;

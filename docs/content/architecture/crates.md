@@ -42,7 +42,7 @@ The binary and everything that touches the user's machine. Three features select
 
 ### CLI (`unifly`)
 
-- **Command tree**: 31 top-level commands, derived with `clap`
+- **Command tree**: top-level commands derived with `clap`
 - **Output formats**: table, JSON, compact JSON, YAML, and plain text
 - **Shell completions**: Bash, Elvish, Fish, PowerShell, and Zsh via `clap_complete`
 - **Setup wizards**: `config init` and `config cloud-setup`, with `dialoguer`

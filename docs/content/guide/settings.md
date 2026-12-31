@@ -25,8 +25,49 @@ unifly settings get ips -o json
 ```
 
 {% <tip> %}
-Fields prefixed with `x_` hold credentials and internal secrets. The table from `settings get` shows them as `***`; `settings list`, JSON, and YAML leave them out. Add `--with-secrets` when you need the real values.
+The CLI treats `utm_token`, `sdns_stamp` and all fields prefixed with `x_` as credentials. The table from `settings get` shows them as `***`; `settings list`, JSON, and YAML leave them out. Add `--with-secrets` when you need the real values.
 {% </tip> %}
+
+## Security, mDNS and telemetry
+
+Each section below supports `get` and `set`. Read the current values with `-o json` before changing them. For a network ID, use the Session `_id` from `unifly api api/s/default/rest/networkconf` on the default site. Substitute your site's short name in the URL.
+
+```bash
+unifly settings dns-shield get -o json
+unifly settings dns-shield set --state manual --server cloudflare,google
+unifly settings ips set --mode ids --network "$LAN" --category emerging-dns,emerging-malware
+unifly settings ips set --honeypot "$LAN=192.168.1.3"
+unifly settings ips-suppression set --allow src:subnet:192.0.2.0/24
+unifly settings ips-suppression set -F suppressions.jsonc
+unifly settings geo set --enabled true --action block --direction ingress --countries AQ
+unifly settings mdns set --enabled-for some --network "$LAN,$IOT" --mode custom --service apple_airPlay
+unifly settings syslog set --enabled true --this-controller false --ip 192.0.2.5 --port 514
+unifly settings netflow set --enabled true --network "$LAN" --server 192.0.2.6 --port 2055 --flow-version 10
+```
+
+Each `set` accepts either flags or `-F` with a JSON or JSONC patch. Omitted fields keep their values. A supplied array **replaces the whole list**. To clear one, pass `[]` in a file. A readback mismatch exits 1, even when the controller saved other changes.
+
+- DNS Shield (`doh`) supports `off`, `auto`, `manual` and `custom`. Available resolvers and custom DNS support depend on the gateway. For custom mode, use a private file with `"state":"custom"`, `"server_names":[]` and a `custom_servers` array. Each entry needs `server_name`, an `sdns_stamp` starting with `sdns://`, and an `enabled` boolean. Default settings output hides DNS stamps and the IPS `utm_token` alongside `x_` credentials.
+- IPS `ids` detects threats and `ips` blocks them. Use `disabled` to stop inspection. Select networks and categories when first enabling inspection. A honeypot needs an unused address on its network outside the DHCP pool. Supplying honeypots enables them unless you add `--honeypot-enabled false`.
+- IPS exclusions take `src`, `dest` or `both`, then `ip`, `subnet` or `network`, then the address, CIDR or Session ID. Files use `whitelist` for exclusions and `alerts` for signature suppressions. This example suppresses one signature for one source only.
+
+```json
+{
+  "alerts": [
+    {
+      "id": 123,
+      "gid": 1,
+      "signature": "Example signature",
+      "type": "track",
+      "tracking": [{ "direction": "src", "mode": "ip", "value": "192.0.2.10" }]
+    }
+  ]
+}
+```
+
+- Country restrictions (`usg_geo`) use `ip_filtering` with `enabled`, `action`, `traffic_direction` and comma-separated `countries`. An allow list blocks traffic from unlisted countries in the selected direction.
+- mDNS uses `enabled_for`, `enabled_for_network_ids`, `mode` and `predefined_services` entries such as `{"code":"apple_airPlay"}`. Custom services take `name` and `address`. For a change to both services and network scope, unifly saves and checks services first. If the scope write fails, the saved services remain. Run `unifly settings mdns get` before retrying.
+- Syslog (`rsyslogd`) stores `port` as a string. NetFlow uses numeric `port` and `version`, a collector `server` and an array of `network_ids`. Version 10 selects IPFIX.
 
 ## Writing a Field
 
@@ -51,7 +92,7 @@ Settings sections control site-wide behavior such as IPS modes, management acces
 
 ## Exporting Everything
 
-`settings export` dumps every section as JSON, regardless of the `--output` flag. Credential fields (`x_`-prefixed, at any depth) are left out by default, and a note on stderr says how many were removed. The filter goes by that prefix, so read an export through once before you commit it anywhere shared: a sensitive value in a field without the prefix stays in.
+`settings export` dumps every section as JSON, regardless of the `--output` flag. The default export strips those credentials at every depth and reports how many it removed. Inspect the remaining fields before sharing an export.
 
 ```bash
 # Snapshot for change tracking
