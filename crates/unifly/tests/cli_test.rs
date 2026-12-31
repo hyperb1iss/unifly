@@ -37,6 +37,9 @@ mod site_creation;
 #[path = "cli/wifi_native.rs"]
 mod wifi_native;
 
+#[path = "cli/ap_groups.rs"]
+mod ap_groups;
+
 #[path = "cli/firewall_identifiers.rs"]
 mod firewall_identifiers;
 

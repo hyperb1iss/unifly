@@ -1,3 +1,7 @@
+#[path = "wifi/ap_groups.rs"]
+pub mod ap_groups;
+use ap_groups::WifiApGroupsArgs;
+
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
@@ -21,6 +25,9 @@ pub enum WifiCommand {
         /// WiFi broadcast ID (UUID) or name
         id: String,
     },
+
+    /// Inspect which access points belong to each broadcast group
+    ApGroups(WifiApGroupsArgs),
 
     /// List neighboring / rogue APs detected by your access points
     #[command(alias = "rogueap")]
@@ -106,8 +113,24 @@ pub enum WifiCommand {
         dtim_period2g_locked_to3: Option<bool>,
 
         /// Read the changes from a JSON or JSONC file
-        #[arg(long, short = 'F', conflicts_with_all = ["name", "passphrase", "enabled"])]
+        #[arg(long, short = 'F', conflicts_with_all = ["name", "passphrase", "enabled", "network", "security", "frequencies", "broadcast_type"])]
         from_file: Option<PathBuf>,
+
+        /// Network UUID or 'native'
+        #[arg(long)]
+        network: Option<String>,
+
+        /// Change security mode (personal modes need a new passphrase)
+        #[arg(long, value_enum)]
+        security: Option<WifiSecurity>,
+
+        /// Broadcasting bands in GHz for standard WiFi (2.4, 5, 6)
+        #[arg(long, value_delimiter = ',')]
+        frequencies: Option<Vec<f32>>,
+
+        /// Change between standard and IoT-optimized WiFi
+        #[arg(long, value_enum)]
+        broadcast_type: Option<WifiBroadcastType>,
 
         /// Update SSID name
         #[arg(long)]

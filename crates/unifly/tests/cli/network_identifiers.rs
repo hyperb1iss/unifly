@@ -244,3 +244,125 @@ async fn switch_network_creation_sends_its_owner_and_valid_dhcp_configuration() 
     );
     server.verify().await;
 }
+
+#[tokio::test]
+async fn network_update_flags_edit_only_requested_server_and_policy_fields() {
+    let server = mock_api_key_controller().await;
+    let mut gateway = network(NETWORK_ID);
+    gateway["management"] = json!("GATEWAY");
+    gateway["ipv4Configuration"] = json!({
+        "hostIpAddress": "10.0.50.1", "prefixLength": 24, "autoScaleEnabled": false,
+        "dhcpConfiguration": {
+            "mode": "SERVER", "leaseTimeSeconds": 3600, "pingConflictDetectionEnabled": true,
+            "ipAddressRange": {"start": "10.0.50.10", "stop": "10.0.50.80"},
+            "dnsServerIpAddressesOverride": ["192.0.2.1"]
+        }
+    });
+    inventory(&server, vec![gateway.clone()]).await;
+    Mock::given(method("PUT"))
+        .and(path(format!(
+            "/proxy/network/integration/v1/sites/{MOCK_SITE_ID}/networks/{NETWORK_ID}"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&gateway))
+        .expect(3)
+        .mount(&server)
+        .await;
+
+    let zone = "00000000-0000-0000-0000-000000000044";
+    for flags in [
+        &[
+            "--dhcp",
+            "true",
+            "--dhcp-start",
+            "10.0.50.20",
+            "--dhcp-stop",
+            "10.0.50.90",
+            "--dhcp-lease",
+            "7200",
+            "--dns",
+            "192.0.2.2",
+            "--dns",
+            "192.0.2.3",
+            "--isolated",
+            "true",
+            "--internet",
+            "false",
+            "--zone",
+            zone,
+        ][..],
+        &["--clear-dns"],
+        &["--dhcp", "false"],
+    ] {
+        mock_cmd(&server)
+            .args(["networks", "update", "Guest"])
+            .args(flags)
+            .assert()
+            .success();
+    }
+    let writes: Vec<Value> = server
+        .received_requests()
+        .await
+        .expect("requests")
+        .iter()
+        .filter(|r| r.method == "PUT")
+        .map(|r| r.body_json().expect("JSON"))
+        .collect();
+    let [edit, clear, off] = writes.as_slice() else {
+        panic!("expected three PUTs")
+    };
+    assert_eq!(edit["isolationEnabled"], true);
+    assert_eq!(edit["internetAccessEnabled"], false);
+    assert_eq!(edit["zoneId"], zone);
+    assert_eq!(
+        edit["ipv4Configuration"]["dhcpConfiguration"],
+        json!({
+            "mode": "SERVER", "leaseTimeSeconds": 7200, "pingConflictDetectionEnabled": true,
+            "ipAddressRange": {"start": "10.0.50.20", "stop": "10.0.50.90"},
+            "dnsServerIpAddressesOverride": ["192.0.2.2", "192.0.2.3"]
+        })
+    );
+    let mut auto = gateway["ipv4Configuration"].clone();
+    auto["dhcpConfiguration"]
+        .as_object_mut()
+        .expect("server")
+        .remove("dnsServerIpAddressesOverride");
+    assert_eq!(clear["ipv4Configuration"], auto);
+    assert_eq!(
+        off["ipv4Configuration"].get("dhcpConfiguration"),
+        Some(&Value::Null)
+    );
+}
+
+#[tokio::test]
+async fn network_update_rejects_conflicts_and_inapplicable_settings_without_writing() {
+    let server = mock_api_key_controller().await;
+    let mut guest = network(NETWORK_ID);
+    guest["management"] = json!("SWITCH");
+    guest["ipv4Configuration"] = json!({"hostIpAddress": "10.0.50.1", "prefixLength": 24});
+    inventory(&server, vec![guest]).await;
+    for flags in [
+        &["--dns", "192.0.2.1", "--clear-dns"][..],
+        &["--clear-dns", "-F", "network.json"],
+        &["--dhcp-lease", "600", "-F", "network.json"],
+    ] {
+        mock_cmd(&server)
+            .args(["networks", "update", "Guest"])
+            .args(flags)
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("cannot be used with"));
+    }
+    for (flag, value, hint) in [
+        ("--dhcp-lease", "3600", "editing DHCP server settings"),
+        ("--zone", NETWORK_ID, "zone"),
+        ("--internet", "true", "internet access"),
+    ] {
+        mock_cmd(&server)
+            .args(["networks", "update", "Guest", flag, value])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(hint));
+    }
+    let requests = server.received_requests().await.expect("requests");
+    assert!(requests.iter().all(|r| r.method == "GET"));
+}

@@ -95,15 +95,16 @@ fn parse_dns(servers: &[String]) -> Result<Vec<IpAddr>, CoreError> {
 fn apply_dhcp(
     network: &mut Network,
     enable: Option<bool>,
+    lease: Option<u32>,
     update: Option<&DhcpUpdate>,
 ) -> Result<(), CoreError> {
-    if enable.is_none() && update.is_none() {
+    if enable.is_none() && update.is_none() && lease.is_none() {
         return Ok(());
     }
     let serving = network.dhcp.as_ref().is_some_and(|dhcp| dhcp.enabled);
     let enabled = enable.unwrap_or(serving);
     if !enabled {
-        if update.is_some() {
+        if update.is_some() || lease.is_some() {
             return Err(invalid(
                 "editing DHCP server settings requires an enabled server; set dhcp_enabled to true",
             ));
@@ -132,6 +133,10 @@ fn apply_dhcp(
     });
     // A server replaces a relay.
     dhcp.relay_servers.clear();
+    if let Some(lease) = lease {
+        UpdateNetworkRequest::validate_lease(lease)?;
+        dhcp.lease_time_secs = Some(u64::from(lease));
+    }
     if let Some(update) = update {
         if let Some(start) = update.range_start.as_deref() {
             dhcp.range_start = Some(parse_address("start", start)?);
@@ -255,7 +260,12 @@ impl Simulation {
                 range_stop: request.dhcp_range_stop,
                 dns_servers: request.dns_servers,
             };
-            apply_dhcp(&mut network, Some(true), Some(&update))?;
+            apply_dhcp(
+                &mut network,
+                Some(true),
+                request.dhcp_lease_time,
+                Some(&update),
+            )?;
         }
 
         self.fleet.networks.push(network.clone());
@@ -291,6 +301,9 @@ impl Simulation {
                 return Err(named("isolation"));
             }
             Some(NetworkManagement::Unmanaged | NetworkManagement::Switch) => {
+                if update.firewall_zone_id.is_some() {
+                    return Err(named("firewall zone"));
+                }
                 if update.internet_access_enabled.is_some() {
                     return Err(named("internet access"));
                 }
@@ -311,6 +324,9 @@ impl Simulation {
         }
         if let Some(enabled) = update.enabled {
             network.enabled = enabled;
+        }
+        if let Some(zone) = update.firewall_zone_id {
+            network.firewall_zone_id = Some(EntityId::Uuid(zone));
         }
         if let Some(isolation) = update.isolation_enabled {
             network.isolation_enabled = isolation;
@@ -359,7 +375,12 @@ impl Simulation {
             network.gateway_ip = Some(host);
             network.subnet = Some(subnet);
         }
-        apply_dhcp(&mut network, update.dhcp_enabled, update.dhcp.as_ref())?;
+        apply_dhcp(
+            &mut network,
+            update.dhcp_enabled,
+            update.dhcp_lease_time,
+            update.dhcp.as_ref(),
+        )?;
 
         let message = format!("Network \"{}\" was updated", network.name);
         *stored = network;

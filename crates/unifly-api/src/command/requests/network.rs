@@ -34,7 +34,7 @@ pub struct CreateNetworkRequest {
     pub internet_access_enabled: bool,
 }
 
-/// Optional DHCP overrides for network updates (from JSON files).
+/// Optional DHCP range and DNS overrides for network updates.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DhcpUpdate {
@@ -59,6 +59,10 @@ pub struct UpdateNetworkRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dhcp_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub dhcp_lease_time: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub firewall_zone_id: Option<uuid::Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub isolation_enabled: Option<bool>,
@@ -73,6 +77,17 @@ pub struct UpdateNetworkRequest {
     pub ipv6_wan_id: Option<uuid::Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dhcp: Option<DhcpUpdate>,
+}
+
+impl UpdateNetworkRequest {
+    pub(crate) fn validate_lease(lease: u32) -> Result<(), crate::CoreError> {
+        if lease > 31_536_000 {
+            return Err(crate::CoreError::ValidationFailed {
+                message: "DHCP lease time must be at most 31536000 seconds".into(),
+            });
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,9 +135,19 @@ fn default_enabled() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateWifiBroadcastRequest {
+    #[serde(skip_serializing_if = "Option::is_none", alias = "network")]
+    pub network_id: Option<EntityId>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        alias = "broadcastingFrequenciesGHz",
+        alias = "frequencies"
+    )]
+    pub frequencies_ghz: Option<Vec<f32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broadcast_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1,6 +1,7 @@
 mod create;
 #[cfg(test)]
 mod dhcp_tests;
+mod wifi;
 pub(in super::super) use create::build_create_network_payload;
 
 use std::collections::HashMap;
@@ -58,8 +59,9 @@ pub(in super::super) fn apply_ipv4_update(
     dhcp_serving: bool,
     update: &UpdateNetworkRequest,
 ) -> Result<(), CoreError> {
+    let editing_server = update.dhcp.is_some() || update.dhcp_lease_time.is_some();
     if !matches!(management, "GATEWAY" | "SWITCH")
-        && (update.subnet.is_some() || update.dhcp_enabled == Some(true) || update.dhcp.is_some())
+        && (update.subnet.is_some() || update.dhcp_enabled == Some(true) || editing_server)
     {
         return Err(CoreError::ValidationFailed {
             message: "IPv4 and DHCP server settings require a gateway- or switch-managed network"
@@ -73,11 +75,7 @@ pub(in super::super) fn apply_ipv4_update(
         ipv4.insert("prefixLength".into(), Value::from(prefix_len));
     }
 
-    if let Some(dhcp) = update.dhcp.as_ref()
-        && (dhcp.range_start.is_some() || dhcp.range_stop.is_some() || dhcp.dns_servers.is_some())
-        && (update.dhcp_enabled == Some(false)
-            || (!dhcp_serving && update.dhcp_enabled != Some(true)))
-    {
+    if editing_server && !update.dhcp_enabled.unwrap_or(dhcp_serving) {
         return Err(CoreError::ValidationFailed {
             message:
                 "editing DHCP server settings requires an enabled server; set dhcp_enabled to true"
@@ -85,30 +83,9 @@ pub(in super::super) fn apply_ipv4_update(
         });
     }
 
-    if let Some(servers) = update
-        .dhcp
-        .as_ref()
-        .and_then(|dhcp| dhcp.dns_servers.as_deref())
-    {
-        validate_dns_servers(servers)?;
-    }
-
     if let Some(dhcp) = update.dhcp.as_ref()
         && (dhcp.range_start.is_some() || dhcp.range_stop.is_some())
     {
-        if dhcp_serving
-            && extra
-                .get("ipv4Configuration")
-                .and_then(|ipv4| ipv4.get("dhcpConfiguration"))
-                .and_then(|dhcp| dhcp.get("mode"))
-                .and_then(Value::as_str)
-                != Some("SERVER")
-        {
-            return Err(CoreError::ValidationFailed {
-                message: "this network does not describe its DHCP server in dhcpConfiguration"
-                    .into(),
-            });
-        }
         apply_dhcp_range(extra, dhcp)?;
     }
 
@@ -150,12 +127,28 @@ pub(in super::super) fn apply_ipv4_update(
         }
     }
 
-    if let Some(servers) = update
-        .dhcp
-        .as_ref()
-        .and_then(|dhcp| dhcp.dns_servers.as_deref())
-    {
-        apply_dns_servers(extra, servers);
+    if editing_server {
+        let server = extra
+            .get_mut("ipv4Configuration")
+            .and_then(|ipv4| ipv4.get_mut("dhcpConfiguration"))
+            .and_then(Value::as_object_mut)
+            .filter(|dhcp| dhcp.get("mode").and_then(Value::as_str) == Some("SERVER"))
+            .ok_or_else(|| CoreError::ValidationFailed {
+                message: "this network does not describe its DHCP server in dhcpConfiguration"
+                    .into(),
+            })?;
+        if let Some(lease) = update.dhcp_lease_time {
+            UpdateNetworkRequest::validate_lease(lease)?;
+            server.insert("leaseTimeSeconds".into(), Value::from(lease));
+        }
+        if let Some(servers) = update
+            .dhcp
+            .as_ref()
+            .and_then(|dhcp| dhcp.dns_servers.as_deref())
+        {
+            validate_dns_servers(servers)?;
+            apply_dns_servers(server, servers);
+        }
     }
 
     Ok(())
@@ -164,14 +157,7 @@ pub(in super::super) fn apply_ipv4_update(
 /// Set the DNS servers the DHCP server hands out. The API takes one to
 /// four, or no key at all for the servers it picks itself: an empty list
 /// is not a way to say so.
-fn apply_dns_servers(extra: &mut HashMap<String, Value>, servers: &[String]) {
-    let Some(dhcp) = extra
-        .get_mut("ipv4Configuration")
-        .and_then(|ipv4| ipv4.get_mut("dhcpConfiguration"))
-        .and_then(Value::as_object_mut)
-    else {
-        return;
-    };
+fn apply_dns_servers(dhcp: &mut Map<String, Value>, servers: &[String]) {
     if servers.is_empty() {
         dhcp.remove("dnsServerIpAddressesOverride");
     } else {
@@ -316,8 +302,14 @@ fn ensure_wifi_payload_defaults(
     if broadcast_type == "STANDARD" {
         body.entry("broadcastingFrequenciesGHz")
             .or_insert_with(|| serde_json::Value::Array(wifi_frequency_values(&[2.4, 5.0])));
-        body.entry("bandSteeringEnabled")
-            .or_insert(serde_json::Value::Bool(false));
+        // A single-band broadcast rejects even an explicit false here.
+        if body["broadcastingFrequenciesGHz"]
+            .as_array()
+            .is_some_and(|bands| bands.len() > 1)
+        {
+            body.entry("bandSteeringEnabled")
+                .or_insert(Value::Bool(false));
+        }
         body.entry("arpProxyEnabled")
             .or_insert(serde_json::Value::Bool(false));
         body.entry("bssTransitionEnabled")
@@ -342,42 +334,25 @@ pub(in super::super) fn build_create_wifi_broadcast_payload(
     if let Some(passphrase) = req.passphrase.clone() {
         security_configuration.insert("passphrase".into(), serde_json::Value::String(passphrase));
     }
-    // WPA3 modes require a saeConfiguration object.
-    if matches!(
-        req.security_mode,
-        WifiSecurityMode::Wpa3Personal | WifiSecurityMode::Wpa2Wpa3Personal
-    ) {
-        security_configuration
-            .entry("saeConfiguration")
-            .or_insert_with(|| {
-                serde_json::json!({
-                    "anticloggingThresholdSeconds": 5,
-                    "syncTimeSeconds": 5
-                })
-            });
+    if broadcast_type == "IOT_OPTIMIZED" && req.fast_roaming == Some(true) {
+        return Err(CoreError::ValidationFailed {
+            message: "IoT WiFi does not support fast roaming".into(),
+        });
     }
-    // WPA modes accept fastRoamingEnabled inside securityConfiguration,
-    // but IoT_OPTIMIZED forbids it — only include when explicitly set.
-    if let Some(fast_roaming) = req.fast_roaming
-        && !matches!(req.security_mode, WifiSecurityMode::Open)
+    if let Some(fast) = req.fast_roaming
+        && broadcast_type == "STANDARD"
+        && req.security_mode != WifiSecurityMode::Open
     {
-        security_configuration
-            .entry("fastRoamingEnabled")
-            .or_insert(serde_json::Value::Bool(fast_roaming));
+        security_configuration.insert("fastRoamingEnabled".into(), Value::Bool(fast));
     }
+    wifi::security_defaults(&mut security_configuration, broadcast_type == "STANDARD");
     body.insert(
         "securityConfiguration".into(),
         serde_json::Value::Object(security_configuration),
     );
 
     if let Some(network_id) = &req.network_id {
-        let network = if network_id.as_legacy() == Some("native") {
-            serde_json::json!({ "type": "NATIVE" })
-        } else {
-            let id = crate::controller::support::require_uuid(network_id)?;
-            serde_json::json!({ "type": "SPECIFIC", "networkId": id })
-        };
-        body.insert("network".into(), network);
+        body.insert("network".into(), wifi::binding(network_id)?);
     }
     body.insert("hideName".into(), serde_json::Value::Bool(req.hide_ssid));
     if req.band_steering {
@@ -424,7 +399,7 @@ pub(in super::super) fn wifi_uses_preshared_keys(
 pub(in super::super) fn build_update_wifi_broadcast_payload(
     existing: &crate::integration_types::WifiBroadcastDetailsResponse,
     update: &crate::command::UpdateWifiBroadcastRequest,
-) -> crate::integration_types::WifiBroadcastCreateUpdate {
+) -> Result<crate::integration_types::WifiBroadcastCreateUpdate, CoreError> {
     let mut body: serde_json::Map<String, serde_json::Value> =
         existing.extra.clone().into_iter().collect();
 
@@ -434,7 +409,9 @@ pub(in super::super) fn build_update_wifi_broadcast_payload(
     body.remove("fastRoaming");
     body.remove("frequencies");
 
-    if let Some(network) = existing.network.clone() {
+    if let Some(id) = &update.network_id {
+        body.insert("network".into(), wifi::binding(id)?);
+    } else if let Some(network) = existing.network.clone() {
         body.insert("network".into(), network);
     }
     if let Some(filter) = existing.broadcasting_device_filter.clone() {
@@ -444,27 +421,27 @@ pub(in super::super) fn build_update_wifi_broadcast_payload(
         body.insert("hideName".into(), serde_json::Value::Bool(hidden));
     }
 
-    let mut security_cfg = existing
-        .security_configuration
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
-    if let Some(mode) = update.security_mode {
-        security_cfg.insert(
-            "type".into(),
-            serde_json::Value::String(wifi_security_mode_name(mode).into()),
-        );
+    let target = update
+        .broadcast_type
+        .as_deref()
+        .unwrap_or(&existing.broadcast_type);
+    wifi::update_radio(&mut body, existing, update, target)?;
+    let security = wifi::update_security(existing, update, target)?;
+    // UniFi returns an explicit false for MLO on eligible broadcasts, but
+    // rejects even false when a band or security change makes it inapplicable.
+    if (update.security_mode.is_some() || update.frequencies_ghz.is_some())
+        && (security["type"] != "WPA3_PERSONAL" && security["type"] != "WPA3_ENTERPRISE"
+            || body
+                .get("broadcastingFrequenciesGHz")
+                .and_then(Value::as_array)
+                .is_some_and(|bands| bands.len() < 2))
+    {
+        body.remove("mloEnabled");
     }
-    if let Some(passphrase) = update.passphrase.clone() {
-        security_cfg.insert("passphrase".into(), serde_json::Value::String(passphrase));
-    }
-    body.insert(
-        "securityConfiguration".into(),
-        serde_json::Value::Object(security_cfg),
-    );
-    ensure_wifi_payload_defaults(&mut body, &existing.broadcast_type);
+    body.insert("securityConfiguration".into(), security);
+    ensure_wifi_payload_defaults(&mut body, target);
 
-    crate::integration_types::WifiBroadcastCreateUpdate {
+    Ok(crate::integration_types::WifiBroadcastCreateUpdate {
         channel2g_locked_to6: update
             .channel2g_locked_to6
             .or(existing.channel2g_locked_to6)
@@ -478,10 +455,10 @@ pub(in super::super) fn build_update_wifi_broadcast_payload(
             .clone()
             .or_else(|| update.ssid.clone())
             .unwrap_or_else(|| existing.name.clone()),
-        broadcast_type: existing.broadcast_type.clone(),
+        broadcast_type: target.to_owned(),
         enabled: update.enabled.unwrap_or(existing.enabled),
         body,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -776,6 +753,16 @@ mod tests {
     }
 
     #[test]
+    fn iot_creation_rejects_fast_roaming() {
+        let request = serde_json::from_value(json!({
+            "name": "Sensors", "security_mode": "Wpa2Personal",
+            "broadcast_type": "IOT_OPTIMIZED", "fast_roaming": true
+        }))
+        .expect("create request");
+        assert!(build_create_wifi_broadcast_payload(&request).is_err());
+    }
+
+    #[test]
     fn open_wifi_creation_omits_inapplicable_mlo_setting() {
         let request = serde_json::from_value(json!({
             "name": "Guest", "security_mode": "Open"
@@ -823,7 +810,8 @@ mod tests {
                     dtim_period2g_locked_to3: requested,
                     ..Default::default()
                 };
-                let payload = super::build_update_wifi_broadcast_payload(&existing, &update);
+                let payload = super::build_update_wifi_broadcast_payload(&existing, &update)
+                    .expect("valid WiFi update");
                 let expected = requested.or(reported).unwrap_or(false);
                 assert_eq!(payload.channel2g_locked_to6, expected);
                 assert_eq!(payload.dtim_period2g_locked_to3, expected);
@@ -845,7 +833,8 @@ mod tests {
             name: Some("After".into()),
             ..Default::default()
         };
-        let payload = super::build_update_wifi_broadcast_payload(&existing, &update);
+        let payload = super::build_update_wifi_broadcast_payload(&existing, &update)
+            .expect("valid WiFi update");
         let body = serde_json::to_value(payload).expect("wire payload");
         assert_eq!(body["name"], "After");
         assert_eq!(body["channel2gLockedTo6"], true);

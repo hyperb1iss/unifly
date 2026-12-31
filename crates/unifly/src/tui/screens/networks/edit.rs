@@ -550,6 +550,8 @@ impl NetworkForm {
                 .transpose()?,
             subnet: text(Field::Gateway),
             dhcp_enabled: flag(Field::Dhcp),
+            dhcp_lease_time: None,
+            firewall_zone_id: None,
             enabled: flag(Field::Enabled),
             isolation_enabled: flag(Field::Isolation),
             internet_access_enabled: flag(Field::Internet),

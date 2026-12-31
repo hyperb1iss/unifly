@@ -44,6 +44,9 @@ pub(super) async fn route(
                             .into(),
                 });
             }
+            if let Some(zone) = update.firewall_zone_id {
+                extra.insert("zoneId".into(), serde_json::json!(zone));
+            }
             if let Some(v) = update.isolation_enabled {
                 extra.insert("isolationEnabled".into(), serde_json::Value::Bool(v));
             }
@@ -122,7 +125,7 @@ pub(super) async fn route(
                     ),
                 });
             }
-            let payload = build_update_wifi_broadcast_payload(&existing, &update);
+            let payload = build_update_wifi_broadcast_payload(&existing, &update)?;
             ic.update_wifi_broadcast(&sid, &uuid, &payload).await?;
             Ok(crate::command::CommandResult::Ok)
         }
@@ -249,6 +252,7 @@ fn reject_settings_the_network_cannot_take(
     update: &crate::command::UpdateNetworkRequest,
 ) -> Result<(), CoreError> {
     let gateway_only = [
+        ("firewall zone", update.firewall_zone_id.is_some()),
         ("internet access", update.internet_access_enabled.is_some()),
         ("mDNS forwarding", update.mdns_forwarding_enabled.is_some()),
         ("IPv6", update.ipv6_enabled.is_some()),
