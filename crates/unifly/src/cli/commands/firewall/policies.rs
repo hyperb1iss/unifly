@@ -205,6 +205,9 @@ pub(super) async fn handle(
         FirewallPoliciesCommand::Update {
             dry_run,
             id,
+            name,
+            action,
+            description,
             allow_return_traffic,
             report_flow_enabled,
             from_file,
@@ -222,29 +225,38 @@ pub(super) async fn handle(
             ip_version,
             protocol,
         } => {
-            handle_update(
-                controller,
-                global,
-                dry_run,
-                id,
-                allow_return_traffic,
-                report_flow_enabled,
-                from_file,
-                src_network,
-                src_ip,
-                src_port,
-                dst_network,
-                dst_ip,
-                dst_port,
-                src_port_group,
-                dst_port_group,
-                src_address_group,
-                dst_address_group,
-                states,
-                ip_version,
-                protocol,
-            )
-            .await
+            let mut input = if let Some(path) = from_file {
+                let mut input: UpdatePolicyInput =
+                    serde_json::from_value(util::read_json_file(&path)?)?;
+                input.filters.resolve_inline_filters()?;
+                input
+            } else {
+                UpdatePolicyInput {
+                    name,
+                    action: action.as_ref().map(map_fw_action),
+                    description,
+                    allow_return_traffic,
+                    report_flow_enabled,
+                    filters: PolicyFilterInput::from_cli(
+                        src_network,
+                        src_ip,
+                        src_port,
+                        dst_network,
+                        dst_ip,
+                        dst_port,
+                        src_port_group,
+                        dst_port_group,
+                        src_address_group,
+                        dst_address_group,
+                    )?,
+                    connection_states: states,
+                    ip_version,
+                    protocol,
+                    ..UpdatePolicyInput::default()
+                }
+            };
+            resolve_policy_refs(controller, &mut input.filters).await?;
+            handle_update(controller, global, dry_run, id, input.into_request()).await
         }
 
         FirewallPoliciesCommand::Patch {
@@ -611,60 +623,13 @@ async fn resolve_policy_refs(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn handle_update(
     controller: &Controller,
     global: &GlobalOpts,
     dry_run: bool,
     id: String,
-    allow_return_traffic: Option<bool>,
-    report_flow_enabled: Option<bool>,
-    from_file: Option<std::path::PathBuf>,
-    src_network: Option<Vec<String>>,
-    src_ip: Option<Vec<String>>,
-    src_port: Option<Vec<String>>,
-    dst_network: Option<Vec<String>>,
-    dst_ip: Option<Vec<String>>,
-    dst_port: Option<Vec<String>>,
-    src_port_group: Option<String>,
-    dst_port_group: Option<String>,
-    src_address_group: Option<String>,
-    dst_address_group: Option<String>,
-    states: Option<Vec<String>>,
-    ip_version: Option<String>,
-    protocol: Option<String>,
+    update: unifly_api::UpdateFirewallPolicyRequest,
 ) -> Result<(), CliError> {
-    let update = if let Some(path) = from_file.as_ref() {
-        let mut input: UpdatePolicyInput = serde_json::from_value(util::read_json_file(path)?)?;
-        input.filters.resolve_inline_filters()?;
-        resolve_policy_refs(controller, &mut input.filters).await?;
-        input.into_request()
-    } else {
-        let mut filters = PolicyFilterInput::from_cli(
-            src_network,
-            src_ip,
-            src_port,
-            dst_network,
-            dst_ip,
-            dst_port,
-            src_port_group,
-            dst_port_group,
-            src_address_group,
-            dst_address_group,
-        )?;
-        resolve_policy_refs(controller, &mut filters).await?;
-        UpdatePolicyInput {
-            allow_return_traffic,
-            report_flow_enabled,
-            filters,
-            connection_states: states,
-            ip_version,
-            protocol,
-            ..UpdatePolicyInput::default()
-        }
-        .into_request()
-    };
-
     if update.name.is_none()
         && update.action.is_none()
         && update.allow_return_traffic.is_none()

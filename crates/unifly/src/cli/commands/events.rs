@@ -6,7 +6,9 @@ use tabled::Tabled;
 use unifly_api::model::EventCategory;
 use unifly_api::{Controller, Event, EventHistoryQuery};
 
-use crate::cli::args::{EventType, EventsArgs, EventsCommand, GlobalOpts, OutputFormat};
+use crate::cli::args::{
+    EventHistoryArgs, EventType, EventsArgs, EventsCommand, GlobalOpts, OutputFormat,
+};
 use crate::cli::error::CliError;
 use crate::cli::output;
 
@@ -43,38 +45,39 @@ pub async fn handle(
     args: EventsArgs,
     global: &GlobalOpts,
 ) -> Result<(), CliError> {
-    let p = output::Painter::new(global);
-
-    match args.command {
-        EventsCommand::List {
-            limit,
-            all,
-            within,
-            include_firewall,
-        } => {
+    let events = match args.command {
+        EventsCommand::List(bounds) => {
             util::ensure_session_access(controller, "events list").await?;
-            let events = controller
-                .list_events(EventHistoryQuery {
-                    within_hours: within,
-                    limit: if all { u32::MAX } else { limit },
-                    include_firewall,
-                    until: None,
-                })
-                .await?;
-            let out = output::render_list(
-                &global.output,
-                &events,
-                |e| event_row(e, &p),
-                |e| e.id.as_ref().map(ToString::to_string).unwrap_or_default(),
-            );
-            output::print_output(&out, global.quiet)?;
-            Ok(())
+            controller.list_events(history_query(&bounds)).await?
         }
-
+        EventsCommand::Threats(bounds) => {
+            util::ensure_session_access(controller, "events threats").await?;
+            controller
+                .list_threat_alerts(history_query(&bounds))
+                .await?
+        }
         EventsCommand::Watch { types } => {
             ensure_live_event_access(controller, "events watch").await?;
-            watch_events(controller, &global.output, types.as_deref()).await
+            return watch_events(controller, &global.output, types.as_deref()).await;
         }
+    };
+    let p = output::Painter::new(global);
+    let out = output::render_list(
+        &global.output,
+        &events,
+        |e| event_row(e, &p),
+        |e| e.id.as_ref().map(ToString::to_string).unwrap_or_default(),
+    );
+    output::print_output(&out, global.quiet)?;
+    Ok(())
+}
+
+fn history_query(args: &EventHistoryArgs) -> EventHistoryQuery {
+    EventHistoryQuery {
+        within_hours: args.within,
+        limit: if args.all { u32::MAX } else { args.limit },
+        include_firewall: args.include_firewall,
+        until: None,
     }
 }
 

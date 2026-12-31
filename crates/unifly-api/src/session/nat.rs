@@ -57,3 +57,58 @@ impl SessionClient {
         self.raw_delete(&path).await
     }
 }
+
+/// A classic forwarding rule. Keep controller-specific restrictions in the
+/// structured output too, including address groups and WAN selectors.
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+pub struct PortForward {
+    #[serde(alias = "_id")]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    pub enabled: bool,
+    pub proto: String,
+    pub dst_port: String,
+    pub fwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fwd_port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pfwd_interface: Option<String>,
+    #[serde(flatten)]
+    pub fields: serde_json::Map<String, Value>,
+}
+
+const FORWARDS: &str = "rest/portforward";
+
+impl SessionClient {
+    /// Classic forwarding rules live outside the v2 NAT collection.
+    pub async fn list_port_forwards(&self) -> Result<Vec<Value>, Error> {
+        self.get(self.site_url(FORWARDS)).await
+    }
+
+    pub async fn create_port_forward(&self, body: &Value) -> Result<Vec<Value>, Error> {
+        self.post(self.site_url(FORWARDS), body).await
+    }
+
+    fn port_forward_url(&self, id: &str) -> Result<url::Url, Error> {
+        if id.is_empty()
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Err(Error::SessionApi {
+                message: "expected a port forward ID".into(),
+            });
+        }
+        Ok(self.site_url(&format!("{FORWARDS}/{id}")))
+    }
+
+    pub async fn update_port_forward(&self, id: &str, body: &Value) -> Result<Vec<Value>, Error> {
+        self.put(self.port_forward_url(id)?, body).await
+    }
+
+    pub async fn delete_port_forward(&self, id: &str) -> Result<(), Error> {
+        self.delete::<Value>(self.port_forward_url(id)?).await?;
+        Ok(())
+    }
+}

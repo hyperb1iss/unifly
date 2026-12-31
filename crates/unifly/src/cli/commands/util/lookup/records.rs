@@ -31,6 +31,7 @@ fn describe_host(
 }
 
 impl Lookup for Device {
+    const HOST: bool = true;
     const KIND: &'static str = "device";
     const LIST: &'static str = "devices list";
 
@@ -56,6 +57,7 @@ impl Lookup for Device {
 }
 
 impl Lookup for Client {
+    const HOST: bool = true;
     const KIND: &'static str = "client";
     const LIST: &'static str = "clients list";
 
@@ -109,6 +111,11 @@ macro_rules! named_record {
 
 named_record!(Network, "network", "networks list");
 named_record!(WifiBroadcast, "WiFi broadcast", "wifi list");
+named_record!(
+    unifly_api::session_models::ApGroup,
+    "AP group",
+    "wifi ap-groups list"
+);
 named_record!(FirewallPolicy, "firewall policy", "firewall policies list");
 named_record!(FirewallZone, "firewall zone", "firewall zones list");
 named_record!(NatPolicy, "NAT policy", "nat policies list");

@@ -13,7 +13,10 @@ pub struct NatArgs {
 #[derive(Debug, Subcommand)]
 pub enum NatCommand {
     /// Manage NAT policies
-    Policies(NatPoliciesArgs),
+    Policies(Box<NatPoliciesArgs>),
+    /// Manage classic port forwarding rules separately from v2 NAT policies
+    #[command(subcommand)]
+    PortForwards(PortForwardCommand),
 }
 
 #[derive(Debug, Args)]
@@ -159,6 +162,44 @@ pub enum NatPoliciesCommand {
     /// Delete a NAT policy
     Delete {
         /// NAT policy ID
+        id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PortForwardCommand {
+    /// List classic port forwarding rules
+    #[command(alias = "ls")]
+    List(ListArgs),
+    /// Get a rule by ID or name
+    Get { id: String },
+    /// Create a single-port IPv4 forward
+    ///
+    /// Provide name, enabled, proto (tcp, udp, tcp_udp), pfwd_interface (wan or
+    /// wan2), dst_port, fwd and fwd_port. Ports are strings. Optional fields are
+    /// src (IPv4 address or CIDR) and log. Omitting src allows any source.
+    Create {
+        /// Read the rule from a JSON or JSONC file
+        #[arg(long, short = 'F')]
+        from_file: PathBuf,
+    },
+    /// Update only the supplied fields on a rule
+    Update {
+        /// Port forward ID
+        id: String,
+        /// Read changes from a JSON or JSONC file using create fields
+        #[arg(long, short = 'F', required_unless_present_any = ["enable", "disable"], conflicts_with_all = ["enable", "disable"])]
+        from_file: Option<PathBuf>,
+        /// Enable the rule
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+        /// Disable the rule
+        #[arg(long)]
+        disable: bool,
+    },
+    /// Delete a port forwarding rule
+    Delete {
+        /// Port forward ID
         id: String,
     },
 }

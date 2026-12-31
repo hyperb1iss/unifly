@@ -1,0 +1,11 @@
+{
+  "name": "Lab HTTPS",
+  "enabled": false,
+  "proto": "tcp",
+  "pfwd_interface": "wan",
+  "src": "198.51.100.0/24",
+  "dst_port": "41843",
+  "fwd": "192.0.2.22",
+  "fwd_port": "8443",
+  "log": false
+}

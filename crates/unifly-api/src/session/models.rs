@@ -489,6 +489,15 @@ pub struct SessionAlarm {
 
 // ── Wi-Fi Observability ─────────────────────────────────────────────
 
+/// Site access point group and the radios' parent devices.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApGroup {
+    #[serde(alias = "_id")]
+    pub id: crate::model::EntityId,
+    pub name: String,
+    pub device_macs: Vec<String>,
+}
+
 /// Neighboring / rogue access point from `stat/rogueap`.
 ///
 /// Each entry represents a foreign AP detected by one of your APs.

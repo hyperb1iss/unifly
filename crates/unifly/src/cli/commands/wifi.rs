@@ -1,5 +1,7 @@
 //! WiFi broadcast command handlers.
 
+mod ap_groups;
+
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -214,6 +216,8 @@ pub async fn handle(
             Ok(())
         }
 
+        WifiCommand::ApGroups(args) => ap_groups::handle(controller, args, global).await,
+
         WifiCommand::Get { id } => handle_get(controller, &id, global).await,
 
         WifiCommand::Neighbors { within, limit, all } => {
@@ -302,7 +306,7 @@ pub async fn handle(
                     broadcast_type: Some(map_broadcast_type(&broadcast_type)),
                     frequencies_ghz: frequencies,
                     band_steering,
-                    fast_roaming: if fast_roaming { Some(true) } else { None },
+                    fast_roaming: fast_roaming.then_some(true),
                     channel2g_locked_to6,
                     dtim_period2g_locked_to3,
                 }
@@ -326,6 +330,10 @@ pub async fn handle(
         }
 
         WifiCommand::Update {
+            network,
+            security,
+            frequencies,
+            broadcast_type,
             id,
             from_file,
             name,
@@ -336,25 +344,16 @@ pub async fn handle(
         } => {
             util::ensure_integration_access(controller, "wifi").await?;
 
-            if from_file.is_none()
-                && name.is_none()
-                && passphrase.is_none()
-                && enabled.is_none()
-                && channel2g_locked_to6.is_none()
-                && dtim_period2g_locked_to3.is_none()
-            {
-                return Err(CliError::Validation {
-                    field: "update".into(),
-                    reason: "at least one update flag or --from-file is required".into(),
-                });
-            }
             let update = if let Some(ref path) = from_file {
                 serde_json::from_value(util::read_json_file(path)?)?
             } else {
                 UpdateWifiBroadcastRequest {
                     name,
                     ssid: None,
-                    security_mode: None,
+                    security_mode: security.as_ref().map(map_security),
+                    network_id: network.map(EntityId::from),
+                    frequencies_ghz: frequencies,
+                    broadcast_type: broadcast_type.as_ref().map(map_broadcast_type),
                     passphrase,
                     enabled,
                     hide_ssid: None,
@@ -363,6 +362,12 @@ pub async fn handle(
                 }
             };
 
+            if update == UpdateWifiBroadcastRequest::default() {
+                return Err(CliError::Validation {
+                    field: "update".into(),
+                    reason: "provide at least one change through flags or --from-file".into(),
+                });
+            }
             let eid = EntityId::from(id);
             controller
                 .execute(CoreCommand::UpdateWifiBroadcast { id: eid, update })

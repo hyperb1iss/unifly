@@ -340,7 +340,7 @@ fn command_needs_initial_refresh(command: &Command) -> bool {
         | Command::Acl(_)
         | Command::Nat(_)
         | Command::TrafficLists(_) => false,
-        Command::Events(args) => !matches!(args.command, EventsCommand::List { .. }),
+        Command::Events(args) => matches!(args.command, EventsCommand::Watch { .. }),
         _ => true,
     }
 }
@@ -363,7 +363,8 @@ async fn build_controller_config_from(
 mod tests {
     use super::{command_needs_initial_refresh, command_uses_websocket};
     use unifly::cli::args::{
-        BackupArgs, BackupCommand, Command, EventsArgs, EventsCommand, SystemArgs, SystemCommand,
+        BackupArgs, BackupCommand, Command, EventHistoryArgs, EventsArgs, EventsCommand,
+        SystemArgs, SystemCommand,
     };
     use unifly::config::resolve::controller_points_to_cloud;
 
@@ -429,18 +430,19 @@ mod tests {
         let watch = Command::Events(EventsArgs {
             command: EventsCommand::Watch { types: None },
         });
-        let list = Command::Events(EventsArgs {
-            command: EventsCommand::List {
-                limit: 100,
-                all: false,
-                within: 24,
-                include_firewall: false,
-            },
-        });
-
         assert!(command_uses_websocket(&watch));
-        assert!(!command_uses_websocket(&list));
-        assert!(!command_needs_initial_refresh(&list));
+        for feed in [EventsCommand::List, EventsCommand::Threats] {
+            let read = Command::Events(EventsArgs {
+                command: feed(EventHistoryArgs {
+                    limit: 100,
+                    all: false,
+                    within: 24,
+                    include_firewall: false,
+                }),
+            });
+            assert!(!command_uses_websocket(&read));
+            assert!(!command_needs_initial_refresh(&read));
+        }
     }
 
     #[test]

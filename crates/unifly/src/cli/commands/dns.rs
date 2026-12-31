@@ -14,6 +14,8 @@ use crate::cli::output;
 
 use super::util;
 
+mod content_filtering;
+
 fn map_dns_type(rt: &DnsRecordType) -> DnsPolicyType {
     match rt {
         DnsRecordType::A => DnsPolicyType::ARecord,
@@ -79,11 +81,18 @@ pub async fn handle(
     args: DnsArgs,
     global: &GlobalOpts,
 ) -> Result<(), CliError> {
-    util::ensure_integration_access(controller, "dns").await?;
+    if matches!(args.command, DnsCommand::ContentFiltering(_)) {
+        util::ensure_session_access(controller, "dns content-filtering").await?;
+    } else {
+        util::ensure_integration_access(controller, "dns").await?;
+    }
 
     let p = output::Painter::new(global);
 
     match args.command {
+        DnsCommand::ContentFiltering(command) => {
+            content_filtering::handle(controller, command, global).await
+        }
         DnsCommand::List(list) => {
             let all = controller.fetch_dns_policies().await?;
             let snap = util::apply_list_args(util::order::dns_policies(&all), &list, global.quiet);

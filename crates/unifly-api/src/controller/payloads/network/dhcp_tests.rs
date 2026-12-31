@@ -197,3 +197,43 @@ fn unmanaged_networks_reject_requested_ipv4_or_dhcp_but_plain_vlan_works() {
     };
     assert!(apply_ipv4_update(&mut ipv4(&Value::Null), "UNMANAGED", false, &update).is_err());
 }
+
+#[test]
+fn lease_limits_apply_to_create_and_standalone_updates() {
+    for management in ["Gateway", "Switch"] {
+        let mut create = request(management);
+        create.dhcp_lease_time = Some(31_536_001);
+        assert!(build_create_network_payload(create).is_err());
+        let mut extra = ipv4(&json!({
+            "mode": "SERVER", "leaseTimeSeconds": 3600,
+            "ipAddressRange": {"start": "10.0.30.100", "stop": "10.0.30.200"}
+        }));
+        for lease in [0, 31_536_000, 31_536_001] {
+            let update = UpdateNetworkRequest {
+                dhcp_lease_time: Some(lease),
+                ..Default::default()
+            };
+            let result = apply_ipv4_update(&mut extra, &management.to_uppercase(), true, &update);
+            assert_eq!(result.is_ok(), lease <= 31_536_000);
+            assert_eq!(
+                extra["ipv4Configuration"]["dhcpConfiguration"]["leaseTimeSeconds"],
+                lease.min(31_536_000)
+            );
+        }
+    }
+}
+
+#[test]
+fn legacy_server_details_cannot_silently_drop_dns_or_lease_changes() {
+    for patch in [
+        json!({"dhcp":{"dns_servers":[]}}),
+        json!({"dhcp_lease_time":3600}),
+    ] {
+        let mut extra = HashMap::from([(
+            "ipv4Configuration".to_owned(),
+            json!({"dhcp": {"server": {"enabled": true}}}),
+        )]);
+        let update = serde_json::from_value(patch).expect("update");
+        assert!(apply_ipv4_update(&mut extra, "GATEWAY", true, &update).is_err());
+    }
+}

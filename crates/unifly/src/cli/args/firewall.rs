@@ -170,6 +170,18 @@ pub enum FirewallPoliciesCommand {
         /// Firewall policy ID (UUID)
         id: String,
 
+        /// New policy name
+        #[arg(long)]
+        name: Option<String>,
+
+        /// Policy action
+        #[arg(long, value_enum)]
+        action: Option<FirewallAction>,
+
+        /// New policy description
+        #[arg(long)]
+        description: Option<String>,
+
         /// Report matched traffic in Insights Flows
         #[arg(long = "report-flow", action = clap::ArgAction::Set, conflicts_with = "from_file")]
         report_flow_enabled: Option<bool>,
@@ -232,7 +244,7 @@ pub enum FirewallPoliciesCommand {
 
         /// Load changes from a JSON file
         #[arg(long, short = 'F', conflicts_with_all = &[
-            "allow_return_traffic", "src_network", "src_ip", "src_port", "dst_network", "dst_ip",
+            "name", "action", "description", "allow_return_traffic", "src_network", "src_ip", "src_port", "dst_network", "dst_ip",
             "dst_port", "src_port_group", "dst_port_group", "src_address_group", "dst_address_group",
             "states", "ip_version", "protocol",
         ])]

@@ -91,7 +91,7 @@ pub enum NetworksCommand {
         id: String,
 
         /// Read the changes from a JSON or JSONC file
-        #[arg(long, short = 'F', conflicts_with_all = &["name", "enabled", "vlan", "ipv6", "ipv6_wan"])]
+        #[arg(long, short = 'F', conflicts_with_all = ["name", "enabled", "vlan", "dhcp", "dhcp_start", "dhcp_stop", "dhcp_lease", "dns_servers", "clear_dns", "zone", "isolated", "internet", "ipv6", "ipv6_wan"])]
         from_file: Option<PathBuf>,
 
         /// Network name
@@ -105,6 +105,42 @@ pub enum NetworksCommand {
         /// VLAN ID (1-4009)
         #[arg(long, value_parser = clap::value_parser!(u16).range(1..=4009))]
         vlan: Option<u16>,
+
+        /// Enable or disable the DHCP server. Enabling needs a range
+        #[arg(long, action = clap::ArgAction::Set)]
+        dhcp: Option<bool>,
+
+        /// First address in the DHCP range
+        #[arg(long)]
+        dhcp_start: Option<String>,
+
+        /// Last address in the DHCP range
+        #[arg(long)]
+        dhcp_stop: Option<String>,
+
+        /// DHCP lease time in seconds
+        #[arg(long)]
+        dhcp_lease: Option<u32>,
+
+        /// Replace the DHCP DNS servers (repeat for up to four IPv4 addresses)
+        #[arg(long = "dns", value_name = "IP")]
+        dns_servers: Option<Vec<String>>,
+
+        /// Restore automatic DNS selection for DHCP clients
+        #[arg(long, conflicts_with = "dns_servers")]
+        clear_dns: bool,
+
+        /// Assign a firewall zone (gateway-managed networks only)
+        #[arg(long, value_name = "UUID")]
+        zone: Option<uuid::Uuid>,
+
+        /// Enable or disable network isolation
+        #[arg(long, action = clap::ArgAction::Set)]
+        isolated: Option<bool>,
+
+        /// Enable or disable internet access (gateway-managed networks only)
+        #[arg(long, action = clap::ArgAction::Set)]
+        internet: Option<bool>,
 
         /// Enable delegated IPv6 with SLAAC or remove all IPv6 settings
         #[arg(long, action = clap::ArgAction::Set)]

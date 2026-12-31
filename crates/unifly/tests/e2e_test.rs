@@ -5,6 +5,9 @@ use std::process::Output;
 #[path = "e2e/support.rs"]
 mod support;
 
+#[path = "e2e/port_forwards.rs"]
+mod port_forwards;
+
 use support::{E2E_API_KEY_ENV, E2eContext};
 
 fn assert_modern_stats(rows: &[serde_json::Value], per_device: bool) {
@@ -1259,6 +1262,8 @@ fn integration_profile_firewall_policy_port_range_round_trip() {
         "create",
         "--name",
         &name,
+        "--enabled",
+        "false",
         "--action",
         "allow",
         "--source-zone",
@@ -1287,10 +1292,38 @@ fn integration_profile_firewall_policy_port_range_round_trip() {
         "expected the policy to round-trip its destination port range, got {detail}"
     );
 
+    let renamed = format!("{name}-edited");
+    let update = ctx.run(&[
+        "firewall",
+        "policies",
+        "update",
+        &id,
+        "--action",
+        "block",
+        "--name",
+        &renamed,
+        "--description",
+        "round trip",
+    ]);
+    assert_success(&update, "change firewall action and labels");
+    let get = ctx.run(&["firewall", "policies", "get", &id, "-o", "json"]);
+    assert_success(&get, "read updated policy");
+    let updated = stdout_json(&get);
+    assert_eq!(updated["enabled"], false);
+    assert_eq!(updated["action"], "Block");
+    assert_eq!(updated["name"], renamed);
+    assert_eq!(updated["description"], "round trip");
+    assert_eq!(updated["destination"], detail["destination"]);
+
     let delete = ctx.run(&["firewall", "policies", "delete", &id, "-y"]);
     assert_success(&delete, "firewall policies delete");
     assert!(
-        find_policy(&ctx).is_none(),
+        !integration_list(
+            &ctx,
+            &["firewall", "policies", "list", "--all", "-o", "json"]
+        )
+        .iter()
+        .any(|policy| policy["id"] == id),
         "expected firewall policy '{name}' to be gone after delete"
     );
 

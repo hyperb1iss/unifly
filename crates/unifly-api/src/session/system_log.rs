@@ -80,6 +80,12 @@ impl SessionClient {
             .await
     }
 
+    /// Read one page of the site's threat alerts.
+    pub async fn list_threat_alerts(&self, query: &SystemLogQuery) -> Result<SystemLogPage, Error> {
+        self.post_read_raw(self.site_url_v2("system-log/threat-alert"), query)
+            .await
+    }
+
     /// Get a client's connection timeline: connects, disconnects, and roams.
     ///
     /// `GET /v2/api/site/{site}/system-log/client-connection/{mac}`

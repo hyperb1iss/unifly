@@ -89,15 +89,17 @@ fn is_secret_field(key: &str) -> bool {
 /// Returns how many fields were removed.
 fn strip_secrets(value: &mut serde_json::Value) -> usize {
     match value {
-        serde_json::Value::Object(map) => {
-            let before = map.len();
-            map.retain(|key, _| !is_secret_field(key));
-            let removed = before - map.len();
-            removed + map.values_mut().map(strip_secrets).sum::<usize>()
-        }
+        serde_json::Value::Object(map) => strip_secret_fields(map),
         serde_json::Value::Array(items) => items.iter_mut().map(strip_secrets).sum(),
         _ => 0,
     }
+}
+
+fn strip_secret_fields(map: &mut serde_json::Map<String, serde_json::Value>) -> usize {
+    let before = map.len();
+    map.retain(|key, _| !is_secret_field(key));
+    let removed = before - map.len();
+    removed + map.values_mut().map(strip_secrets).sum::<usize>()
 }
 
 /// Replace every secret value, at any depth, with `***` for display.
@@ -362,30 +364,34 @@ async fn handle_set(
         });
     };
 
-    if let Some(data) = args.data {
-        let patch: serde_json::Value = serde_json::from_str(&data)?;
-        let Some(patch_obj) = patch.as_object() else {
-            return Err(CliError::Validation {
-                field: "data".into(),
-                reason: "expected a JSON object".into(),
-            });
-        };
-        for (k, v) in patch_obj {
-            obj.insert(k.clone(), v.clone());
-        }
+    let patch = if let Some(data) = args.data {
+        serde_json::from_str(&data)?
     } else if let (Some(field), Some(raw_value)) = (args.field, args.value) {
-        let parsed = parse_value_literal(&raw_value);
-        obj.insert(field, parsed);
+        serde_json::json!({ (field): parse_value_literal(&raw_value) })
     } else {
         return Err(CliError::Validation {
             field: "set".into(),
             reason: "provide either <FIELD> <VALUE> or --data".into(),
         });
-    }
+    };
+    let serde_json::Value::Object(mut fields) = patch else {
+        return Err(CliError::Validation {
+            field: "data".into(),
+            reason: "expected a JSON object".into(),
+        });
+    };
 
-    obj.remove("_id");
-    obj.remove("site_id");
-    obj.remove("key");
+    for key in ["_id", "site_id", "key"] {
+        obj.remove(key);
+        fields.remove(key);
+    }
+    if fields.is_empty() {
+        return Err(CliError::Validation {
+            field: "set".into(),
+            reason: "supply at least one setting field besides _id, site_id or key".into(),
+        });
+    }
+    obj.extend(fields.clone());
 
     let mut update = serde_json::Value::Object(obj);
     if !args.allow_secret_removal {
@@ -394,10 +400,67 @@ async fn handle_set(
 
     controller.update_site_setting(&args.key, &update).await?;
 
+    let hidden = strip_secret_fields(&mut fields);
+    let saved = controller
+        .get_site_setting(&args.key)
+        .await
+        .map_err(|_| CliError::ApiError {
+            code: "unverified".into(),
+            message: format!(
+                "Controller accepted the '{}' write but unifly couldn't check the result. \
+             Run `unifly settings get {}` before retrying.",
+                args.key,
+                crate::cli::error::shell_quote(&args.key)
+            ),
+            request_id: None,
+        })?;
+    let mismatches = fields
+        .iter()
+        .filter(|(key, value)| !saved.get(*key).is_some_and(|v| matches_requested(value, v)))
+        .map(|(key, _)| key.as_str())
+        .collect::<Vec<_>>();
+    if !mismatches.is_empty() {
+        return Err(CliError::ApiError {
+            code: "setting_mismatch".into(),
+            message: format!(
+                "Controller accepted the '{}' write but the saved settings differ for {}. \
+                 Other changes may have applied.",
+                args.key,
+                mismatches.join(", ")
+            ),
+            request_id: None,
+        });
+    }
     if !global.quiet {
-        eprintln!("Setting '{}' updated", args.key);
+        if hidden > 0 {
+            eprintln!(
+                "Controller accepted the '{}' write. Hidden credential fields could not be verified.",
+                args.key
+            );
+        } else {
+            eprintln!("Setting '{}' updated", args.key);
+        }
     }
     Ok(())
+}
+
+/// The controller may add object fields. Lists, including empty lists,
+/// must still match in length and order.
+fn matches_requested(requested: &serde_json::Value, saved: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (requested, saved) {
+        (Value::Object(fields), Value::Object(actual)) => fields
+            .iter()
+            .all(|(key, value)| actual.get(key).is_some_and(|v| matches_requested(value, v))),
+        (Value::Array(values), Value::Array(actual)) => {
+            values.len() == actual.len()
+                && values
+                    .iter()
+                    .zip(actual)
+                    .all(|(a, b)| matches_requested(a, b))
+        }
+        _ => requested == saved,
+    }
 }
 
 fn parse_value_literal(raw: &str) -> serde_json::Value {

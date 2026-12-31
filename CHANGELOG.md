@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `nat port-forwards` lists and manages classic forwarding rules separately
+  from v2 NAT policies.
+- `networks update` can change DHCP ranges, lease time, DNS servers, isolation,
+  internet access and the firewall zone. `--clear-dns` restores automatic DNS.
+- `firewall policies update` accepts an action, name and description, including
+  in previews. `wifi update` accepts a network, security mode, bands and broadcast type.
+- Read AP membership with `wifi ap-groups`, content filters and categories with
+  `dns content-filtering`, and threat alerts with `events threats`.
+
+### Changed
+
+- **Breaking for scripts.** `settings set` exits nonzero if requested fields differ
+  or readback fails. Verification skips `x_` credentials. Some changes may
+  have applied.
+- **Breaking for Rust callers.** `UpdateNetworkRequest` and
+  `UpdateWifiBroadcastRequest` have new optional fields. Use
+  `..Default::default()` to leave unspecified fields alone.
+
 ## [0.18.0] - 2026-12-23
 
 ### Added

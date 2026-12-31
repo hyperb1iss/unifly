@@ -338,3 +338,59 @@ async fn replacing_a_negated_match_requires_an_explicit_filter() {
         "IP_ADDRESS"
     );
 }
+
+#[tokio::test]
+async fn update_flags_change_action_and_labels_without_carrying_return_traffic() {
+    for action in ["allow", "block", "reject"] {
+        let server = mock_api_key_controller().await;
+        let mut row = existing();
+        row["action"] = json!({"type": "ALLOW", "allowReturnTraffic": true});
+        mount_policy(&server, row).await;
+        let args = [
+            "update",
+            POLICY_ID,
+            "--action",
+            action,
+            "--name",
+            "Guest DNS",
+            "--description",
+            "Guest policy",
+            "--dst-port",
+            "53",
+        ];
+        let preview =
+            compare_preview(&server, &args, "PUT", format!("{}/{POLICY_ID}", policies())).await;
+        let after = &preview["after"];
+        assert_eq!(after["name"], "Guest DNS");
+        assert_eq!(after["description"], "Guest policy");
+        assert_eq!(after["action"]["type"], action.to_ascii_uppercase());
+        assert_eq!(
+            after["action"].get("allowReturnTraffic"),
+            (action == "allow").then_some(&Value::Bool(true))
+        );
+        assert_eq!(
+            after["destination"]["trafficFilter"]["portFilter"]["items"][0]["value"],
+            53
+        );
+        assert_eq!(after["source"], existing()["source"]);
+    }
+}
+
+#[test]
+fn policy_update_does_not_ignore_flags_with_a_file() {
+    for flag in ["--action=reject", "--name=DNS", "--description=DNS"] {
+        super::unifly_cmd()
+            .args([
+                "firewall",
+                "policies",
+                "update",
+                POLICY_ID,
+                flag,
+                "-F",
+                "policy.json",
+            ])
+            .assert()
+            .failure()
+            .stderr(predicates::str::contains("cannot be used with"));
+    }
+}

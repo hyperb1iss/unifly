@@ -21,6 +21,7 @@ macro_rules! examples {
 }
 
 const EXAMPLES: &[(&str, &str)] = examples![
+    "classic-port-forward.json",
     "config.toml",
     "firewall-block-iot.json",
     "nat-masquerade.json",

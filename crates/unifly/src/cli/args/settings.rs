@@ -26,8 +26,10 @@ pub enum SettingsCommand {
         with_secrets: bool,
     },
 
-    /// Update a field in a setting section.
-    /// Fields prefixed with `x_` contain credentials and internal secrets.
+    /// Update a setting section and check the saved fields.
+    ///
+    /// Exits 1 if the controller returns different values or the check fails.
+    /// Some changes may have applied. The check skips `x_` credential fields.
     Set(SettingsSetArgs),
 
     /// Export all settings as JSON.

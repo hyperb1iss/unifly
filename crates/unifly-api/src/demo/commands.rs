@@ -547,7 +547,7 @@ impl Simulation {
     }
 
     /// Apply an SSID edit. The name, enabled state, and visibility change;
-    /// a passphrase or security mode is accepted and has nothing to show.
+    /// a passphrase is accepted and has nothing to show.
     /// Clients stay associated to a disabled SSID: the simulation does not
     /// model the radios dropping them.
     fn update_wifi(
@@ -557,6 +557,15 @@ impl Simulation {
         now: Timestamp,
         delta: &mut Delta,
     ) -> Result<(), CoreError> {
+        if update.network_id.is_some()
+            || update.frequencies_ghz.is_some()
+            || update.broadcast_type.is_some()
+            || update.security_mode.is_some()
+        {
+            return Err(unavailable(
+                "Changing WiFi networks, bands, broadcast types or security",
+            ));
+        }
         let wifi = self
             .fleet
             .wifi

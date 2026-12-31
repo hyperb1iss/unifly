@@ -19,6 +19,9 @@ mod policy_refs;
 #[path = "cli/port_preview.rs"]
 mod port_preview;
 
+#[path = "cli/port_forwards.rs"]
+mod port_forwards;
+
 #[path = "cli/network_writes.rs"]
 mod network_writes;
 
@@ -28,11 +31,23 @@ mod dns_nat_writes;
 #[path = "cli/refresh_warnings.rs"]
 mod refresh_warnings;
 
+#[path = "cli/settings.rs"]
+mod settings;
+
+#[path = "cli/content_filtering.rs"]
+mod content_filtering;
+
 #[path = "cli/site_creation.rs"]
 mod site_creation;
 
 #[path = "cli/wifi_native.rs"]
 mod wifi_native;
+
+#[path = "cli/ap_groups.rs"]
+mod ap_groups;
+
+#[path = "cli/threats.rs"]
+mod threats;
 
 #[path = "cli/firewall_identifiers.rs"]
 mod firewall_identifiers;

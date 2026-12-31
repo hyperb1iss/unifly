@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use tabled::Tabled;
 use unifly_api::{
-    Command as CoreCommand, Controller, CreateNetworkRequest, Network, UpdateNetworkRequest,
+    Command as CoreCommand, Controller, CreateNetworkRequest, DhcpUpdate, Network,
+    UpdateNetworkRequest,
 };
 
 use crate::cli::args::{
@@ -236,6 +237,15 @@ pub async fn handle(
             name,
             enabled,
             vlan,
+            dhcp,
+            dhcp_start,
+            dhcp_stop,
+            dhcp_lease,
+            dns_servers,
+            clear_dns,
+            zone,
+            isolated,
+            internet,
             ipv6,
             ipv6_wan,
         } => {
@@ -252,10 +262,21 @@ pub async fn handle(
                     reason: err.to_string(),
                 })?
             } else {
+                let server = DhcpUpdate {
+                    range_start: dhcp_start,
+                    range_stop: dhcp_stop,
+                    dns_servers: dns_servers.or_else(|| clear_dns.then(Vec::new)),
+                };
                 UpdateNetworkRequest {
                     name,
                     vlan_id: vlan,
                     enabled,
+                    dhcp_enabled: dhcp,
+                    dhcp: (server != DhcpUpdate::default()).then_some(server),
+                    dhcp_lease_time: dhcp_lease,
+                    firewall_zone_id: zone,
+                    isolation_enabled: isolated,
+                    internet_access_enabled: internet,
                     ipv6_enabled: ipv6,
                     ipv6_wan_id: ipv6_wan
                         .map(|id| {
@@ -272,7 +293,7 @@ pub async fn handle(
                 || update
                     .dhcp
                     .as_ref()
-                    .is_some_and(|dhcp| *dhcp == unifly_api::DhcpUpdate::default())
+                    .is_some_and(|dhcp| *dhcp == DhcpUpdate::default())
             {
                 return Err(CliError::Validation {
                     field: "update".into(),

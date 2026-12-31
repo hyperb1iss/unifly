@@ -12,6 +12,10 @@ pub struct DnsArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum DnsCommand {
+    /// Inspect content filters and available categories on a local console
+    #[command(subcommand)]
+    ContentFiltering(ContentFilteringCommand),
+
     /// List DNS policies
     #[command(alias = "ls")]
     List(ListArgs),
@@ -85,6 +89,16 @@ pub enum DnsCommand {
         /// DNS policy ID (UUID)
         id: String,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ContentFilteringCommand {
+    /// List the site's content filters
+    #[command(alias = "ls")]
+    List(ListArgs),
+
+    /// Show all category names supported by this controller
+    Categories,
 }
 
 #[derive(Debug, Clone, ValueEnum)]

@@ -66,7 +66,7 @@ pub(in crate::controller) fn build_create_network_payload(
             json!({
                 "hostIpAddress": host.to_string(), "prefixLength": prefix,
                 "autoScaleEnabled": false,
-                "dhcpConfiguration": request.dhcp_lease_time.map(|lease| json!({"leaseTimeSeconds": lease})),
+                "dhcpConfiguration": null,
             }),
         );
     }
@@ -87,6 +87,7 @@ pub(in crate::controller) fn build_create_network_payload(
     }
     let update = UpdateNetworkRequest {
         dhcp_enabled: Some(request.dhcp_enabled),
+        dhcp_lease_time: request.dhcp_lease_time,
         dhcp: request.dhcp_enabled.then_some(DhcpUpdate {
             range_start: request.dhcp_range_start,
             range_stop: request.dhcp_range_stop,

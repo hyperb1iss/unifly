@@ -14,6 +14,8 @@ use crate::cli::output;
 
 use super::util;
 
+mod port_forwards;
+
 #[derive(Tabled)]
 struct NatRow {
     #[tabled(rename = "ID")]
@@ -120,6 +122,9 @@ pub async fn handle(
     let painter = output::Painter::new(global);
 
     match args.command {
+        NatCommand::PortForwards(cmd) => {
+            port_forwards::handle(controller, cmd, global, &painter).await
+        }
         NatCommand::Policies(args) => {
             handle_policies(controller, args.command, global, &painter).await
         }

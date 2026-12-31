@@ -66,11 +66,35 @@ impl Controller {
         let session = require_session(session.as_ref())?;
         Ok(fetch_events(session, query).await?)
     }
+
+    /// Read the dedicated threat feed. Legacy event history cannot substitute for it.
+    pub async fn list_threat_alerts(
+        &self,
+        query: EventHistoryQuery,
+    ) -> Result<Vec<Event>, CoreError> {
+        let session = self.inner.session_client.lock().await.clone();
+        let session = require_session(session.as_ref())?;
+        Ok(fetch_history(session, query, Feed::Threats).await?)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Feed {
+    All,
+    Threats,
 }
 
 pub(crate) async fn fetch_events(
     session: &SessionClient,
     query: EventHistoryQuery,
+) -> Result<Vec<Event>, Error> {
+    fetch_history(session, query, Feed::All).await
+}
+
+async fn fetch_history(
+    session: &SessionClient,
+    query: EventHistoryQuery,
+    feed: Feed,
 ) -> Result<Vec<Event>, Error> {
     if query.limit == 0 {
         return Ok(Vec::new());
@@ -86,12 +110,15 @@ pub(crate) async fn fetch_events(
     let mut initial_total = None;
     let mut crossed_short_page = false;
     loop {
-        let page = match session.list_system_log(&page_query).await {
-            Ok(page) => page,
-            Err(error) if page_query.page_number == 0 && error.is_not_found() => {
-                return legacy_events(session, history).await;
-            }
-            Err(error) => return Err(error),
+        let page = match feed {
+            Feed::Threats => session.list_threat_alerts(&page_query).await?,
+            Feed::All => match session.list_system_log(&page_query).await {
+                Ok(page) => page,
+                Err(error) if page_query.page_number == 0 && error.is_not_found() => {
+                    return legacy_events(session, history).await;
+                }
+                Err(error) => return Err(error),
+            },
         };
         let new_records = progress.check(&page.data, |entry| entry.id.as_deref())?;
         let total_at_start = *initial_total.get_or_insert(page.total_element_count);
