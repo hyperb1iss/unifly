@@ -31,6 +31,7 @@ fn describe_host(
 }
 
 impl Lookup for Device {
+    const HOST: bool = true;
     const KIND: &'static str = "device";
     const LIST: &'static str = "devices list";
 
@@ -56,6 +57,7 @@ impl Lookup for Device {
 }
 
 impl Lookup for Client {
+    const HOST: bool = true;
     const KIND: &'static str = "client";
     const LIST: &'static str = "clients list";
 

@@ -3,7 +3,7 @@
 //! Commands that target a single record accept whatever a person or an
 //! agent reaches for first: the record ID, a MAC address in any common
 //! spelling, an IP address, or the display name. The record ID is tried
-//! first. After that the identifier's [`Shape`] alone decides how it is
+//! first. Only hosts have addresses. For hosts, [`Shape`] decides how an identifier is
 //! read: an IP address matches only IP addresses, a MAC only MACs, and
 //! anything else only display names (case-insensitive, exact). A MAC- or
 //! IP-shaped identifier never falls through to names, so a device named
@@ -29,6 +29,9 @@ pub trait Lookup {
     const KIND: &'static str;
     /// The command that lists candidates, such as `devices list`.
     const LIST: &'static str;
+
+    /// Only hosts reserve address-shaped identifiers for address lookup.
+    const HOST: bool = false;
 
     /// Whether `needle` is this record's ID, ignoring ASCII case.
     fn has_id(&self, needle: &str) -> bool;
@@ -128,7 +131,12 @@ fn matching<'a, T: Lookup>(records: &'a [Arc<T>], needle: &str) -> Vec<&'a Arc<T
     if !identified.is_empty() {
         return identified;
     }
-    match Shape::of(needle) {
+    let shape = if T::HOST {
+        Shape::of(needle)
+    } else {
+        Shape::Name
+    };
+    match shape {
         Shape::Ip(ip) => tier(&|record| record.has_ip(ip)),
         Shape::Mac(mac) => tier(&|record| record.mac() == Some(&mac)),
         Shape::Name => {

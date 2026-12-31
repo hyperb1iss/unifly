@@ -20,7 +20,7 @@ async fn controller(body: Value) -> MockServer {
 async fn ap_groups_list_and_resolve_by_name_or_id() {
     let server = controller(json!([
         {"_id":"all", "name":"All APs", "device_macs":["02:00:00:00:00:01"], "attr_no_delete":true},
-        {"_id":"empty", "name":"Downstairs", "device_macs":[]}
+        {"_id":"empty", "name":"192.0.2.1", "device_macs":[]}
     ]))
     .await;
     mock_cmd(&server)
@@ -39,7 +39,7 @@ async fn ap_groups_list_and_resolve_by_name_or_id() {
         );
     }
     mock_cmd(&server)
-        .args(["wifi", "ap-groups", "get", "empty"])
+        .args(["wifi", "ap-groups", "get", "192.0.2.1"])
         .assert()
         .success()
         .stdout(predicate::str::contains("None"));
