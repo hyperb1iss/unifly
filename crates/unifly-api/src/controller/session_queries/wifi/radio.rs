@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use super::super::common::{redact_sensitive_value, valid_id};
+use super::super::common::{redact_sensitive_value, unverified_write, valid_id};
 use crate::controller::support::require_session;
 use crate::{Controller, CoreError, MacAddress, SessionClient};
 
@@ -163,8 +163,9 @@ impl Controller {
                 &json!({"radio_table":rows}),
             )
             .await?;
-        let (saved_id, saved) = device_radios(session, mac).await?;
-        let radio = &saved[selected(&saved, &band)?];
+        let unverified = |_| unverified_write(&format!("devices radio get {mac}"));
+        let (saved_id, saved) = device_radios(session, mac).await.map_err(unverified)?;
+        let radio = &saved[selected(&saved, &band).map_err(unverified)?];
         if id != saved_id
             || patch
                 .iter()

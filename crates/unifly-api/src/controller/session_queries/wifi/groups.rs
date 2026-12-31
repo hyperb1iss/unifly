@@ -3,10 +3,12 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::super::common::valid_id;
+use super::super::common::{unverified_write, valid_id};
 use crate::controller::support::require_session;
 use crate::session::models::ApGroup;
 use crate::{Controller, CoreError, MacAddress};
+
+const INSPECT: &str = "wifi ap-groups list --all";
 
 fn payload(name: &str, members: &[String]) -> Result<Value, CoreError> {
     if name.trim().is_empty() || name.contains(char::is_control) {
@@ -79,7 +81,10 @@ impl Controller {
     }
 
     async fn verify_ap_group(&self, id: &str, body: &Value) -> Result<Arc<ApGroup>, CoreError> {
-        let groups = self.list_ap_groups().await?;
+        let groups = self
+            .list_ap_groups()
+            .await
+            .map_err(|_| unverified_write(INSPECT))?;
         if let Some(group) = groups.into_iter().find(|g| g.id.to_string() == id) {
             let actual: HashSet<_> = group.device_macs.iter().map(MacAddress::new).collect();
             if body["name"] == group.name
@@ -105,7 +110,8 @@ impl Controller {
         session.raw_delete(&group_path(session.site(), id)?).await?;
         if self
             .list_ap_groups()
-            .await?
+            .await
+            .map_err(|_| unverified_write(INSPECT))?
             .iter()
             .any(|group| group.id.to_string() == id)
         {

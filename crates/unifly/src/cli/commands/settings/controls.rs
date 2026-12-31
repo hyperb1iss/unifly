@@ -3,6 +3,7 @@ use std::net::IpAddr;
 use std::num::NonZeroU16;
 
 use clap::Args;
+use secrecy::ExposeSecret;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -18,6 +19,10 @@ use crate::cli::error::CliError;
 pub(super) trait Section: Args + Serialize + DeserializeOwned + Send {
     const KEY: &'static str;
 
+    fn allow_secret_removal(&self) -> bool {
+        false
+    }
+
     fn patch(&self, current: &Value) -> Result<Value, CliError>;
 }
 
@@ -30,6 +35,7 @@ pub(super) async fn handle<T: Section>(
     let SettingAction::Set { fields, from_file } = action else {
         return super::show_section(current, false, global);
     };
+    let allow_secret_removal = fields.allow_secret_removal();
     let input = if let Some(file) = from_file {
         let value = read_json_file(&file)?;
         if !value.is_object() || has_null(&value) {
@@ -52,7 +58,15 @@ pub(super) async fn handle<T: Section>(
     if T::KEY == MdnsPatch::KEY && patch.get("enabled_for").is_some() {
         return save_mdns(controller, &current, patch, global.quiet).await;
     }
-    super::save(controller, T::KEY, &current, patch, false, global.quiet).await
+    super::save(
+        controller,
+        T::KEY,
+        &current,
+        patch,
+        allow_secret_removal,
+        global.quiet,
+    )
+    .await
 }
 
 /// The service list and scope have separate endpoints. Confirm the services
@@ -150,28 +164,28 @@ fn populated(current: &Value, patch: &Value, key: &str) -> bool {
 impl Section for DnsShieldPatch {
     const KEY: &'static str = "doh";
 
+    fn allow_secret_removal(&self) -> bool {
+        self.allow_secret_removal
+    }
+
     fn patch(&self, current: &Value) -> Result<Value, CliError> {
-        let patch = fields(self)?;
+        let mut patch = fields(self)?;
         let mut stamps = HashSet::new();
-        for server in self.custom_servers.iter().flatten() {
-            let valid_stamp = server
-                .sdns_stamp
-                .strip_prefix("sdns://")
-                .is_some_and(|data| {
-                    !data.is_empty()
-                        && data
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-                });
-            if server.server_name.trim().is_empty()
-                || !valid_stamp
-                || !stamps.insert(&server.sdns_stamp)
-            {
+        for (index, server) in self.custom_servers.iter().flatten().enumerate() {
+            let stamp = server.sdns_stamp.expose_secret();
+            let valid_stamp = stamp.strip_prefix("sdns://").is_some_and(|data| {
+                !data.is_empty()
+                    && data
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            });
+            if server.server_name.trim().is_empty() || !valid_stamp || !stamps.insert(stamp) {
                 return Err(invalid(
                     "custom_servers",
                     "provide a name and a unique sdns:// stamp per server",
                 ));
             }
+            patch["custom_servers"][index]["sdns_stamp"] = json!(stamp);
         }
         let state = patch.get("state").unwrap_or(&current["state"]);
         if state == "manual" && !populated(current, &patch, "server_names") {

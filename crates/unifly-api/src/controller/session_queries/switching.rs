@@ -3,7 +3,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::common::{redact_sensitive_value, valid_id};
+use super::common::{redact_sensitive_value, unverified_write, valid_id};
 use crate::controller::support::require_session;
 use crate::{Controller, CoreError};
 
@@ -18,6 +18,7 @@ pub struct SwitchPortProfile {
 }
 
 const PROFILES: &str = "rest/portconf";
+const INSPECT: &str = "devices port-profiles list --all";
 
 fn invalid(reason: &str) -> CoreError {
     CoreError::ValidationFailed {
@@ -143,7 +144,7 @@ impl Controller {
         id: &str,
         fields: &Map<String, Value>,
     ) -> Result<Arc<SwitchPortProfile>, CoreError> {
-        let profile = self.list_port_profiles().await?.into_iter().find(|p| p.id == id)
+        let profile = self.list_port_profiles().await.map_err(|_| unverified_write(INSPECT))?.into_iter().find(|p| p.id == id)
             .ok_or_else(|| CoreError::OperationFailed {
                 message: "controller accepted the port profile but did not return it. Check devices port-profiles list before retrying".into(),
             })?;
@@ -175,7 +176,13 @@ impl Controller {
         session
             .delete::<Value>(session.site_url(&profile_path(id)?))
             .await?;
-        if self.list_port_profiles().await?.iter().any(|p| p.id == id) {
+        if self
+            .list_port_profiles()
+            .await
+            .map_err(|_| unverified_write(INSPECT))?
+            .iter()
+            .any(|p| p.id == id)
+        {
             return Err(CoreError::OperationFailed {
                 message: "controller still lists the port profile after deletion".into(),
             });

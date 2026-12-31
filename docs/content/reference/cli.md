@@ -242,9 +242,11 @@ while DHCP is disabled. A range-only edit requires an active DHCP server.
 with Session configuration and current gateway addresses. Cloud profiles
 return the Integration fields only. `id` is the Integration UUID when
 available. `session_id` is the WAN network record. A PPPoE link can have
-an active IP without a configured static address. Compare `dns` with
-`wan_dns_preference`, `wan_dns1` and `wan_dns2` to distinguish the active
-resolvers from the configured override. Secrets stay out of the output.
+an active IP without a configured static address. The `dns` field uses gateway
+telemetry first, then Integration DNS. If neither supplies addresses and
+`wan_dns_preference` is manual, it falls back to `wan_dns1` and `wan_dns2`.
+Matching configured values alone cannot prove which resolvers are active.
+Secrets stay out of the output.
 
 WAN changes require confirmation. Changing DNS or IPv6 can interrupt
 connectivity. Replace a DNS pair together. One address clears the other slot.
@@ -581,7 +583,7 @@ unifly traffic-rules objects update <ID> --enabled true
 unifly traffic-rules objects delete <ID>
 ```
 
-All three groups support `list`, `get`, `create`, `update` and `delete`. Get, update and delete take the record ID. For network targets, supply Session IDs with `--network`. A group membership update replaces the entire list. Classic rules require both speed limits and an allow action. An object's `--block-app` selects the applications to block. On a new object the speed limit applies to all traffic for the selected clients or networks.
+All three groups support `list`, `get`, `create`, `update` and `delete`. Get, update and delete take the record ID. For network targets, supply Session IDs with `--network`. A group membership update replaces the entire list. For a classic bandwidth limit, choose the allow action and supply both rates. App blocks need neither rate. An object's `--block-app` selects the applications to block. On a new object the speed limit applies to all traffic for the selected clients or networks.
 
 Use `-F` instead of flags for a JSON or JSONC patch. Omit IDs and fields you want to keep. Nested settings merge, arrays replace the previous list. See `unifly skill examples traffic-rule.json` and `unifly skill examples network-object.json`. Network 10.0.162 uses a string array for object targets. For that controller use a file with `"target_type":"CLIENTS","targets":["02:00:00:00:00:21"]`. Network 11 accepts typed target objects as shown in the template.
 
@@ -807,7 +809,7 @@ unifly settings netflow set --enabled true --network "$LAN" --server 192.0.2.6 -
 
 Each `set` accepts either flags or `-F` with a JSON or JSONC patch. Omitted fields keep their values. A supplied array **replaces the whole list**. To clear one, pass `[]` in a file. A readback mismatch exits 1, even when the controller saved other changes.
 
-- DNS Shield (`doh`) supports `off`, `auto`, `manual` and `custom`. Available resolvers and custom DNS support depend on the gateway. For custom mode, use a private file with `"state":"custom"`, `"server_names":[]` and a `custom_servers` array. Each entry needs `server_name`, an `sdns_stamp` starting with `sdns://`, and an `enabled` boolean. Default settings output hides DNS stamps and the IPS `utm_token` alongside `x_` credentials.
+- DNS Shield (`doh`) supports `off`, `auto`, `manual` and `custom`. Available resolvers and custom DNS support depend on the gateway. For custom mode, use a private file with `"state":"custom"`, `"server_names":[]` and a `custom_servers` array. Each entry needs `server_name`, an `sdns_stamp` starting with `sdns://`, and an `enabled` boolean. To remove stored custom resolvers, pass `--allow-secret-removal` alongside `-F` with `{"state":"off","custom_servers":[]}`. Default settings output hides DNS stamps and the IPS `utm_token` alongside `x_` credentials.
 - IPS `ids` detects threats and `ips` blocks them. Use `disabled` to stop inspection. Select networks and categories when first enabling inspection. A honeypot needs an unused address on its network outside the DHCP pool. Supplying honeypots enables them unless you add `--honeypot-enabled false`.
 - IPS exclusions take `src`, `dest` or `both`, then `ip`, `subnet` or `network`, then the address, CIDR or Session ID. Files use `whitelist` for exclusions and `alerts` for signature suppressions. This example suppresses one signature for one source only.
 

@@ -340,3 +340,61 @@ async fn ddns_plaintext_success_body_cannot_echo_a_password() {
     assert!(!diagnostic.contains("private-token"));
     assert!(diagnostic.contains("unreadable response"));
 }
+
+#[tokio::test]
+async fn failed_delete_readback_points_at_the_matching_inventory() {
+    for (command, endpoint, row) in [
+        (
+            "routes",
+            ROUTE,
+            json!({"_id":"r1","name":"lab","type":"static-route"}),
+        ),
+        (
+            "ddns",
+            DDNS,
+            json!({"_id":"r1","host_name":"lab.invalid","service":"noip","interface":"wan"}),
+        ),
+    ] {
+        let server = mock_api_key_controller().await;
+        let collection = format!("/proxy/network/api/s/default/{endpoint}");
+        Mock::given(method("GET"))
+            .and(path(&collection))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "meta":{"rc":"ok"},"data":[row]
+            })))
+            .with_priority(1)
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        serve(&server, "DELETE", &format!("{endpoint}/r1"), json!([])).await;
+        Mock::given(method("GET"))
+            .and(path(collection))
+            .respond_with(ResponseTemplate::new(503).set_body_string("private-readback"))
+            .with_priority(2)
+            .expect(1)
+            .mount(&server)
+            .await;
+        let result = mock_cmd(&server)
+            .args(["wans", command, "delete", "r1", "--yes"])
+            .assert()
+            .failure()
+            .stdout("");
+        let diagnostic = String::from_utf8_lossy(&result.get_output().stderr)
+            .replace('│', " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            diagnostic.contains("controller accepted the write"),
+            "{diagnostic}"
+        );
+        assert!(
+            diagnostic.contains(&format!("unifly wans {command} list")),
+            "{diagnostic}"
+        );
+        assert!(diagnostic.contains("before retrying"), "{diagnostic}");
+        assert!(!diagnostic.contains("private-readback"));
+        assert_eq!(writes(&server).await.len(), 1);
+    }
+}

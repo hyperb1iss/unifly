@@ -1,9 +1,10 @@
 use predicates::prelude::*;
 use serde_json::{Value, json};
+use unifly::cli::args::DnsShieldPatch;
 use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{mock_api_key_controller, mock_cmd};
+use super::{mock_api_key_controller, mock_cmd, unifly_cmd};
 
 const SETTINGS: &str = "/proxy/network/api/s/default/rest/setting";
 
@@ -214,12 +215,87 @@ async fn file_inputs_validate_nested_lists_and_support_clearing() {
 }
 
 #[tokio::test]
+async fn clearing_custom_resolvers_requires_explicit_permission_on_the_command_line() {
+    let before = json!({"state":"custom","custom_servers":[
+        {"server_name":"lab","sdns_stamp":"sdns://private-stamp","enabled":true}
+    ]});
+    let clear = json!({"state":"off","custom_servers":[]});
+    let file = tempfile::NamedTempFile::new().expect("file");
+    std::fs::write(file.path(), clear.to_string()).expect("write file");
+    let args = ["settings", "dns-shield", "set", "-F"];
+
+    let refused = mock_api_key_controller().await;
+    section(&refused, "doh", before.clone(), true).await;
+    mock_cmd(&refused)
+        .env("NO_GRAPHICS", "1")
+        .args(args)
+        .arg(file.path())
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--allow-secret-removal"))
+        .stderr(predicate::str::contains("private-stamp").not());
+    assert!(
+        refused
+            .received_requests()
+            .await
+            .expect("requests")
+            .iter()
+            .all(|request| request.method == "GET")
+    );
+
+    let allowed = write("doh", before, clear.clone(), clear).await;
+    mock_cmd(&allowed)
+        .args(args)
+        .arg(file.path())
+        .arg("--allow-secret-removal")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("updated"))
+        .stderr(predicate::str::contains("private-stamp").not());
+    allowed.verify().await;
+}
+
+#[test]
+fn resolver_stamps_stay_out_of_debug_and_general_serialization() {
+    let patch: DnsShieldPatch = serde_json::from_value(json!({"custom_servers":[
+        {"server_name":"lab","sdns_stamp":"sdns://private-stamp","enabled":true}
+    ]}))
+    .expect("DNS Shield patch");
+    assert!(!format!("{patch:?}").contains("private-stamp"));
+    let serialized = serde_json::to_value(patch).expect("public fields");
+    assert!(serialized["custom_servers"][0].get("sdns_stamp").is_none());
+    assert!(serialized.get("allow_secret_removal").is_none());
+}
+
+#[test]
+fn typed_secret_removal_is_only_available_for_dns_shield_files() {
+    for args in [
+        ["dns-shield", "set", "--state", "off"],
+        ["dns-shield", "set", "--server", "cloudflare"],
+        ["ips", "set", "-F", "patch.json"],
+    ] {
+        unifly_cmd()
+            .arg("settings")
+            .args(args)
+            .arg("--allow-secret-removal")
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("--allow-secret-removal"));
+    }
+}
+
+#[tokio::test]
 async fn invalid_files_never_write_or_expose_values() {
     for (command, key, patch) in [
         (
             "dns-shield",
             "doh",
             json!({"state":"manual","server_names":[]}),
+        ),
+        (
+            "dns-shield",
+            "doh",
+            json!({"state":"off","custom_servers":[],"allow_secret_removal":true}),
         ),
         (
             "dns-shield",

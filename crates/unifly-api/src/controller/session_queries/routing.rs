@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
-use super::common::{private_error, valid_id};
+use super::common::{private_error, unverified_write, valid_id};
 use super::unredacted::ensure_real_secret;
 use crate::controller::support::require_session;
 use crate::{Controller, CoreError};
@@ -109,6 +109,13 @@ impl RoutingTable {
         }
     }
 
+    fn inspect(self) -> &'static str {
+        match self {
+            Self::StaticRoutes => "wans routes list --all",
+            Self::DynamicDns => "wans ddns list --all",
+        }
+    }
+
     fn entry(self, id: &str) -> Result<String, CoreError> {
         if !valid_id(id) {
             return Err(invalid("expected a routing record ID"));
@@ -188,9 +195,7 @@ impl Controller {
         let saved = self
             .list_routing_records(table)
             .await
-            .map_err(|_| {
-                failed("controller accepted the change but readback failed. Check before retrying")
-            })?
+            .map_err(|_| unverified_write(table.inspect()))?
             .into_iter()
             .find(|row| row["id"] == id);
         verify(saved.as_ref(), patch)?;
@@ -232,7 +237,8 @@ impl Controller {
             .map_err(private_error)?;
         if self
             .list_routing_records(table)
-            .await?
+            .await
+            .map_err(|_| unverified_write(table.inspect()))?
             .iter()
             .any(|row| row["id"] == id)
         {

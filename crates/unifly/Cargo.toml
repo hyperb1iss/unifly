@@ -56,6 +56,10 @@ name = "unifly"
 path = "src/bin/cli.rs"
 required-features = ["cli"]
 
+[[example]]
+name = "parse-cli"
+required-features = ["cli"]
+
 # ── Shared dependencies (always present) ─────────────────────────
 [dependencies]
 unifly-api         = { workspace = true }
@@ -114,6 +118,7 @@ json_comments = "0.2.2"
 rustix             = { workspace = true }
 
 [build-dependencies]
+secrecy            = { workspace = true }
 serde              = { workspace = true }
 clap               = { workspace = true }
 uuid               = { workspace = true }

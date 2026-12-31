@@ -608,6 +608,11 @@ for the full provisioning findings.
 
 ### Policy
 
+- Reproduce argument parsing with `just parse <args>`. The example calls
+  Clap and exits before profile resolution or command dispatch. A bare
+  binary or `just cli` can use the default controller and inherited
+  credentials even when you expect an argument error. Use an isolated
+  mock or disposable controller for tests that need dispatch.
 - Unit tests should be pure and deterministic. No real network calls.
 - Integration tests use wiremock or assert_cmd, never a real controller.
   The one carve-out is the feature-gated e2e suite, which targets the

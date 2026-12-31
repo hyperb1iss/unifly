@@ -19,6 +19,16 @@ pub(super) fn private_error(err: Error) -> CoreError {
     }
 }
 
+/// A failed verification request can include credentials in its response.
+/// Report the accepted write without quoting that response or inviting replay.
+pub(super) fn unverified_write(inspect: &str) -> CoreError {
+    CoreError::OperationFailed {
+        message: format!(
+            "controller accepted the write but readback failed. Run `unifly {inspect}` before retrying."
+        ),
+    }
+}
+
 /// A single nonempty resource ID safe to append as a URL path segment.
 pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty()

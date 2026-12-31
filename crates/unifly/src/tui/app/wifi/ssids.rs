@@ -348,17 +348,19 @@ async fn apply(
             None,
         ),
     };
-    let result = match controller.execute(command).await {
+    let result = controller.execute(command).await;
+    // The PUT may have succeeded even when its detail read failed.
+    let refreshed = controller.full_refresh().await;
+    if let Err(error) = &refreshed {
+        warn!(%error, "refresh after an SSID write failed");
+    }
+    let result = match result {
         Ok(result) => result,
         Err(error) => {
             warn!(%error, "an SSID write failed");
             return (Notification::failure(error), None);
         }
     };
-    let refreshed = controller.full_refresh().await;
-    if let Err(error) = &refreshed {
-        warn!(%error, "refresh after an SSID write failed");
-    }
 
     let Some(update) = update else {
         let listed = controller
@@ -1277,6 +1279,72 @@ mod tests {
             "{}",
             toast.message
         );
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn a_failed_verification_still_refreshes_the_ssid_list() {
+        use serde_json::json;
+        use wiremock::matchers::{body_partial_json, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let controller = http_controller(&server).await;
+        let mut row = json!({
+            "type": "STANDARD", "id": SSID, "name": "Studio", "enabled": true,
+            "metadata": {"origin": "USER_DEFINED"}, "securityConfiguration": {"type":"OPEN"}
+        });
+        let list = format!("{BASE}/sites/{SITE}/wifi/broadcasts");
+        let record = format!("{list}/{SSID}");
+        Mock::given(method("GET"))
+            .and(path(&record))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&row))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        row["enabled"] = json!(false);
+        Mock::given(method("PUT"))
+            .and(path(&record))
+            .and(body_partial_json(json!({"enabled":false})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&row))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(&record))
+            .respond_with(ResponseTemplate::new(503))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(&list))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(&json!([row]))))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(&json!([]))))
+            .with_priority(10)
+            .mount(&server)
+            .await;
+
+        let change = SsidChange::Update(Box::new(UpdateWifiBroadcastRequest {
+            enabled: Some(false),
+            ..Default::default()
+        }));
+        let (notice, _) = apply(
+            &controller,
+            &EntityId::from(SSID),
+            change,
+            "Studio",
+            "disabled".into(),
+        )
+        .await;
+        assert_eq!(notice.level, NotificationLevel::Error);
+        let rows = controller.wifi_broadcasts_snapshot();
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].enabled);
         server.verify().await;
     }
 

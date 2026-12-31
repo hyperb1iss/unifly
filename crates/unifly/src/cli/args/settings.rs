@@ -3,6 +3,7 @@ use std::num::NonZeroU16;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Args)]
@@ -126,6 +127,11 @@ pub struct DnsShieldPatch {
 
     #[arg(skip)]
     pub custom_servers: Option<Vec<CustomResolver>>,
+
+    /// Allow an empty custom_servers list in the file to remove saved resolver stamps
+    #[arg(long, requires = "from_file", conflicts_with_all = ["state", "server_names"])]
+    #[serde(skip)]
+    pub allow_secret_removal: bool,
 }
 
 #[derive(Debug, ValueEnum, Clone, Copy, Serialize, Deserialize)]
@@ -137,12 +143,23 @@ pub enum DnsShieldState {
     Custom,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomResolver {
     pub server_name: String,
-    pub sdns_stamp: String,
+    #[serde(skip_serializing)]
+    pub sdns_stamp: SecretString,
     pub enabled: bool,
+}
+
+impl std::fmt::Debug for CustomResolver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CustomResolver")
+            .field("server_name", &self.server_name)
+            .field("sdns_stamp", &self.sdns_stamp)
+            .field("enabled", &self.enabled)
+            .finish()
+    }
 }
 
 #[derive(Debug, Args, Serialize, Deserialize)]

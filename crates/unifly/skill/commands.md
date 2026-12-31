@@ -229,7 +229,9 @@ ACL files use the controller's names (`sourceFilter`, `networkIdFilter`,
 
 ## WAN, routes and dynamic DNS
 
-`wans get NAME -o json` distinguishes live IP and DNS from configured values.
+`wans get NAME -o json` shows WAN addresses and configuration. The `dns` field
+uses gateway telemetry, then Integration DNS, then manually configured
+resolvers. The last fallback cannot confirm which servers are active.
 Session HTTP supplies configuration. A cloud profile has Integration fields
 only. Supply both DNS addresses together or use `--auto-dns` to clear them.
 Routes default to enabled. Pick one next hop, interface or blackhole.
@@ -335,7 +337,8 @@ can omit it. `remote-access download-config` writes credentials to disk.
 Use `settings` with `dns-shield`, `ips`, `ips-suppression`, `geo`, `mdns`,
 `syslog` or `netflow` and then `get` or `set`. Each typed write takes flags
 or a JSONC patch via `-F`. Lists replace existing entries. Honeypots live
-under `ips`. For mDNS changes spanning both services and network scope,
+under `ips`. For `dns-shield set`, clearing stored custom resolvers requires
+`--allow-secret-removal` with the file. For mDNS changes spanning services and scope,
 the controller saves services first. Check both after a failure.
 
 `settings set` checks the saved values, excluding hidden credentials. A failed

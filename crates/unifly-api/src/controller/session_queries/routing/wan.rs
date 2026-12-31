@@ -2,7 +2,9 @@ use std::net::IpAddr;
 
 use serde_json::{Value, json};
 
-use super::{WanIpv6, WanUpdate, invalid, private_error, project, valid_id, verify};
+use super::{
+    WanIpv6, WanUpdate, invalid, private_error, project, unverified_write, valid_id, verify,
+};
 use crate::controller::support::require_session;
 use crate::{Controller, CoreError};
 
@@ -208,7 +210,10 @@ impl Controller {
             .update_network_conf(session_id, &patch)
             .await
             .map_err(private_error)?;
-        let saved = session.list_network_conf().await.map_err(private_error)?;
+        let saved = session
+            .list_network_conf()
+            .await
+            .map_err(|_| unverified_write(&format!("wans get {session_id}")))?;
         verify(saved.iter().find(target), &patch)
     }
 }

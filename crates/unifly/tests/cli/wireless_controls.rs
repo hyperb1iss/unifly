@@ -438,3 +438,77 @@ async fn a_profile_patch_cannot_overlap_an_unchanged_vlan() {
             .all(|r| r.method == "GET")
     );
 }
+
+#[tokio::test]
+async fn profile_create_with_unavailable_readback_warns_before_retrying() {
+    let server = mock_api_key_controller().await;
+    once(
+        &server,
+        "POST",
+        PROFILES,
+        Some(json!({"name":"Desk"})),
+        envelope(json!([{"_id":"p1","name":"Desk"}])),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path(PROFILES))
+        .respond_with(ResponseTemplate::new(503).set_body_string("private-readback"))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    let result = mock_cmd(&server)
+        .args(["devices", "port-profiles", "create", "--name", "Desk"])
+        .assert()
+        .failure()
+        .stdout("");
+    let diagnostic = String::from_utf8_lossy(&result.get_output().stderr)
+        .replace('│', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        diagnostic.contains("controller accepted the write"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("unifly devices port-profiles list"),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains("before retrying"), "{diagnostic}");
+    assert!(!diagnostic.contains("private-readback"));
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.iter().filter(|r| r.method == "POST").count(), 1);
+}
+
+#[tokio::test]
+async fn missing_radio_after_an_accepted_update_is_unverified() {
+    let server = mock_api_key_controller().await;
+    stat(&server, &json!([{"radio":"na","channel":"auto"}])).await;
+    once(
+        &server,
+        "PUT",
+        "/proxy/network/api/s/default/rest/device/ap",
+        Some(json!({"radio_table":[{"radio":"na","channel":"36"}]})),
+        envelope(json!([])),
+    )
+    .await;
+    stat(&server, &json!([{"radio":"ng","channel":"auto"}])).await;
+    mock_cmd(&server)
+        .args([
+            "devices",
+            "radio",
+            "set",
+            MAC,
+            "--band",
+            "5",
+            "--channel",
+            "36",
+            "--yes",
+        ])
+        .assert()
+        .failure()
+        .stdout("")
+        .stderr(contains("accepted the write"))
+        .stderr(contains(MAC));
+}

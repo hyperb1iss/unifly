@@ -112,6 +112,11 @@ snap-review:
 
 # ── Run ─────────────────────────────────────────────────────────
 
+# Check CLI argument syntax without running the command
+[positional-arguments]
+parse *args:
+    @cargo run --quiet -p unifly --example parse-cli -- "$@"
+
 # Run the CLI with args
 cli *args:
     cargo run -p unifly -- {{args}}

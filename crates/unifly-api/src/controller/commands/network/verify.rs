@@ -68,11 +68,23 @@ pub(super) async fn network(
             .filter(|v| !v.is_null());
         check("ipv6Configuration", enabled == ipv6.is_some())?;
         if let Some(config) = ipv6 {
-            let wan = "prefixDelegationWanInterfaceId";
-            check(
-                wan,
-                sent.extra.get("ipv6Configuration").and_then(|v| v.get(wan)) == config.get(wan),
-            )?;
+            let wanted = sent
+                .extra
+                .get("ipv6Configuration")
+                .ok_or_else(|| unconfirmed("ipv6Configuration"))?;
+            for path in [
+                "/interfaceType",
+                "/prefixDelegationWanInterfaceId",
+                "/clientAddressAssignment/slaacEnabled",
+                "/routerAdvertisement/priority",
+            ] {
+                if let Some(value) = wanted.pointer(path) {
+                    check(
+                        path.trim_start_matches('/'),
+                        config.pointer(path) == Some(value),
+                    )?;
+                }
+            }
         }
     }
 
